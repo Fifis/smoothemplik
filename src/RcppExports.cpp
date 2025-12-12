@@ -201,15 +201,15 @@ BEGIN_RCPP
 END_RCPP
 }
 // kernelDensityCPP
-NumericVector kernelDensityCPP(arma::mat x, arma::mat xout, arma::vec weights, arma::mat bw, std::string kernel, int order, bool convolution, int chunks);
+NumericVector kernelDensityCPP(const arma::mat& x, const arma::mat& xout, const arma::vec& weights, const arma::mat& bw, std::string kernel, int order, bool convolution, int chunks);
 RcppExport SEXP _smoothemplik_kernelDensityCPP(SEXP xSEXP, SEXP xoutSEXP, SEXP weightsSEXP, SEXP bwSEXP, SEXP kernelSEXP, SEXP orderSEXP, SEXP convolutionSEXP, SEXP chunksSEXP) {
 BEGIN_RCPP
     Rcpp::RObject rcpp_result_gen;
     Rcpp::RNGScope rcpp_rngScope_gen;
-    Rcpp::traits::input_parameter< arma::mat >::type x(xSEXP);
-    Rcpp::traits::input_parameter< arma::mat >::type xout(xoutSEXP);
-    Rcpp::traits::input_parameter< arma::vec >::type weights(weightsSEXP);
-    Rcpp::traits::input_parameter< arma::mat >::type bw(bwSEXP);
+    Rcpp::traits::input_parameter< const arma::mat& >::type x(xSEXP);
+    Rcpp::traits::input_parameter< const arma::mat& >::type xout(xoutSEXP);
+    Rcpp::traits::input_parameter< const arma::vec& >::type weights(weightsSEXP);
+    Rcpp::traits::input_parameter< const arma::mat& >::type bw(bwSEXP);
     Rcpp::traits::input_parameter< std::string >::type kernel(kernelSEXP);
     Rcpp::traits::input_parameter< int >::type order(orderSEXP);
     Rcpp::traits::input_parameter< bool >::type convolution(convolutionSEXP);
@@ -219,16 +219,16 @@ BEGIN_RCPP
 END_RCPP
 }
 // kernelSmoothCPP
-NumericVector kernelSmoothCPP(arma::mat x, arma::vec y, arma::mat xout, arma::vec weights, arma::mat bw, std::string kernel, int order, bool LOO, bool convolution, int chunks);
+NumericVector kernelSmoothCPP(const arma::mat& x, const arma::vec& y, const arma::mat& xout, const arma::vec& weights, const arma::mat& bw, std::string kernel, int order, bool LOO, bool convolution, int chunks);
 RcppExport SEXP _smoothemplik_kernelSmoothCPP(SEXP xSEXP, SEXP ySEXP, SEXP xoutSEXP, SEXP weightsSEXP, SEXP bwSEXP, SEXP kernelSEXP, SEXP orderSEXP, SEXP LOOSEXP, SEXP convolutionSEXP, SEXP chunksSEXP) {
 BEGIN_RCPP
     Rcpp::RObject rcpp_result_gen;
     Rcpp::RNGScope rcpp_rngScope_gen;
-    Rcpp::traits::input_parameter< arma::mat >::type x(xSEXP);
-    Rcpp::traits::input_parameter< arma::vec >::type y(ySEXP);
-    Rcpp::traits::input_parameter< arma::mat >::type xout(xoutSEXP);
-    Rcpp::traits::input_parameter< arma::vec >::type weights(weightsSEXP);
-    Rcpp::traits::input_parameter< arma::mat >::type bw(bwSEXP);
+    Rcpp::traits::input_parameter< const arma::mat& >::type x(xSEXP);
+    Rcpp::traits::input_parameter< const arma::vec& >::type y(ySEXP);
+    Rcpp::traits::input_parameter< const arma::mat& >::type xout(xoutSEXP);
+    Rcpp::traits::input_parameter< const arma::vec& >::type weights(weightsSEXP);
+    Rcpp::traits::input_parameter< const arma::mat& >::type bw(bwSEXP);
     Rcpp::traits::input_parameter< std::string >::type kernel(kernelSEXP);
     Rcpp::traits::input_parameter< int >::type order(orderSEXP);
     Rcpp::traits::input_parameter< bool >::type LOO(LOOSEXP);
@@ -320,8 +320,6 @@ BEGIN_RCPP
 END_RCPP
 }
 
-RcppExport SEXP run_testthat_tests(SEXP);
-
 static const R_CallMethodDef CallEntries[] = {
     {"_smoothemplik_ELCPP", (DL_FUNC) &_smoothemplik_ELCPP, 21},
     {"_smoothemplik_EuLCPP", (DL_FUNC) &_smoothemplik_EuLCPP, 11},
@@ -341,7 +339,6 @@ static const R_CallMethodDef CallEntries[] = {
     {"_smoothemplik_getParabola3CPP", (DL_FUNC) &_smoothemplik_getParabola3CPP, 2},
     {"_smoothemplik_getParabolaCPP", (DL_FUNC) &_smoothemplik_getParabolaCPP, 4},
     {"_smoothemplik_svdlmCPP", (DL_FUNC) &_smoothemplik_svdlmCPP, 4},
-    {"run_testthat_tests",         (DL_FUNC) &run_testthat_tests,         1},
     {NULL, NULL, 0}
 };
 

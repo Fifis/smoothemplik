@@ -1,6 +1,5 @@
 #include <RcppArmadillo.h>
 #include <RcppParallel.h>
-#include "kernelsm.h"
 using namespace Rcpp;
 using namespace RcppParallel;
 // [[Rcpp::depends(RcppArmadillo)]]
@@ -156,6 +155,7 @@ arma::vec kepanechnikov2(const arma::vec& x) {
 // Epanechnikov kernel convolution
 // e2 = piecewise([[(-1, 1), 3/4*(1-x^2)]])
 // e2c = e2.convolution(e2); e2c
+// x|-->-3/160*x^5 + 3/8*x^3 - 3/4*x^2 + 3/5 on (0, 2]; x)
 arma::vec kepanechnikov2conv(const arma::vec& x) {
   arma::vec ax = arma::abs(x);
   ax.for_each([](arma::vec::elem_type& val) {
@@ -229,6 +229,9 @@ arma::vec kquartic2(const arma::vec& x) {
 }
 
 // Quartic kernel convolution
+// e2 = piecewise([[(-1, 1), 15/16*(1-x^2)^2]])
+// e2c = e2.convolution(e2); e2c
+// x|-->-5/3584*x^9 + 15/448*x^7 - 15/32*x^5 + 15/16*x^4 - 15/14*x^2 + 5/7 on (0, 2]; x)
 arma::vec kquartic2conv(const arma::vec& x) {
   arma::vec ax = arma::abs(x);
   ax.for_each([](arma::vec::elem_type& val) {
@@ -478,77 +481,137 @@ arma::sp_mat sparseKernelWeightsCPP(arma::mat x, arma::mat xout, arma::mat bw, s
   return pk;
 }
 
-// [[Rcpp::export]]
-NumericVector kernelDensityCPP(arma::mat x, arma::mat xout, arma::vec weights, arma::mat bw, std::string kernel = "gaussian", int order = 2, bool convolution = false, int chunks = 0) {
-  arma::uword ng = xout.n_rows;
-  arma::uword nbw = bw.n_rows;
-  if (nbw != ng)
-    Rcpp::stop("kernelDensityCPP: bw and xout must have the same number of rows.");
-  arma::uword nx = x.n_rows;
-  // arma::uword d = x.n_cols;
-  if (chunks == 0) { // Auto-selection of matrix slices
-    long long memuse = static_cast<long long>(ng) * static_cast<long long>(nx) * 8;
-    int neededblks = std::max(1, static_cast<int>(memuse / 536870912)); // 2^29 = 512 MB RAM target use; not allowing more that double that amount
-    chunks = neededblks;
+//////////////////////////////////////////////////////////////////////////////
+// Parallel density and kernel regression
+//////////////////////////////////////////////////////////////////////////////
+
+struct DensityWorker : public Worker {
+  const arma::mat& x;
+  const arma::mat& xout;
+  const arma::vec& wts;
+  const arma::mat& bw;
+  const std::string kernel;
+  const int order;
+  const bool convolution;
+  const arma::vec& denom;     // n * prod(bw_row)
+  arma::vec& out;
+
+  DensityWorker(const arma::mat& x_, const arma::mat& xout_,
+                const arma::vec& wts_, const arma::mat& bw_,
+                const std::string& kernel_, int order_, bool convolution_,
+                const arma::vec& denom_, arma::vec& out_)
+    : x(x_), xout(xout_), wts(wts_), bw(bw_),
+      kernel(kernel_), order(order_), convolution(convolution_),
+      denom(denom_), out(out_) {}
+
+  void operator()(std::size_t begin, std::size_t end) {
+    const arma::uword nx = x.n_rows, d = x.n_cols;
+    arma::vec u(nx), kprod(nx);
+
+    for (std::size_t jj = begin; jj < end; ++jj) {
+      const arma::uword j = static_cast<arma::uword>(jj);
+      kprod.ones();
+
+      for (arma::uword k = 0; k < d; ++k) {
+        u = (xout(j, k) - x.col(k)) / bw(j, k);
+        kprod %= kernelFunCPP(u, kernel, order, convolution);
+      }
+      out[j] = arma::dot(kprod, wts) / denom[j];
+    }
   }
+};
+
+
+struct SmoothWorker : public Worker {
+  const arma::mat& x;
+  const arma::mat& xout;
+  const arma::vec& wts;
+  const arma::vec& wy;        // wts % y
+  const arma::mat& bw;
+  const std::string kernel;
+  const int order;
+  const bool convolution;
+  const bool LOO;
+  arma::vec& out;
+
+  SmoothWorker(const arma::mat& x_, const arma::mat& xout_,
+               const arma::vec& wts_, const arma::vec& wy_, const arma::mat& bw_,
+               const std::string& kernel_, int order_, bool convolution_, bool LOO_,
+               arma::vec& out_)
+    : x(x_), xout(xout_), wts(wts_), wy(wy_), bw(bw_),
+      kernel(kernel_), order(order_), convolution(convolution_), LOO(LOO_),
+      out(out_) {}
+
+  void operator()(std::size_t begin, std::size_t end) {
+    const arma::uword nx = x.n_rows, d = x.n_cols;
+    arma::vec u(nx), kprod(nx);
+
+    const bool canLOO = LOO && (xout.n_rows == x.n_rows) && (xout.n_cols == x.n_cols);
+
+    for (std::size_t jj = begin; jj < end; ++jj) {
+      const arma::uword j = static_cast<arma::uword>(jj);
+      kprod.ones();
+
+      for (arma::uword k = 0; k < d; ++k) {
+        u = (xout(j, k) - x.col(k)) / bw(j, k);
+        kprod %= kernelFunCPP(u, kernel, order, convolution);
+      }
+
+      if (canLOO && j < nx) kprod[j] = 0.0;
+
+      const double den = arma::dot(kprod, wts);
+      const double num = arma::dot(kprod, wy);
+      out[j] = num / den;
+    }
+  }
+};
+
+
+// [[Rcpp::export]]
+NumericVector kernelDensityCPP(const arma::mat& x, const arma::mat& xout,
+                               const arma::vec& weights, const arma::mat& bw,
+                               std::string kernel = "gaussian", int order = 2,
+                               bool convolution = false, int chunks = 0) {
+  const arma::uword ng = xout.n_rows;
+  if (bw.n_rows != ng) stop("kernelDensityCPP: bw and xout must have same number of rows.");
 
   const double n = arma::sum(weights);
-  arma::vec prod_bw = arma::prod(bw, 1);
-  arma::vec nb   = n * prod_bw; // n*prod(b) in the denominator
+  arma::vec denom = n * arma::prod(bw, 1);
 
   arma::vec out(ng);
-  if (chunks == 1) {
-    arma::mat kw = kernelWeightsCPP(x, xout, bw, kernel, order, convolution);
-    kw.each_row() %= weights.t();
-    out = arma::sum(kw, 1) / nb;
-  } else { // Splitting the job into chunks
-    arma::uvec inds = round(arma::linspace<arma::uvec>(1, ng+1, chunks+1));
-    arma::uvec starts = inds.subvec(0, inds.n_elem-2) - 1;
-    arma::uvec ends = inds.subvec(1, inds.n_elem-1) - 2;
+  DensityWorker worker(x, xout, weights, bw, kernel, order, convolution, denom, out);
 
-    KernelDensityWorker worker(x, xout, weights, bw, kernel, order, convolution, starts, ends, out, nb);
-    parallelFor(0, chunks, worker);
+  // keep your old "chunks" meaning: number of blocks ~ chunks
+  if (chunks > 1) {
+    std::size_t grainsize = static_cast<std::size_t>((ng + chunks - 1) / chunks);
+    parallelFor(0, ng, worker, grainsize);
+  } else {
+    parallelFor(0, ng, worker);
   }
 
-  NumericVector rout = Rcpp::NumericVector(out.begin(), out.end());
-  return rout;
+  return NumericVector(out.begin(), out.end());
 }
 
 // [[Rcpp::export]]
-NumericVector kernelSmoothCPP(arma::mat x, arma::vec y, arma::mat xout, arma::vec weights, arma::mat bw, std::string kernel = "gaussian", int order = 2, bool LOO = false, bool convolution = false, int chunks = 0) {
-  arma::uword ng = xout.n_rows;
-  arma::uword nb = bw.n_rows;
-  if (nb != ng)
-    Rcpp::stop("kernelSmoothCPP: bw and xout must have the same number of rows.");
-  arma::uword nx = x.n_rows;
-  if (chunks == 0) { // Auto-selection of matrix slices
-    long long memuse = static_cast<long long>(ng) * static_cast<long long>(nx) * 8;
-    int neededblks = std::max(1, static_cast<int>(memuse / 536870912)); // 2^29 = 512 MB RAM target use; not allowing more that double that amount
-    chunks = neededblks;
-  }
+NumericVector kernelSmoothCPP(const arma::mat& x, const arma::vec& y, const arma::mat& xout,
+                              const arma::vec& weights, const arma::mat& bw,
+                              std::string kernel = "gaussian", int order = 2,
+                              bool LOO = false, bool convolution = false, int chunks = 0) {
+  const arma::uword ng = xout.n_rows;
+  if (bw.n_rows != ng) stop("kernelSmoothCPP: bw and xout must have same number of rows.");
 
-  arma::vec ysum(ng); // Nadaraya--Watson numerator
-  arma::vec ksum(ng); // Nadaraya--Watson denominator
+  arma::vec wy = weights % y;
   arma::vec out(ng);
-  if (chunks == 1) {
-    arma::mat kw = kernelWeightsCPP(x, xout, bw, kernel, order, convolution);
-    kw.each_row() %= weights.t();
 
-    // LOO: setting diagonal elements to zero, assuming x = xout (R makes sure it happens, though.)
-    if (LOO) kw.diag().zeros();
-    ksum = sum(kw, 1);
-    kw.each_row() %= y.t();      // Nadaraya--Watson numerator: y_i * w_ij (in place to save memory)
-    ysum = sum(kw, 1);
+  SmoothWorker worker(x, xout, weights, wy, bw, kernel, order, convolution, LOO, out);
+
+  if (chunks > 1) {
+    std::size_t grainsize = static_cast<std::size_t>((ng + chunks - 1) / chunks);
+    parallelFor(0, ng, worker, grainsize);
   } else {
-    arma::uvec inds = round(arma::linspace<arma::uvec>(1, ng+1, chunks+1));
-    arma::uvec starts = inds.subvec(0, inds.n_elem-2) - 1;
-    arma::uvec ends = inds.subvec(1, inds.n_elem-1) - 2;
-    KernelSmoothWorker worker(x, y, xout, weights, bw, kernel, order, convolution, LOO, starts, ends, ksum, ysum);
-    parallelFor(0, chunks, worker);
+    parallelFor(0, ng, worker);
   }
 
-  out = ysum / ksum;
-  NumericVector rout = Rcpp::NumericVector(out.begin(), out.end());
-  return rout;
+  return NumericVector(out.begin(), out.end());
 }
 
