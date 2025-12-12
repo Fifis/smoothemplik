@@ -1,4 +1,4 @@
-# smoothemplik 0.next (2025-XX-XX)
+# smoothemplik 0.next (2026-XX-XX)
 
 These bug fixes and features are scheduled for the upcoming releases.
 
@@ -13,7 +13,6 @@ These bug fixes and features are scheduled for the upcoming releases.
 - FEATURE: Create a class for smoothing that would yield LOESS smoothing matrices, with ranks or distances
 - FEATURE: For `sparseVectorToList()`, the default `trim(x)` should be such that the sum of sorted weights exceeds 0.99999999: `trim = \(w) min(which(cumsum(sort(w / sum(w), decreasing = TRUE)) > 1 - 1e-8))`
 - FEATURE: Create convolution for kernel orders 4 and 6
-- FEATURE: add convergence check in `brentZero()`, like in `uniroot()`.
 - FEATURE: De-duplicate at kernel weights already (via `.prepareKernel()`), return the attribute
 - FEATURE: For `.prepareKernel()` AND mixed kernel: check if the max. column-wise gap between observations is >= than the bandwidth, otherwise write an informative message
 - FEATURE: Make DCV either sparse or memsave, not both; reflect the changes in `bw.CV()`

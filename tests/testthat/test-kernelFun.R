@@ -1,3 +1,54 @@
+test_that("2nd-order kernels match between R and C++ up to 2*MachEps", {
+  macheps <- .Machine$double.eps
+  x <- seq(-1.25, 1.25, by = 0.25)
+
+  kvals <- as.numeric(kernelFunCPP(x, "uniform", 2, FALSE))
+  ktrue <- 0.5 * as.numeric(abs(x) <= 1)
+  expect_equal(kvals, ktrue, tolerance = 2 * macheps)
+
+  kvals <- as.numeric(kernelFunCPP(x, "triangular", 2, FALSE))
+  ktrue <- (1 - abs(x)) * (abs(x) <= 1)
+  expect_equal(kvals, ktrue, tolerance = 2 * macheps)
+
+  kvals <- as.numeric(kernelFunCPP(x, "epanechnikov", 2, FALSE))
+  ktrue <- 0.75*(1-x^2) * (abs(x) <= 1)
+  expect_equal(kvals, ktrue, tolerance = 2 * macheps)
+
+  kvals <- as.numeric(kernelFunCPP(x, "quartic", 2, FALSE))
+  ktrue <- 15/16*(1-x^2)^2 * (abs(x) <= 1)
+  expect_equal(kvals, ktrue, tolerance = 2 * macheps)
+
+  kvals <- as.numeric(kernelFunCPP(x, "gaussian", 2, FALSE))
+  ktrue <- dnorm(x)
+  expect_equal(kvals, ktrue, tolerance = 2 * macheps)
+})
+
+test_that("2nd-order convolution kernels match between R and C++ up to 128*MachEps", {
+  macheps <- .Machine$double.eps
+  x <- seq(-2.5, 2.5, by = 0.5)
+
+  kvals <- as.numeric(kernelFunCPP(x, "uniform", 2, TRUE))
+  ktrue <- (0.5 - 0.25*abs(x)) * (abs(x) <= 2)
+  expect_equal(kvals, ktrue, tolerance = 128 * macheps)
+
+  kvals <- as.numeric(kernelFunCPP(x, "triangular", 2, TRUE))
+  ktrue <- (1/2*abs(x)^3 - x^2 + 2/3)*(abs(x) <= 1) + (-1/6*abs(x)^3 + x^2 - 2*abs(x) + 4/3)*(abs(x) > 1 & abs(x) <= 2)
+  expect_equal(kvals, ktrue, tolerance = 128 * macheps)
+
+  kvals <- as.numeric(kernelFunCPP(x, "epanechnikov", 2, TRUE))
+  ktrue <- (-3/160*abs(x)^5 + 3/8*abs(x)^3 - 3/4*abs(x)^2 + 3/5) * (abs(x) <= 2)
+  expect_equal(kvals, ktrue, tolerance = 128 * macheps)
+
+  kvals <- as.numeric(kernelFunCPP(x, "quartic", 2, TRUE))
+  ktrue <- (-5/3584*abs(x)^9 + 15/448*abs(x)^7 - 15/32*abs(x)^5 + 15/16*abs(x)^4 - 15/14*abs(x)^2 + 5/7) * (abs(x) <= 2)
+  expect_equal(kvals, ktrue, tolerance = 128 * macheps)
+
+  kvals <- as.numeric(kernelFunCPP(x, "gaussian", 2, TRUE))
+  ktrue <- dnorm(x, sd = sqrt(2))
+  expect_equal(kvals, ktrue, tolerance = 128 * macheps)
+})
+
+
 test_that("C++ kernels integrate to 1, are symmetrical, and the order is correct", {
   ks <- c("uniform", "triangular", "epanechnikov", "quartic", "gaussian")
   os <- c(2, 4)
