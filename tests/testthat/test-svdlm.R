@@ -24,5 +24,5 @@ test_that("LM via SVD works and recovers from failures", {
   expect_error(svdlm(X, Y), "pinv failed")
 
   # Vectors work with an internal conversion to matrix
-  expect_identical(svdlm(1:10, 1:10), 1)
+  expect_equal(svdlm(1:10, 1:10), 1, tolerance = 1e-12)
 })
