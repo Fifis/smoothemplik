@@ -1,7 +1,7 @@
 Package: smoothemplik
 Type: Package
 Title: Smoothed Empirical Likelihood
-Version: 0.0.17
+Version: 0.0.18
 Authors@R: person(given=c("Andreï", "Victorovitch"), family="Kostyrka",
         role=c("aut", "cre"), email="andrei.kostyrka@gmail.com")
 Maintainer: Andreï Victorovitch Kostyrka <andrei.kostyrka@gmail.com>
@@ -31,10 +31,10 @@ Suggests:
     testthat (>= 3.0.0),
     xml2
 RdMacros: Rdpack
-RoxygenNote: 7.3.2
 NeedsCompilation: yes
 LinkingTo: 
     Rcpp, RcppArmadillo, RcppParallel
 SystemRequirements: GNU make
 VignetteBuilder: knitr
 Config/testthat/edition: 3
+Config/roxygen2/version: 8.0.0

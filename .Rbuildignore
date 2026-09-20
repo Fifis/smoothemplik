@@ -3,3 +3,5 @@
 ^\.lintr$
 ^\.github$
 ^LICENSE.md$
+^\.positai$
+^\.claude$
