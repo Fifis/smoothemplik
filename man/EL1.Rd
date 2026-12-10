@@ -16,13 +16,11 @@ EL1(
   ct = NULL,
   shift = NULL,
   lambda.init = NULL,
-  renormalise = FALSE,
   return.weights = FALSE,
-  lower = NULL,
-  upper = NULL,
-  order = NA,
-  weight.tolerance = NULL,
   deriv = FALSE,
+  weight.control = list(allow.negative = FALSE, renormalise = FALSE, tolerance = NULL,
+    truncate.to = 0),
+  log.control = list(order = 4, lower = NULL, upper = NULL),
   thresh = 1e-30,
   itermax = 100L,
   verbose = FALSE,
@@ -48,26 +46,13 @@ Lagrange multipliers): \eqn{1 + \lambda'Z + shift}{1 + lambda'Z + shift}.}
 \item{lambda.init}{Starting lambda, default \code{(0 ... 0)}. Improves speed and accuracy
 in sequential problems if supplied from the previous iteration.}
 
-\item{renormalise}{If \code{FALSE}, then uses the total sum of counts as the number of observations,
-like in vanilla empirical likelihood, due to formula (2.9) in \insertCite{owen2001empirical}{smoothemplik},
-otherwise re-normalises the counts to 1 according to \insertCite{cosma2019inference}{smoothemplik}
-(p. 170, the topmost formula).}
-
 \item{return.weights}{Logical: if \code{TRUE}, returns the empirical probabilities.
 Default is memory-saving (\code{FALSE}).}
 
-\item{lower}{Lower cut-off for [logTaylor()], default \code{1/NROW(z)}.}
-
-\item{upper}{Upper cut-off for [logTaylor()], default \code{Inf}.}
-
-\item{order}{Positive even integer such that the Taylor approximation of this order to
-\eqn{\log x}{log(x)} is self-concordant; usually 4 or 2. Passed to [logTaylor()].}
-
-\item{weight.tolerance}{Weight tolerance for counts to improve numerical stability
-(defaults to \code{sqrt(.Machine$double.eps)} times the maximum weight).}
-
 \item{deriv}{Logical: if \code{TRUE}, computes and returns the first two directional derivatives
 of log-ELR w.r.t. \code{mu} in the direction of the hypothesised value.}
+
+\item{weight.control}{List of arguments passed to [processWeights()].}
 
 \item{thresh}{Target tolerance on the squared Newton decrement: loop stops when \code{decr^2 <= thresh}.
 (If \code{verbose} is \code{TRUE}, decrement itself is printed.)}
@@ -88,11 +73,18 @@ Consider setting it to \code{1e-10} if backtracking seems to be failing due to r
 
 \item{gradtol}{Gradient tolerance: stop if \code{||g|| <= gradtol}.}
 
-\item{steptol}{Step tolerance: stop if the relative size is tiny: \code{||x2-x1||/max(1, ||x2||) < ftol}.}
+\item{steptol}{Step tolerance: stop if the relative size is tiny: \code{||x2-x1||/max(1, ||x2||) < steptol}.}
 
 \item{ftol}{Function change tolerance: stop if the relative function-value change is less than \code{ftol}.}
 
 \item{stallmax}{Stop if both \code{rel_step <= steptol} and \code{rel_f <= ftol} hold for this many consecutive iterations.}
+
+\item{lower}{Lower cut-off for [logTaylor()], default \code{1/NROW(z)}.}
+
+\item{upper}{Upper cut-off for [logTaylor()], default \code{Inf}.}
+
+\item{order}{Positive even integer such that the Taylor approximation of this order to
+\eqn{\log x}{log(x)} is self-concordant; usually 4 or 2. Passed to [logTaylor()].}
 }
 \value{
 A list with the following values:
@@ -101,7 +93,7 @@ A list with the following values:
     \item{lam}{Vector of Lagrange multipliers}
     \item{wts}{Observation weights/probabilities (vector of length n)}
     \item{deriv}{Length-2 vector: directional first and second derivatives along the ray toward mu (if \code{deriv = TRUE})}
-    \item{converged}{\code{TRUE} if algorithm converged. \code{FALSE} usually means that mu is not in the convex hull of the data. Then, a very small likelihood is returned (instead of zero).}
+    \item{exitcode}{Integer termination code returned by the numerical optimiser. Zero = success.}
     \item{iter}{Number of iterations taken.}
     \item{ndec}{Newton decrement (see Boyd & Vandenberghe).}
     \item{gradnorm}{Norm of the gradient of log empirical likelihood.}
@@ -117,7 +109,7 @@ Negative weights are not allowed. They could be useful in some applications, but
 convexity or even boundedness. They also make the Newton step fail to be of least squares type.
 
 This function relies on the improved computational strategy for the empirical likelihood.
-The search of the lambda multipliers is carried out via a dampened Newton method with guaranteed
+The search of the lambda multipliers is carried out via a damped Newton method with guaranteed
 convergence owing to the fact that the log-likelihood is replaced by its Taylor approximation
 of any desired order (default: 4, the minimum value that ensures self-concordance).
 

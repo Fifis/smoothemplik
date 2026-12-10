@@ -5,6 +5,15 @@ These bug fixes and features are scheduled for the upcoming releases.
 - BUG: Fix the DCV code with convolutions (especially the quartic one)
 - BUG: LOO estimation: instead of dropping unique (X, Y) observations, leave each conditioning points (only X)
 - BUG: Fix the optimiser control argument in `bw.CV()`, add `log()` for non-negativity and better scaling.
+- FEATURE: add the GEL wrapper around EL, EuL, ET, HD, and CR
+- FEATURE: add message to the exit code of EL1/ET/HD/ECR
+- THEORY: Investigate if the weights ct in EuL must be renormalised or not; what yields the correct curvature?
+- FEATURE: de-duplicate weight validation; do it in R and pass clean non-zero weights to C++.
+- FEATURE: process partial lists of arguments in EL0, EL1 and such: fill log.control, weight.control with default values
+- FEATURE: pass parameters to the backtracking optimiser via lists, 
+not all arguments.
+- FEATURE: re-think the implementation of the `shift` argument
+- COSMETIC: replace all \code with `
 - SYNTAX: `kernelSmooth()`, being a local average, should have `na.rm` and check the inputs
 - SYNTAX: In `kernelDiscreteDensitySmooth()`, remove the `table` attribute and change the test.
 - SYNTAX: Create a summary class for SEL; print numerical gradients of lambdas; print the number of converged inner optimisation problems

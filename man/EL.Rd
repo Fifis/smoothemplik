@@ -9,11 +9,9 @@ EL(
   ct = NULL,
   mu = NULL,
   shift = NULL,
-  type = c("auto", "EL1", "EL0", "EuL"),
+  type = c("auto", "EL1", "EL0", "EuL", "ET"),
   chull.fail = c("none", "taylor", "wald", "adjusted", "adjusted2", "balanced"),
-  renormalise = FALSE,
   return.weights = FALSE,
-  weight.tolerance = NULL,
   verbose = FALSE,
   ...
 )
@@ -28,7 +26,7 @@ EL(
 \item{shift}{The value to add in the denominator (useful in case there are extra
 Lagrange multipliers): \eqn{1 + \lambda'Z + shift}{1 + lambda'Z + shift}.}
 
-\item{type}{Character: one of \code{c("auto", "EL1", "EL0", "EuL")}. If \code{"auto"},
+\item{type}{Character: one of \code{c("auto", "EL1", "EL0", "EuL", "ET")}. If \code{"auto"},
 uses \code{"EL1"} for multi-variate data and \code{"EL0"} for uni-variate.}
 
 \item{chull.fail}{Character: \code{"none"} calls the original EL (which may return
@@ -39,28 +37,20 @@ two (2D+) pseudo-observations with improved coverage rate according to
 \insertCite{liu2010adjusted}{smoothemplik}, and \code{"balanced"} adds two
 pseudo-observations according to \insertCite{emerson2009calibration}{smoothemplik}.}
 
-\item{renormalise}{If \code{FALSE}, then uses the total sum of counts as the number of observations,
-like in vanilla empirical likelihood, due to formula (2.9) in \insertCite{owen2001empirical}{smoothemplik},
-otherwise re-normalises the counts to 1 according to \insertCite{cosma2019inference}{smoothemplik}
-(p. 170, the topmost formula).}
-
 \item{return.weights}{Logical: if \code{TRUE}, returns the empirical probabilities.
 Default is memory-saving (\code{FALSE}).}
-
-\item{weight.tolerance}{Weight tolerance for counts to improve numerical stability
-(defaults to \code{sqrt(.Machine$double.eps)} times the maximum weight).}
 
 \item{verbose}{Logical: print output diagnostics?}
 
 \item{...}{Named extra arguments passed to the selected back-end (e.g. \code{order},
-\code{itermax}, \code{lambda.init}, \code{vt}, \code{trunc.to}, \code{boundary.tolerance}, ...).}
+\code{itermax}, \code{lambda.init}, \code{vt}, \code{truncate.to}, \code{boundary.tolerance}, ...).}
 }
 \value{
 A list with either the return value of the selected back-end  or (for extrapolation
   methods) at least the \code{logelr} list value and extrapolation attributes.
 }
 \description{
-Call \code{EL0()}, \code{EL1()}, or \code{EuL()} through a single interface.
+Call \code{EL0()}, \code{EL1()}, \code{EuL()}, or `[ET()]` through a single interface.
 If extrapolation is requested, switch to dedicated functions.
 Anything method-specific goes into \code{EL.args}.
 }
@@ -73,7 +63,9 @@ x <- cbind(rnorm(30), runif(30)-0.5)
 EL(type = "EL1", z = x, mu = c(0, 0), order = 4, itermax = 50, return.weights = TRUE)
 # EuL with vt and truncation:
 set.seed(1)
-EL(type = "EuL", z = x, vt = runif(NROW(x)), weight.tolerance = 0.1, trunc.to = 0.1)
+EL(type = "EuL", z = x, vt = runif(NROW(x)), weight.control = list(tolerance = 0.1, truncate.to = 0.1))
+
+EL(type = "ET", z = 1:9, mu = 4, return.weights = TRUE)
 
 # Extrapolated variants
 set.seed(1)

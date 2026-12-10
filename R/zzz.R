@@ -3,5 +3,5 @@
 #' @importFrom Rdpack reprompt
 
 .onAttach <- function(libname, pkgname) {
-  packageStartupMessage("Smoothed Empirical Likelihood version 0.0.18 (2026-09-18).\nPackage under active development; core functions subject to change.")
+  packageStartupMessage("Smoothed Empirical Likelihood version 0.1.0 (2026-12-21).\nPackage under active development; core functions subject to change.")
 }

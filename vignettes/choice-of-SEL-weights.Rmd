@@ -7,7 +7,7 @@ output:
     number_sections: true
 bibliography: "../inst/REFERENCES.bib"
 author: "Andreï V. Kostyrka, University of Luxembourg"
-date: "Created: 2025-04-29, last modified: 2024-04-29, compiled: `r Sys.Date()`"
+date: "Created: 2025-04-29, last modified: 2025-04-29, compiled: `r Sys.Date()`"
 abstract: "This vignette demonstrates how the choice of SEL weights for smoothing the likelihood affects the final result."
 keywords: "local likelihood, bandwidth selection, semi-parametric efficiency"
 vignette: >

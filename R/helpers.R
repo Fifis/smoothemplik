@@ -259,3 +259,82 @@ trimmed.weighted.mean <- function(x, trim = 0, w = NULL, na.rm = FALSE, ...) {
   stats::weighted.mean(x, keepw, na.rm = na.rm, ...)
 }
 
+
+#' Process input weights for all EL-like functions
+#'
+#' @param ct Numeric vector of weights. If `NULL`, equal weights are used.
+#' @param n The number of observations. Must be equal to the length of `ct`.
+#' @param verbose Logical: show warnings about small weights?
+#' @param renormalise Logical: divide the weights by their total so that they
+#'   become valid probabilities?
+#' @param tolerance Weight tolerance for counts to improve numerical stability
+#'   (defaults to \code{sqrt(.Machine$double.eps)} times the maximum weight).
+#' @param truncate.to Counts under \code{tolerance} will be set to this value.
+#'   In most cases, setting this to \code{0} (default) or \code{tolerance}
+#'   is a viable solution for the near-zero-denominator problem. Important:
+#'   zero weights are not re-truncated to a non-zero floor!
+#'
+#' @details
+#' If `renormalise` is \code{FALSE}, then use the total sum of counts as the number of observations,
+#'   like in vanilla empirical likelihood with observation multiplicity,
+#'   due to formula (2.9) in \insertCite{owen2001empirical}{smoothemplik},
+#'   otherwise re-normalises the counts to add up to 1 according to
+#'   \insertCite{cosma2019inference}{smoothemplik}
+#'   (p. 170, the topmost formula)
+#'
+#' @return A list with two elements: `ct` contains the processed weights, and `nonz`
+#' the indices of non-zero weights.
+#'
+#' @examples
+#' set.seed(1)
+#' wghts <- processWeights(c(0, 1:4), 5, renormalise = TRUE)
+#' wghts
+#' wghts2 <- processWeights(c(1e-8, 1e-2, 1e2), 3)
+#' wghts2  # The first weight is zeroed out
+#'
+#' @export
+processWeights <- function(ct, n, verbose = FALSE, renormalise = FALSE,
+                           allow.negative = FALSE, tolerance = NULL, truncate.to = 0) {
+  if (is.null(ct)) ct <- rep(1, n)
+  if (length(ct) != n) stop("The length of ct must equal the number of rows in z")
+  if (any(!is.finite(ct))) stop("Non-finite weights (NA, NaN, Inf) are not welcome.")
+  if (any(ct < 0)) {
+    if (!allow.negative) stop("Negative weights are not allowed.")
+    if (verbose) warning("Negative weights are present.")
+  }
+
+  ctsum <- sum(ct)
+  if (!is.finite(ctsum) || ctsum <= 0)
+    stop("The total sum of observation weights must be finite and positive.")
+
+  # If originally the weights were too small, too many points would be truncated
+  # Warn if any non-zero weights are smaller than weight.tolerance
+  if (is.null(tolerance)) tolerance <- max(ct, 1) * sqrt(.Machine$double.eps)
+  if (length(tolerance) != 1L || !is.finite(tolerance) || tolerance < 0)
+    stop("Weight tolerance must be a non-negative scalar.")
+
+  if (length(truncate.to) != 1L || !is.finite(truncate.to) || truncate.to < 0)
+    stop("The truncation floor must be a non-negative scalar.")
+
+  # Do not issue a warning if zero weights undergo idempotent truncation
+  closeto0 <- (ct > 0 & ct < tolerance)
+  if (any(closeto0)) {
+    if (verbose) warning("Counts closer to 0 than ", sprintf("%1.2e", tolerance),
+                         " have been replaced with ", if (truncate.to == 0) "0." else truncate.to)
+    ct[closeto0] <- truncate.to
+  }
+
+  # Check the total weight after truncation
+  ctsum <- sum(ct)
+  if (!is.finite(ctsum) || ctsum <= 0)
+    stop("The total sum of observation weights after truncation must be finite and positive.")
+  if (renormalise) ct <- ct / ctsum
+
+  # Re-normalising (optionally) only after weight truncation
+  nonz <- which(ct != 0)  # These have not been truncated
+  if (length(nonz) == 0) stop("No valid observations remain in the sample.")
+
+  return(list(ct = ct, nonz = nonz))
+}
+
+

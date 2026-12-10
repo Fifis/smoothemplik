@@ -8,23 +8,16 @@
 #' @param z A numeric vector containing the observations.
 #' @param mu Hypothesised mean of \code{z} in the moment condition.
 #' @param ct Numeric count variable with non-negative values that indicates the multiplicity of observations.
-#'   Can be fractional. Very small counts below the threshold \code{weight.tolerance} are zeroed.
+#'   Can be fractional. See [processWeights()] for weight truncation and normalisation.
 #' @param shift The value to add in the denominator (useful in case there are extra Lagrange multipliers):
 #'   \eqn{1 + \lambda'Z + shift}{1 + lambda'Z + shift.}.
-#' @param renormalise If \code{FALSE}, then uses the total sum of counts as the number of observations,
-#'   like in vanilla empirical likelihood, due to formula (2.9) in \insertCite{owen2001empirical}{smoothemplik},
-#'   otherwise re-normalises the counts to 1 according to \insertCite{cosma2019inference}{smoothemplik}
-#'   (see p. 170, the topmost formula).
 #' @param return.weights Logical: if \code{TRUE}, returns the empirical probabilities.
 #'   Default is memory-saving (\code{FALSE}).
-#' @param weight.tolerance Weight tolerance for counts to improve numerical stability
-#'   (defaults to \code{sqrt(.Machine$double.eps)} times the maximum weight).
 #' @param boundary.tolerance Relative tolerance for determining when lambda is not an interior
-#'   solution because it is too close to the boundary. Unit: fraction of the feasble bracket length.
-#' @param trunc.to Counts under \code{weight.tolerance} will be set to this value.
-#'   In most cases, setting this to \code{0} (default) or \code{weight.tolerance}
-#'   is a viable solution for the zero-denominator problem.
+#'   solution because it is too close to the boundary. Unit: fraction of the feasible bracket length.
 #' @param deriv Logical: if \code{TRUE}, computes and returns the first two derivatives of log-ELR w.r.t. \code{mu}.
+#' @param weight.control Named list of arguments passed to [processWeights()],
+#'   including \code{renormalise}, \code{tolerance}, and \code{truncate.to}.
 #' @param log.control List of arguments passed to [logTaylor()].
 #' @param verbose Logical: if \code{TRUE}, prints warnings.
 #'
@@ -32,6 +25,11 @@
 #' This function provides the core functionality for univariate empirical likelihood.
 #' The technical details is given in \insertCite{cosma2019inference}{smoothemplik},
 #' although the algorithm used in that paper is slower than the one provided by this function.
+#'
+#' If `weight.control$renormalise` is \code{FALSE}, then use the total sum of counts as the number
+#' of observations, like in vanilla empirical likelihood, due to formula (2.9) in
+#' \insertCite{owen2001empirical}{smoothemplik}; otherwise re-normalise the counts to 1
+#' according to \insertCite{cosma2019inference}{smoothemplik} (see p. 170, the topmost formula).
 #'
 #' Since we know that the EL probabilities belong to (0, 1), the interval (bracket) for \eqn{\lambda}{l} search
 #' can be determined in the spirit of formula (2.9) from \insertCite{owen2001empirical}{smoothemplik}. Let
@@ -60,7 +58,7 @@
 #'
 #' The sum of log-weights is maximised without Taylor expansion, forcing \code{mu} to be inside
 #' the convex hull of \code{z}. If a violation is happening, consider using
-#' \code{log.control(order = 4)} or switching to Euclidean likelihood via [EuL()].
+#' \code{log.control = list(order = 4)} or switching to Euclidean likelihood via [EuL()].
 #'
 #' @return A list with the following elements:
 #'
@@ -68,7 +66,6 @@
 #'   \item{logelr}{Logarithm of the empirical likelihood ratio.}
 #'   \item{lam}{The Lagrange multiplier.}
 #'   \item{wts}{Observation weights/probabilities (of the same length as \code{z}).}
-#'   \item{converged}{\code{TRUE} if the algorithm converged, \code{FALSE} otherwise (usually means that \code{mu} is not within the range of \code{z}, i.e. the one-dimensional convex hull of \code{z}).}
 #'   \item{iter}{The number of iterations used (from \code{brentZero}).}
 #'   \item{bracket}{The admissible interval for lambda (that is, yielding weights between 0 and 1).}
 #'   \item{estim.prec}{The approximate estimated precision of lambda (from \code{brentZero}).}
@@ -95,7 +92,7 @@
 #' set.seed(1)
 #' system.time(r1 <- replicate(40, EL1(sample(earth, replace = TRUE), mu = 5.517)))
 #' plot(apply(r0, 2, "[[", "logelr"), apply(r1, 2, "[[", "logelr") - apply(r0, 2, "[[", "logelr"),
-#'      bty = "n", xlab = "log(ELR) computed via dampened Newthon method",
+#'      bty = "n", xlab = "log(ELR) computed via dampened Newton method",
 #'      main = "Discrepancy between EL1 and EL0", ylab = "")
 #' abline(h = 0, lty = 2)
 #'
@@ -118,9 +115,10 @@
 #' # aarch64-apple-darwin20          -1.5631313957?????  -1.5631313955?????
 #' # Windows, Ubuntu, Arch           -1.563131395492627  -1.563131395492627
 #' @export
-EL0 <- function(z, mu = NULL, ct = NULL, shift = NULL, renormalise = FALSE, return.weights = FALSE,
-                weight.tolerance = NULL, boundary.tolerance = 1e-9, trunc.to = 0, deriv = FALSE,
-                log.control = list(order = NULL, lower = NULL, upper = NULL), verbose = FALSE
+EL0 <- function(z, mu = NULL, ct = NULL, shift = NULL, return.weights = FALSE,
+                boundary.tolerance = 1e-9, deriv = FALSE, verbose = FALSE,
+                weight.control = list(allow.negative = FALSE, renormalise = FALSE, tolerance = NULL, truncate.to = 0),
+                log.control = list(order = NULL, lower = NULL, upper = NULL)
 ) {
   if (NCOL(z) > 1) stop("Only one-dimensional vectors or matrices are supported.")
   if (is.data.frame(z)) z <- as.matrix(z)
@@ -130,21 +128,17 @@ EL0 <- function(z, mu = NULL, ct = NULL, shift = NULL, renormalise = FALSE, retu
   n <- length(z)
 
   if (is.null(mu)) mu <- 0
-  if (is.null(ct)) ct <- rep(1, n)
-  if (any(!is.finite(ct))) stop("Non-finite weights (NA, NaN, Inf) are not welcome.")
-  if (min(ct) < 0) stop("Negative weights are present.")
-  if (sum(ct) <= 0) stop("The total sum of EL weights must be positive.")
-  if (is.null(shift)) shift <- rep(0, n)
-  if (is.null(weight.tolerance)) weight.tolerance <- max(ct, 1) * sqrt(.Machine$double.eps)
 
-  # If originally the weights were too small, too many points would be truncated
-  # Warn if any non-zero weights are smaller than weight.tolerance
-  closeto0 <- (abs(ct) < weight.tolerance)
-  if (any(closeto0)) {
-    if (verbose) warning(paste0("Counts closer to 0 than ", sprintf("%1.2e", weight.tolerance),
-                                " have been replaced with ", if (trunc.to == 0) "0." else trunc.to))
-    ct[closeto0 & ct > 0] <- trunc.to
-  }
+  if (is.null(shift)) shift <- rep(0, n)
+  if (length(shift) == 1L) shift <- rep(shift, n)
+  if (length(shift) != n) stop("The length of shift must equal the number of observations.")
+
+  weight.control0 <- list(allow.negative = FALSE, renormalise = FALSE, tolerance = NULL, truncate.to = 0)
+  weight.control <- utils::modifyList(weight.control0, weight.control, keep.null = TRUE)
+
+  wghts <- do.call(processWeights, c(list(ct = ct, n = n, verbose = verbose), weight.control))
+  ct <- wghts$ct
+  nonz <- wghts$nonz
 
   if (return.weights) {
     wts <- numeric(n)
@@ -154,7 +148,6 @@ EL0 <- function(z, mu = NULL, ct = NULL, shift = NULL, renormalise = FALSE, retu
   }
 
   # Not all observations contribute meaningfully to the likelihood; tiny weights push lambda to the boundary
-  nonz <- which(ct != 0)
   n.final <- length(nonz)
   if (n.final < n) {
     z <- z[nonz]
@@ -162,12 +155,12 @@ EL0 <- function(z, mu = NULL, ct = NULL, shift = NULL, renormalise = FALSE, retu
     shift <- shift[nonz]
   }
 
-  # Re-normalising (optionally) only after weight truncation
-  if (renormalise) ct <- ct / sum(ct)
-
   # The denominator for EL with counts is the sum of total counts, and with re-normalisation, it is the number of observations
-  n.denom <- if (renormalise) n else sum(ct)
-  if (n.denom <= 0) stop("Total weights after tolerance checks (", n.denom, ") must be positive (check the counts and maybe decrease 'weight.tolerance', which is now ", sprintf("%1.1e", weight.tolerance), ".")
+  n.denom <- if (weight.control$renormalise) n else sum(ct)
+  if (n.denom <= 0)
+    stop("Total weights after tolerance checks (", n.denom,
+         ") must be positive (check the counts and maybe decrease 'weight.control$tolerance', which is now ",
+         sprintf("%1.2e", ), ".")
 
   # Enforcing the moment condition
   z <- z - mu
@@ -179,7 +172,6 @@ EL0 <- function(z, mu = NULL, ct = NULL, shift = NULL, renormalise = FALSE, retu
   # It is overwritten if optimisation succeeds
   lam <- Inf
   logelr <- -Inf
-  converged <- FALSE
   iter <- NA
   int <- c(-Inf, Inf)
   estim.prec <- NA
@@ -189,14 +181,17 @@ EL0 <- function(z, mu = NULL, ct = NULL, shift = NULL, renormalise = FALSE, retu
   spanning <- z1 <= 0 && zn >= 0
 
   # If logarithm Taylor expansion is requested, prepare good defaults
+  log.control0 <- list(order = NULL, lower = NULL, upper = NULL)
+  log.control <- utils::modifyList(log.control0, log.control, keep.null = TRUE)
+
   if (is.null(log.control$order) || !is.finite(log.control$order) || log.control$order == 0) log.control$order <- NA
   if (is.finite(log.control$order)) {
     if (floor(log.control$order/2) != log.control$order/2) stop("EL0: the extrapolation order must be an positive even number, typically 2 or 4.")
-    if (is.null(log.control$lower)) log.control$lower <- if (!renormalise) 1/n else stats::median(ct)/n
+    if (is.null(log.control$lower)) log.control$lower <- stats::median(ct) / n.denom
     if (is.null(log.control$upper)) log.control$upper <- Inf
   }
 
-  if (n < 2) { # Codes > 5
+  if (n.final < 2) { # Codes > 5
     exitcode <- 6L
   } else if (z1 == zn) { # The sample is degenerate without variance, no extrapolation possible
     exitcode <- 8L
@@ -204,7 +199,6 @@ EL0 <- function(z, mu = NULL, ct = NULL, shift = NULL, renormalise = FALSE, retu
     # mu is on the boundary -- special case (still in the book)
     logelr <- -Inf
     lam <- iter <- estim.prec <- f.root <- 0
-    converged <- TRUE
     int <- c(0, 0)
     exitcode <- 7L
   } else if ((!spanning) && is.na(log.control$order)) {
@@ -255,7 +249,7 @@ EL0 <- function(z, mu = NULL, ct = NULL, shift = NULL, renormalise = FALSE, retu
       # Preparation for Owen's Taylor strategy
       lam <- lam.list$root
       wvec <- ct * logTaylor(1 + z*lam + shift, der = 1, order = log.control$order, lower = log.control$lower, upper = log.control$upper)
-      if (!renormalise) wvec <- wvec / n.denom
+      if (!weight.control$renormalise) wvec <- wvec / n.denom
       if (return.weights) wts[nonz] <- wvec
       logelr <- llik(lam)
       # Empirical fix for nonsensical probabilities
@@ -264,7 +258,6 @@ EL0 <- function(z, mu = NULL, ct = NULL, shift = NULL, renormalise = FALSE, retu
       if (any(!is.finite(wvec))) exitcode <- 12L
 
       # brentZero returns the number of iterations times -1 in case it exceeds the maximum number allowed
-      converged <- lam.list$iter  >= 0 && lam.list$exitcode == 0
       estim.prec <- lam.list$estim.prec
       f.root <- lam.list$f.root
       iter <- lam.list$iter
@@ -312,7 +305,7 @@ EL0 <- function(z, mu = NULL, ct = NULL, shift = NULL, renormalise = FALSE, retu
     deriv <- NULL
   }
 
-  return(list(logelr = logelr, lam = lam, wts = wts, converged = converged, iter = iter,
+  return(list(logelr = logelr, lam = lam, wts = wts, iter = iter,
               bracket = int, estim.prec = estim.prec, f.root = f.root, deriv = deriv,
               exitcode = exitcode, message = msg))
 }
@@ -324,17 +317,45 @@ EL0 <- function(z, mu = NULL, ct = NULL, shift = NULL, renormalise = FALSE, retu
 #' (with the hypothesised value \code{mu}). The counts need not be integer;
 #' in the context of local likelihoods, they can be kernel observation weights.
 #'
-#' @source This original code was written for \insertCite{owen2013self}{smoothemplik}
-#' and [published online](https://artowen.su.domains/empirical/) by Art B. Owen
-#' (March 2015, February 2017). The present version was rewritten in \code{Rcpp} and
-#' slightly reworked to contain fewer inner functions and loops.
+#' @param z A numeric vector or a matrix with one data vector per column.
+#' @param mu Hypothesised mean, default \code{(0 ... 0)} in \eqn{R^{\mathrm{ncol}(z)}}{R^ncol(z)}.
+#' @param ct Numeric count variable with non-negative values that indicates the multiplicity of observations.
+#' @param shift The value to add in the denominator (useful in case there are extra
+#'   Lagrange multipliers): \eqn{1 + \lambda'Z + shift}{1 + lambda'Z + shift}.
+#' @param lambda.init Starting lambda, default \code{(0 ... 0)}. Improves speed and accuracy
+#'   in sequential problems if supplied from the previous iteration.
+#' @param return.weights Logical: if \code{TRUE}, returns the empirical probabilities.
+#'   Default is memory-saving (\code{FALSE}).
+#' @param lower Lower cut-off for [logTaylor()], default \code{1/NROW(z)}.
+#' @param upper Upper cut-off for [logTaylor()], default \code{Inf}.
+#' @param order Positive even integer such that the Taylor approximation of this order to
+#'   \eqn{\log x}{log(x)} is self-concordant; usually 4 or 2. Passed to [logTaylor()].
+#' @param weight.control List of arguments passed to [processWeights()].
+#' @param deriv Logical: if \code{TRUE}, computes and returns the first two directional derivatives
+#'   of log-ELR w.r.t. \code{mu} in the direction of the hypothesised value.
+#' @param thresh Target tolerance on the squared Newton decrement: loop stops when \code{decr^2 <= thresh}.
+#'   (If \code{verbose} is \code{TRUE}, decrement itself is printed.)
+#' @param itermax Maximum number of outer iterations of the damped Newton method (seems ample).
+#' @param alpha Backtracking line search Armijo parameter: acceptance of a decrease in function value
+#'   by \eqn{\alpha f}{ALPHA*f} of the prediction based on the linear extrapolation. Smaller makes acceptance easier.
+#' @param beta Backtracking step shrinkage factor in \code{[0, 1]}. 0.1 corresponds to a very crude search,
+#'   0.8 corresponds to a less crude search.
+#' @param backeps Backtrack threshold, a small slack added to Armijo RHS: the search can miss by this much.
+#'   Accept if \eqn{f(x+tp) \le f(x)+\alpha t g'p + \mathrm{backeps}}{f(x+tp) <= f(x) + alpha\*t\*g'p + backeps}.
+#'   Consider setting it to \code{1e-10} if backtracking seems to be failing due to round-off.
+#' @param gradtol Gradient tolerance: stop if \code{||g|| <= gradtol}.
+#' @param steptol Step tolerance: stop if the relative size is tiny: \code{||x2-x1||/max(1, ||x2||) < steptol}.
+#' @param ftol Function change tolerance: stop if the relative function-value change is less than \code{ftol}.
+#' @param stallmax Stop if both \code{rel_step <= steptol} and \code{rel_f <= ftol} hold for this many consecutive iterations.
+#' @param verbose Logical: print output diagnostics?
+#'
 #'
 #' @details
 #' Negative weights are not allowed. They could be useful in some applications, but they can destroy
 #' convexity or even boundedness. They also make the Newton step fail to be of least squares type.
 #'
 #' This function relies on the improved computational strategy for the empirical likelihood.
-#' The search of the lambda multipliers is carried out via a dampened Newton method with guaranteed
+#' The search of the lambda multipliers is carried out via a damped Newton method with guaranteed
 #' convergence owing to the fact that the log-likelihood is replaced by its Taylor approximation
 #' of any desired order (default: 4, the minimum value that ensures self-concordance).
 #'
@@ -349,42 +370,10 @@ EL0 <- function(z, mu = NULL, ct = NULL, shift = NULL, renormalise = FALSE, retu
 #' The highly optimised one-dimensional counterpart, [EL0()], is designed to return a faster
 #' and a more accurate solution in the one-dimensional case.
 #'
-#' @param z A numeric vector or a matrix with one data vector per column.
-#' @param mu Hypothesised mean, default \code{(0 ... 0)} in \eqn{R^{\mathrm{ncol}(z)}}{R^ncol(z)}.
-#' @param ct Numeric count variable with non-negative values that indicates the multiplicity of observations.
-#' @param shift The value to add in the denominator (useful in case there are extra
-#'   Lagrange multipliers): \eqn{1 + \lambda'Z + shift}{1 + lambda'Z + shift}.
-#' @param lambda.init Starting lambda, default \code{(0 ... 0)}. Improves speed and accuracy
-#'   in sequential problems if supplied from the previous iteration.
-#' @param renormalise If \code{FALSE}, then uses the total sum of counts as the number of observations,
-#'   like in vanilla empirical likelihood, due to formula (2.9) in \insertCite{owen2001empirical}{smoothemplik},
-#'   otherwise re-normalises the counts to 1 according to \insertCite{cosma2019inference}{smoothemplik}
-#'   (p. 170, the topmost formula).
-#' @param return.weights Logical: if \code{TRUE}, returns the empirical probabilities.
-#'   Default is memory-saving (\code{FALSE}).
-#' @param lower Lower cut-off for [logTaylor()], default \code{1/NROW(z)}.
-#' @param upper Upper cut-off for [logTaylor()], default \code{Inf}.
-#' @param order Positive even integer such that the Taylor approximation of this order to
-#'   \eqn{\log x}{log(x)} is self-concordant; usually 4 or 2. Passed to [logTaylor()].
-#' @param weight.tolerance Weight tolerance for counts to improve numerical stability
-#'   (defaults to \code{sqrt(.Machine$double.eps)} times the maximum weight).
-#' @param deriv Logical: if \code{TRUE}, computes and returns the first two directional derivatives
-#'   of log-ELR w.r.t. \code{mu} in the direction of the hypothesised value.
-#' @param thresh Target tolerance on the squared Newton decrement: loop stops when \code{decr^2 <= thresh}.
-#'   (If \code{verbose} is \code{TRUE}, decrement itself is printed.)
-#' @param itermax Maximum number of outer iterations of the damped Newton method (seems ample).
-#' @param alpha Backtracking line search Armijo parameter: acceptance of a decrease in function value
-#'   by \eqn{\alpha f}{ALPHA*f} of the prediction based on the linear extrapolation. Smaller makes acceptance easier.
-#' @param beta Backtracking step shrinkage factor in \code{[0, 1]}. 0.1 corresponds to a very crude search,
-#'   0.8 corresponds to a less crude search.
-#' @param backeps Backtrack threshold, a small slack added to Armijo RHS: the search can miss by this much.
-#'   Accept if \eqn{f(x+tp) \le f(x)+\alpha t g'p + \mathrm{backeps}}{f(x+tp) <= f(x) + alpha\*t\*g'p + backeps}.
-#'   Consider setting it to \code{1e-10} if backtracking seems to be failing due to round-off.
-#' @param gradtol Gradient tolerance: stop if \code{||g|| <= gradtol}.
-#' @param steptol Step tolerance: stop if the relative size is tiny: \code{||x2-x1||/max(1, ||x2||) < ftol}.
-#' @param ftol Function change tolerance: stop if the relative function-value change is less than \code{ftol}.
-#' @param stallmax Stop if both \code{rel_step <= steptol} and \code{rel_f <= ftol} hold for this many consecutive iterations.
-#' @param verbose Logical: print output diagnostics?
+#' @source This original code was written for \insertCite{owen2013self}{smoothemplik}
+#' and [published online](https://artowen.su.domains/empirical/) by Art B. Owen
+#' (March 2015, February 2017). The present version was rewritten in \code{Rcpp} and
+#' slightly reworked to contain fewer inner functions and loops.
 #'
 #' @return A list with the following values:
 #' \describe{
@@ -392,7 +381,7 @@ EL0 <- function(z, mu = NULL, ct = NULL, shift = NULL, renormalise = FALSE, retu
 #'     \item{lam}{Vector of Lagrange multipliers}
 #'     \item{wts}{Observation weights/probabilities (vector of length n)}
 #'     \item{deriv}{Length-2 vector: directional first and second derivatives along the ray toward mu (if \code{deriv = TRUE})}
-#'     \item{converged}{\code{TRUE} if algorithm converged. \code{FALSE} usually means that mu is not in the convex hull of the data. Then, a very small likelihood is returned (instead of zero).}
+#'     \item{exitcode}{Integer termination code returned by the numerical optimiser. Zero = success.}
 #'     \item{iter}{Number of iterations taken.}
 #'     \item{ndec}{Newton decrement (see Boyd & Vandenberghe).}
 #'     \item{gradnorm}{Norm of the gradient of log empirical likelihood.}
@@ -433,43 +422,68 @@ EL0 <- function(z, mu = NULL, ct = NULL, shift = NULL, renormalise = FALSE, retu
 #' print(-2 * EL1(foc.lm(c(coef.el.constr, 3.14), xmat, yvec))$logelr)
 #' # Exceeds the critical value qchisq(0.95, df = 1)
 #' @export
-EL1 <- function(z, mu = NULL, ct = NULL, shift = NULL, lambda.init = NULL, renormalise = FALSE,
-                return.weights = FALSE, lower = NULL, upper = NULL,
-                order = NA, weight.tolerance = NULL, deriv = FALSE,
+EL1 <- function(z, mu = NULL, ct = NULL, shift = NULL, lambda.init = NULL,
+                return.weights = FALSE,  deriv = FALSE,
+                weight.control = list(allow.negative = FALSE, renormalise = FALSE, tolerance = NULL, truncate.to = 0),
+                log.control = list(order = 4, lower = NULL, upper = NULL),
                 thresh = 1e-30, itermax = 100L, verbose = FALSE,
                 alpha = 0.3, beta = 0.8, backeps = 0,
                 gradtol = 1e-12, steptol = 1e-12, ftol = 1e-14, stallmax = 5) {
-  if (is.null(dim(z))) z <- matrix(z, ncol = 1)
+  if (is.null(dim(z)) || is.data.frame(z)) z <- as.matrix(z)
   n <- nrow(z)
   d <- ncol(z)
+
   if (length(mu) == 0) mu <- rep(0, d)
-  if (is.null(shift)) shift <- 0
   if (length(mu) != d) stop("The length of mu must be the same as the dimension of z.")
+  if (any(!is.finite(mu))) stop("Non-finite values of mu are not allowed.")
+
+  if (is.null(shift)) shift <- 0
+  if (is.null(shift)) shift <- 0
+  if (length(shift) != 1L || !is.finite(shift)) stop("shift must be a finite numeric scalar.")
+
   if (length(lambda.init) == 0) lambda.init <- rep(0, d)
-  if (length(lambda.init) != d) stop("The length of mu must be the same as the dimension of z.")
+  if (length(lambda.init) != d) stop("The length of lambda.init must be the same as the dimension of z.")
+  if (any(!is.finite(lambda.init))) stop("Non-finite starting lambdas are not allowed.")
 
-  if (is.null(lower)) lower <- rep(1/n, n)
-  if (is.null(upper)) upper <- rep(Inf, n)
+  log.control0 <- list(order = 4, lower = NULL, upper = NULL)
+  log.control <- utils::modifyList(log.control0, log.control, keep.null = TRUE)
+  if (is.null(log.control$lower)) log.control$lower <- rep(1/n, n)
+  if (is.null(log.control$upper)) log.control$upper <- rep(Inf, n)
+  if (length(log.control$lower) == 1L) log.control$lower <- rep(log.control$lower, n)
+  if (length(log.control$upper) == 1L) log.control$upper <- rep(log.control$upper, n)
+  if (length(log.control$lower) != n) stop("The length of lower must be either 1 or n.")
+  if (length(log.control$upper) != n) stop("The length of upper must be either 1 or n.")
 
-  if (is.null(weight.tolerance)) weight.tolerance <- max(ct, 1) * sqrt(.Machine$double.eps)
+  weight.control0 <- list(allow.negative = FALSE, renormalise = FALSE, tolerance = NULL, truncate.to = 0)
+  weight.control <- utils::modifyList(weight.control0, weight.control, keep.null = TRUE)
+  wghts <- do.call(processWeights, c(list(ct = ct, n = n, verbose = verbose), weight.control))
+  ct <- wghts$ct
+  nonz <- wghts$nonz
+  if (length(nonz) == 0) stop("Processed weights ct must have at least one weight.")
 
-  if (is.null(ct)) ct <- rep(1, n)
-  if (min(ct) < 0) stop("Negative weights are not allowed.")
-  if (renormalise) ct <- ct / sum(ct)
-  if (any(0 < ct & ct < weight.tolerance)) {
-    if (verbose) warning(paste("Positive counts below", weight.tolerance, "have been replaced by zero."))
-    ct[ct < weight.tolerance] <- 0
-    if (renormalise) ct <- ct / sum(ct)  # Re-normalising again
-  }
-  if (sum(ct) <= 0) stop("Total weight must be positive.")
+  z <- z[nonz, , drop = FALSE]
+  ct <- ct[nonz]
+  log.control$lower <- log.control$lower[nonz]
+  log.control$upper <- log.control$upper[nonz]
 
   ret <- ELCPP(z = z, ct = ct, mu = mu, shift = shift, lambda_init = lambda.init,
-               return_weights = return.weights, lower = lower, upper = upper,
-               order = order, weight_tolerance = weight.tolerance, deriv = deriv,
+               return_weights = return.weights,
+               order = log.control$order, lower = log.control$lower, upper = log.control$upper,
+               deriv = deriv,
                thresh = thresh, itermax = itermax, verbose = verbose,
                alpha = alpha, beta = beta, backeps = backeps, grad_tol = gradtol,
                step_tol = steptol, f_tol = ftol, stallmax = stallmax)
+
+  # Restore zero-weight observations
+  if (return.weights && !is.null(ret$wts)) {
+    wts <- numeric(n)
+    names(wts) <- rownames(z)
+    wts[nonz] <- ret$wts
+    ret$wts <- wts
+  }
+
   if (ret$exitcode > 0) ret$logelr <- -Inf
+
   return(ret)
 }
 
@@ -507,7 +521,7 @@ EL1 <- function(z, mu = NULL, ct = NULL, shift = NULL, lambda.init = NULL, renor
 #' set.seed(1)
 #' xy <- matrix(rexp(200), ncol = 2)
 #' logELR2 <- ctracelr(xy, mu0 = c(0.5, 0.5), mu1 = c(1.5, 1.5), N = 100)
-ctracelr <- function(z, ct = NULL, mu0, mu1, N = 5, order = 4, verbose = FALSE, ...) {
+ctracelr <- function(z, ct = NULL, mu0, mu1, N = 5, verbose = FALSE, ...) {
   if (is.vector(z)) z <- matrix(z, ncol = 1)
   d <- ncol(z)
 
@@ -517,7 +531,7 @@ ctracelr <- function(z, ct = NULL, mu0, mu1, N = 5, order = 4, verbose = FALSE, 
   for (i in 0:N) {
     mui <- (i*mu1 + (N-i)*mu0) / N
     if (i > 0) lam0 <- if (all(is.finite(x$lam))) drop(x$lam) else NULL
-    x <- EL1(z = z, ct = ct, mu = mui, lambda.init = lam0, order = order, ...)
+    x <- EL1(z = z, ct = ct, mu = mui, lambda.init = lam0, ...)
     m[i+1, ] <- mui
     l[i+1, ] <- x$lam
     elr[i+1] <- x$logelr
@@ -535,7 +549,7 @@ ctracelr <- function(z, ct = NULL, mu0, mu1, N = 5, order = 4, verbose = FALSE, 
 
 #' Multi-variate Euclidean likelihood with analytical solution
 #'
-#' @param z Numeric data vector.
+#' @param z Numeric vector or matrix with one data vector per column.
 #' @param vt Numeric vector: non-negative variance weights for estimating the conditional
 #'   variance of \code{z}. Probabilities are returned only for the observations where \code{vt > 0}.
 #' @inheritParams EL0
@@ -554,6 +568,17 @@ ctracelr <- function(z, ct = NULL, mu0, mu1, N = 5, order = 4, verbose = FALSE, 
 #' estimator is the CUE-GMM estimator: a quadratic form in which the unconditional
 #' mean vector is weighted by the inverse of the unconditional variance.
 #'
+#' @details
+#' Unlike empirical likelihood and exponential tilting, Euclidean likelihood
+#' permits negative implied weights. Consequently, the hypothesised mean need
+#' not belong to the convex hull of the observations.
+#'
+#' The analytical solution requires the variance-weighted covariance matrix
+#' to be non-singular. Observations with zero count weights but positive
+#' variance weights may receive non-zero implied weights.
+#'
+#' The returned log-ELR is the negative local weighted Euclidean discrepancy.
+#'
 #' @return A list with the same structure as that in [EL1()].
 #' @seealso [EL1()]
 #' @export
@@ -570,22 +595,98 @@ ctracelr <- function(z, ct = NULL, mu0, mu1, N = 5, order = 4, verbose = FALSE, 
 #' sum(a$wts)  # Unity
 #' colSums(a$wts * z)  # Zero
 EuL <- function(z, mu = NULL, ct = NULL, vt = NULL, shift = NULL,
-                weight.tolerance = NULL, trunc.to = 0, renormalise = TRUE,
-                return.weights = FALSE, verbose = FALSE
+                return.weights = FALSE, verbose = FALSE,
+                weight.control = list(allow.negative = FALSE, renormalise = FALSE, tolerance = NULL, truncate.to = 0)
 ) {
   if (is.null(dim(z)) || is.data.frame(z)) z <- as.matrix(z, rownames.force = TRUE)
+  if (!is.matrix(z) || !is.numeric(z)) stop("z must be a numeric vector or matrix.")
+  if (any(!is.finite(z))) stop("Non-finite observations (NA, NaN, Inf) are not welcome.")
+
   n <- nrow(z)
   k <- ncol(z)
-  if (is.null(mu)) mu <- rep(0, k)
-  if (is.null(ct)) ct <- rep(1, n)
-  if (is.null(vt)) vt <- rep(1, n)
-  if (is.null(shift)) shift <- rep(0, n)
-  n.orig <- n
-  if (is.null(weight.tolerance)) weight.tolerance <- max(ct, 1) * sqrt(.Machine$double.eps)
-  ret <- EuLCPP(z = z, mu = mu, ct = ct, vt = vt, shift = shift, n_orig = n.orig,
-                weight_tolerance = weight.tolerance, trunc_to = trunc.to, renormalise = renormalise,
+  if (n == 0L || k == 0L) stop("z must not be empty.")
+
+  if (length(mu) == 0) mu <- rep(0, k)
+  if (length(mu) == 1L) mu <- rep(mu, k)
+  if (length(mu) != k) stop("The length of mu must be the same as the dimension of z.")
+  if (any(!is.finite(mu))) stop("Non-finite values of mu are not allowed.")
+
+  if (!is.null(shift) && (any(!is.finite(shift)) || any(shift != 0)))
+    stop("Non-zero shift is not implemented for EuL.")
+
+  if (!is.null(ct) && length(ct) != n)
+    stop("The length of ct must equal the number of rows in z.")
+  if (!is.null(ct) && any(!is.finite(ct)))
+    stop("Non-finite weights (NA, NaN, Inf) are not welcome.")
+
+  # TODO: check: does EuL require the sum of weights to be one? I think not.
+  weight.control0 <- list(allow.negative = FALSE, renormalise = FALSE, tolerance = NULL, truncate.to = 0)
+  weight.control <- utils::modifyList(weight.control0, weight.control, keep.null = TRUE)
+
+  # Process variance weights and determine the retained observations
+  an.orig <- weight.control$allow.negative
+  weight.control$allow.negative <- FALSE
+  vwghts <- do.call(processWeights, c(list(ct = vt, n = n, verbose = verbose), weight.control))
+  nonz <- vwghts$nonz
+  vt <- vwghts$ct[nonz]
+
+  # Process count weights on the retained support
+  weight.control$allow.negative <- an.orig
+  cwghts <- do.call(processWeights, c(list(ct = ct[nonz], n = length(nonz), verbose = verbose), weight.control))
+  ct <- cwghts$ct
+
+  # Analytical solution using the retained observations
+  ret <- EuLCPP(z = z[nonz, , drop = FALSE], mu = mu, ct = ct, vt = vt,
                 return_weights = return.weights, verbose = verbose)
-  if (return.weights && !is.null(nz <- rownames(z))) names(ret$wts) <- nz
+
+  # Restore observations with zero variance weights
+  if (return.weights && !is.null(ret$wts)) {
+    wts <- numeric(n)
+    names(wts) <- rownames(z)
+    wts[nonz] <- ret$wts
+    ret$wts <- wts
+  }
+
+  return(ret)
+}
+
+ET <- function(z, mu = NULL, ct = NULL, lambda.init = NULL,
+               return.weights = FALSE, deriv = FALSE,
+               weight.control = list(allow.negative = FALSE, renormalise = FALSE, tolerance = NULL, truncate.to = 0),
+               thresh = 1e-30, itermax = 100L, verbose = FALSE,
+               alpha = 0.3, beta = 0.8, backeps = 0,
+               gradtol = 1e-12, steptol = 1e-12, ftol = 1e-14, stallmax = 5) {
+  if (is.null(dim(z)) || is.data.frame(z)) z <- as.matrix(z)
+  n <- nrow(z)
+  d <- ncol(z)
+
+  if (length(mu) == 0) mu <- rep(0, d)
+  if (length(mu) != d) stop("The length of mu must be the same as the dimension of z.")
+  if (length(lambda.init) == 0) lambda.init <- rep(0, d)
+  if (length(lambda.init) != d) stop("The length of lambda.init must be the same as the dimension of z.")
+
+  weight.control0 <- list(allow.negative = FALSE, renormalise = FALSE, tolerance = NULL, truncate.to = 0)
+  weight.control <- utils::modifyList(weight.control0, weight.control, keep.null = TRUE)
+  wghts <- do.call(processWeights, c(list(ct = ct, n = n, verbose = verbose), weight.control))
+  ct <- wghts$ct
+  nonz <- wghts$nonz
+
+  ret <- ETCPP(z = z[nonz, , drop = FALSE], ct = ct[nonz], mu = mu,
+               lambda_init = lambda.init, return_weights = return.weights,
+               deriv = deriv, thresh = thresh, itermax = itermax,
+               verbose = verbose, alpha = alpha, beta = beta,
+               backeps = backeps, grad_tol = gradtol,
+               step_tol = steptol, f_tol = ftol, stallmax = stallmax)
+
+  # Restore zero-weight observations
+  if (return.weights && !is.null(ret$wts)) {
+    wts <- numeric(n)
+    names(wts) <- rownames(z)
+    wts[nonz] <- ret$wts
+    ret$wts <- wts
+  }
+
+  if (ret$exitcode > 0) ret$logelr <- -Inf
   return(ret)
 }
 
@@ -593,11 +694,11 @@ EuL <- function(z, mu = NULL, ct = NULL, vt = NULL, shift = NULL,
 #' Unified empirical likelihood wrapper
 #'
 #' @description
-#' Call \code{EL0()}, \code{EL1()}, or \code{EuL()} through a single interface.
+#' Call \code{EL0()}, \code{EL1()}, \code{EuL()}, or `[ET()]` through a single interface.
 #' If extrapolation is requested, switch to dedicated functions.
 #' Anything method-specific goes into \code{EL.args}.
 #'
-#' @param type Character: one of \code{c("auto", "EL1", "EL0", "EuL")}. If \code{"auto"},
+#' @param type Character: one of \code{c("auto", "EL1", "EL0", "EuL", "ET")}. If \code{"auto"},
 #'   uses \code{"EL1"} for multi-variate data and \code{"EL0"} for uni-variate.
 #' @inheritParams EL1
 #' @param chull.fail Character: \code{"none"} calls the original EL (which may return
@@ -608,7 +709,7 @@ EuL <- function(z, mu = NULL, ct = NULL, vt = NULL, shift = NULL,
 #'   \insertCite{liu2010adjusted}{smoothemplik}, and \code{"balanced"} adds two
 #'   pseudo-observations according to \insertCite{emerson2009calibration}{smoothemplik}.
 #' @param ... Named extra arguments passed to the selected back-end (e.g. \code{order},
-#'   \code{itermax}, \code{lambda.init}, \code{vt}, \code{trunc.to}, \code{boundary.tolerance}, ...).
+#'   \code{itermax}, \code{lambda.init}, \code{vt}, \code{truncate.to}, \code{boundary.tolerance}, ...).
 #'
 #' @return A list with either the return value of the selected back-end  or (for extrapolation
 #'   methods) at least the \code{logelr} list value and extrapolation attributes.
@@ -625,7 +726,9 @@ EuL <- function(z, mu = NULL, ct = NULL, vt = NULL, shift = NULL,
 #' EL(type = "EL1", z = x, mu = c(0, 0), order = 4, itermax = 50, return.weights = TRUE)
 #' # EuL with vt and truncation:
 #' set.seed(1)
-#' EL(type = "EuL", z = x, vt = runif(NROW(x)), weight.tolerance = 0.1, trunc.to = 0.1)
+#' EL(type = "EuL", z = x, vt = runif(NROW(x)), weight.control = list(tolerance = 0.1, truncate.to = 0.1))
+#'
+#' EL(type = "ET", z = 1:9, mu = 4, return.weights = TRUE)
 #'
 #' # Extrapolated variants
 #' set.seed(1)
@@ -638,56 +741,45 @@ EuL <- function(z, mu = NULL, ct = NULL, vt = NULL, shift = NULL,
 #'
 #' @export
 EL <- function(z, ct = NULL, mu = NULL, shift = NULL,
-               type = c("auto", "EL1", "EL0", "EuL"),
+               type = c("auto", "EL1", "EL0", "EuL", "ET"),
                chull.fail = c("none", "taylor", "wald", "adjusted", "adjusted2", "balanced"),
-               renormalise = FALSE, return.weights = FALSE, weight.tolerance = NULL,
-               verbose = FALSE, ...) {
+               return.weights = FALSE, verbose = FALSE, ...) {
 
   type <- match.arg(type)
   if (type == "auto") type <- if (NCOL(z) == 1) "EL0" else "EL1"
   chull.fail <-  match.arg(chull.fail)
   chull.fail <- tolower(chull.fail)  # Preventing Wald and Taylor
 
-  if (type == "EuL" & !renormalise) renormalise <- TRUE
-
-  if (is.null(ct)) ct <- rep(1, NROW(z))
-  zct <- ct == 0
-  if (any(zct)) {
-    z <- if (!is.null(dim(z))) z[!zct, , drop = FALSE] else z[!zct]
-    ct <- ct[!zct]
-    if (!is.null(shift)) shift <- shift[!zct]
-  }
-
   # Extrapolated EL requires a default mu -- providing 0
   if (chull.fail %in% c("taylor", "wald") && is.null(mu)) mu <- rep(0, NCOL(z))
 
   # Common args shared by all back-ends, without the NULLs
-  base_args <- list(z = z, ct = ct, mu = mu, shift = shift, renormalise = renormalise,
-    return.weights = return.weights, weight.tolerance = weight.tolerance, verbose = verbose)
+  base_args <- list(z = z, ct = ct, mu = mu, shift = shift,
+    return.weights = return.weights, verbose = verbose)
   base_args <- base_args[!vapply(base_args, is.null, logical(1))]
 
-  # Collect method-specific extras from the ellipsis
+  # Collect method-specific extra arguments from the ellipsis
   dots <- list(...)
   if (length(dots) > 0) {
-    if (is.null(names(dots)) || any(names(dots) == "")) stop("All extra arguments in `...` must be named.")
+    if (is.null(names(dots)) || anyNA(names(dots)) || any(names(dots) == ""))
+      stop("All extra arguments in `...` must be named.")
+    if (anyDuplicated(names(dots)))
+      stop("Duplicated arguments in `...`.")
   }
   call.args <- c(base_args, dots)
 
-
+  # Ordinary EL, ET or EuL: all weight processing is done by the back-end
   if (chull.fail == "none") {
-    res <- switch(
-      type,
-      EL1 = do.call(EL1, call.args),
-      EL0 = do.call(EL0, call.args),
-      EuL = do.call(EuL, call.args)
-    )
+    backend <- switch(type, EL0 = EL0, EL1 = EL1, EuL = EuL, ET = ET)
+    res <- do.call(backend, call.args)
   } else if (chull.fail == "taylor") {
     call.args$type <- type
     res <- switch(
       type,
       EL1 = do.call(ExEL1, call.args),
       EL0 = do.call(ExEL1, call.args),
-      EuL = stop("Euclidean likelihood needs no extrapolation. Call it without the 'chull.fail' argument.")
+      EuL = stop("Euclidean likelihood needs no extrapolation. Call it without the 'chull.fail' argument."),
+      ET  = stop("Exponential tilting needs no extrapolation. Call it without the 'chull.fail' argument.")
     )
     res <- list(logelr = res)
   } else if (chull.fail == "wald") {
@@ -696,21 +788,23 @@ EL <- function(z, ct = NULL, mu = NULL, shift = NULL,
       type,
       EL1 = do.call(ExEL2, call.args),
       EL0 = do.call(ExEL2, call.args),
-      EuL = stop("Euclidean likelihood needs no extrapolation. Call it without the 'chull.fail' argument.")
+      EuL = stop("Euclidean likelihood needs no extrapolation. Call it without the 'chull.fail' argument."),
+      ET  = stop("Exponential tilting needs no extrapolation. Call it without the 'chull.fail' argument.")
     )
     res <- list(logelr = res)
   } else if (chull.fail == "adjusted") {
     if (is.null(dim(z))) z <- as.matrix(z)
     an <- max(1, log(nrow(z))/2)
     zm <- apply(z, 2, stats::weighted.mean, w = ct)
-    point1 <- -zm * an
+    point1 <- mu - an * (zm - mu)  # For the moment function g = z-mu, the extra obs. is -a*mean(g)
     call.args$z <- rbind(z, point1)
     call.args$ct <- c(ct, mean(ct))
     res <- switch(
       type,
       EL1 = do.call(EL1, call.args),
       EL0 = do.call(EL0, call.args),
-      EuL = stop("Euclidean likelihood needs no extrapolation. Call it without the 'chull.fail' argument.")
+      EuL = stop("Euclidean likelihood needs no extrapolation. Call it without the 'chull.fail' argument."),
+      EuL = stop("Exponential tilting needs no extrapolation. Call it without the 'chull.fail' argument.")
     )
     attr(res, "point1") <- point1
   } else if (chull.fail == "adjusted2") {
@@ -720,7 +814,7 @@ EL <- function(z, ct = NULL, mu = NULL, shift = NULL,
     b2 <- attr(b, "components")[2]
     zm <- apply(z, 2, stats::weighted.mean, w = ct)
     if (NCOL(z) == 1) {
-      point1 <- -zm*b/2
+      point1 <- -zm*b/2  # TODO: this is wrong! We must work in the space of moment functions, not z!
       point2 <- NULL
     } else {
       point1 <- -zm*b1/2
@@ -732,7 +826,8 @@ EL <- function(z, ct = NULL, mu = NULL, shift = NULL,
       type,
       EL1 = do.call(EL1, call.args),
       EL0 = do.call(EL0, call.args),
-      EuL = stop("Euclidean likelihood needs no extrapolation. Call it without the 'chull.fail' argument.")
+      EuL = stop("Euclidean likelihood needs no extrapolation. Call it without the 'chull.fail' argument."),
+      ET  = stop("Exponential tilting needs no extrapolation. Call it without the 'chull.fail' argument.")
     )
     attr(res, "point1") <- point1
     attr(res, "point2") <- point2
@@ -750,12 +845,13 @@ EL <- function(z, ct = NULL, mu = NULL, shift = NULL,
     point1 <- -zbar * delta
     point2 <- (2+delta)*zbar
     call.args$z <- rbind(z, point1, point2)
-    call.args$ct <- c(ct, rep(mean(ct), 2))
+    if (!is.null(ct)) call.args$ct <- c(ct, rep(mean(ct), 2))
     res <- switch(
       type,
       EL1 = do.call(EL1, call.args),
       EL0 = do.call(EL0, call.args),
-      EuL = stop("Euclidean likelihood needs no extrapolation. Call it without the 'chull.fail' argument.")
+      EuL = stop("Euclidean likelihood needs no extrapolation. Call it without the 'chull.fail' argument."),
+      ET  = stop("Exponential tilting needs no extrapolation. Call it without the 'chull.fail' argument.")
     )
     attr(res, "point1") <- point1
     attr(res, "point2") <- point2
@@ -765,4 +861,7 @@ EL <- function(z, ct = NULL, mu = NULL, shift = NULL,
   attr(res, "method") <- type
   res
 }
+
+
+
 

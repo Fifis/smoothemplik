@@ -10,20 +10,19 @@ EuL(
   ct = NULL,
   vt = NULL,
   shift = NULL,
-  weight.tolerance = NULL,
-  trunc.to = 0,
-  renormalise = TRUE,
   return.weights = FALSE,
-  verbose = FALSE
+  verbose = FALSE,
+  weight.control = list(allow.negative = FALSE, renormalise = FALSE, tolerance = NULL,
+    truncate.to = 0)
 )
 }
 \arguments{
-\item{z}{Numeric data vector.}
+\item{z}{Numeric vector or matrix with one data vector per column.}
 
 \item{mu}{Hypothesised mean of \code{z} in the moment condition.}
 
 \item{ct}{Numeric count variable with non-negative values that indicates the multiplicity of observations.
-Can be fractional. Very small counts below the threshold \code{weight.tolerance} are zeroed.}
+Can be fractional. See [processWeights()] for weight truncation and normalisation.}
 
 \item{vt}{Numeric vector: non-negative variance weights for estimating the conditional
 variance of \code{z}. Probabilities are returned only for the observations where \code{vt > 0}.}
@@ -31,22 +30,13 @@ variance of \code{z}. Probabilities are returned only for the observations where
 \item{shift}{The value to add in the denominator (useful in case there are extra Lagrange multipliers):
 \eqn{1 + \lambda'Z + shift}{1 + lambda'Z + shift.}.}
 
-\item{weight.tolerance}{Weight tolerance for counts to improve numerical stability
-(defaults to \code{sqrt(.Machine$double.eps)} times the maximum weight).}
-
-\item{trunc.to}{Counts under \code{weight.tolerance} will be set to this value.
-In most cases, setting this to \code{0} (default) or \code{weight.tolerance}
-is a viable solution for the zero-denominator problem.}
-
-\item{renormalise}{If \code{FALSE}, then uses the total sum of counts as the number of observations,
-like in vanilla empirical likelihood, due to formula (2.9) in \insertCite{owen2001empirical}{smoothemplik},
-otherwise re-normalises the counts to 1 according to \insertCite{cosma2019inference}{smoothemplik}
-(see p. 170, the topmost formula).}
-
 \item{return.weights}{Logical: if \code{TRUE}, returns the empirical probabilities.
 Default is memory-saving (\code{FALSE}).}
 
 \item{verbose}{Logical: if \code{TRUE}, prints warnings.}
+
+\item{weight.control}{Named list of arguments passed to [processWeights()],
+including \code{renormalise}, \code{tolerance}, and \code{truncate.to}.}
 }
 \value{
 A list with the same structure as that in [EL1()].
@@ -67,6 +57,16 @@ provides more flexibility through the two sets of weights. If \code{ct} and
 \code{vt} are not provided, their default value is set to 1, and the resulting
 estimator is the CUE-GMM estimator: a quadratic form in which the unconditional
 mean vector is weighted by the inverse of the unconditional variance.
+
+Unlike empirical likelihood and exponential tilting, Euclidean likelihood
+permits negative implied weights. Consequently, the hypothesised mean need
+not belong to the convex hull of the observations.
+
+The analytical solution requires the variance-weighted covariance matrix
+to be non-singular. Observations with zero count weights but positive
+variance weights may receive non-zero implied weights.
+
+The returned log-ELR is the negative local weighted Euclidean discrepancy.
 }
 \examples{
 set.seed(1)

@@ -4,7 +4,7 @@
 \alias{ctracelr}
 \title{Compute empirical likelihood on a trajectory}
 \usage{
-ctracelr(z, ct = NULL, mu0, mu1, N = 5, order = 4, verbose = FALSE, ...)
+ctracelr(z, ct = NULL, mu0, mu1, N = 5, verbose = FALSE, ...)
 }
 \arguments{
 \item{z}{Passed to [EL1()].}
@@ -17,15 +17,15 @@ ctracelr(z, ct = NULL, mu0, mu1, N = 5, order = 4, verbose = FALSE, ...)
 
 \item{N}{Number of segments into which the path is split (i. e. \code{N+1} steps are used).}
 
-\item{order}{Passed to [EL1()]. It is highly advised to avoid using \code{NA}
-(no extrapolation) because the lambda search may fail with unmodified logarithm.}
-
 \item{verbose}{Logical: report iteration progress?}
 
 \item{...}{Passed to [EL1()].
 
 This function does not accept the starting lambda because it is much faster (3--5 times)
 to reuse the lambda from the previous iteration.}
+
+\item{order}{Passed to [EL1()]. It is highly advised to avoid using \code{NA}
+(no extrapolation) because the lambda search may fail with unmodified logarithm.}
 }
 \value{
 A matrix with one row at each mean from mu0 to mu1 and a column for each EL return value (except EL weights).
