@@ -22,3 +22,16 @@ test_that("EL1 derivatives behave adequately", {
   Xbar <- colMeans(X)
   expect_equal(EL1(X, mu = Xbar, deriv = TRUE)$deriv[1], 0, tolerance = 1e-12)
 })
+
+test_that("EL0 and EL1 use the exact logarithm by default", {
+  z <- c(1, 4, 5, 5, 6, 6)
+  ct <- 1:6
+  mu <- 1.2
+  a <- EL0(z, mu = mu, ct = ct, deriv = TRUE)
+  b <- EL1(z, mu = mu, ct = ct, deriv = TRUE)
+  expect_equal(a$lam, b$lam, tolerance = 1e-10)
+  expect_equal(a$logelr, b$logelr, tolerance = 1e-10)
+  sgn <- sign(mu - weighted.mean(z, ct))
+  expect_equal(a$deriv[1], sgn*b$deriv[1], tolerance = 1e-10)
+  expect_equal(a$deriv[2], b$deriv[2], tolerance = 1e-10)
+})

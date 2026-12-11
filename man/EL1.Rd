@@ -20,7 +20,7 @@ EL1(
   deriv = FALSE,
   weight.control = list(allow.negative = FALSE, renormalise = FALSE, tolerance = NULL,
     truncate.to = 0),
-  log.control = list(order = 4, lower = NULL, upper = NULL),
+  log.control = list(order = NULL, lower = NULL, upper = NULL),
   thresh = 1e-30,
   itermax = 100L,
   verbose = FALSE,

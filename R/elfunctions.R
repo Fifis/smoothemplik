@@ -432,7 +432,7 @@ EL0 <- function(z, mu = NULL, ct = NULL, shift = NULL, return.weights = FALSE,
 EL1 <- function(z, mu = NULL, ct = NULL, shift = NULL, lambda.init = NULL,
                 return.weights = FALSE,  deriv = FALSE,
                 weight.control = list(allow.negative = FALSE, renormalise = FALSE, tolerance = NULL, truncate.to = 0),
-                log.control = list(order = 4, lower = NULL, upper = NULL),
+                log.control = list(order = NULL, lower = NULL, upper = NULL),
                 thresh = 1e-30, itermax = 100L, verbose = FALSE,
                 alpha = 0.3, beta = 0.8, backeps = 0,
                 gradtol = 1e-12, steptol = 1e-12, ftol = 1e-14, stallmax = 5) {
@@ -452,7 +452,7 @@ EL1 <- function(z, mu = NULL, ct = NULL, shift = NULL, lambda.init = NULL,
   if (length(lambda.init) != d) stop("The length of lambda.init must be the same as the dimension of z.")
   if (any(!is.finite(lambda.init))) stop("Non-finite starting lambdas are not allowed.")
 
-  log.control0 <- list(order = 4, lower = NULL, upper = NULL)
+  log.control0 <- list(order = NULL, lower = NULL, upper = NULL)
   log.control <- utils::modifyList(log.control0, log.control, keep.null = TRUE)
   if (is.null(log.control$order) || is.na(log.control$order) || log.control$order == 0) log.control$order <- NA_integer_
   if (is.null(log.control$lower)) log.control$lower <- rep(1/n, n)
@@ -661,6 +661,134 @@ EuL <- function(z, mu = NULL, ct = NULL, vt = NULL, shift = NULL,
   return(ret)
 }
 
+
+#' Multi-variate exponential tilting with counts
+#'
+#' Implements the exponential-tilting-ratio criterion for the mean of the
+#' coordinates of \code{z} (with the hypothesised value \code{mu}).
+#' Counts may be fractional and may represent kernel observation weights
+#' in local likelihood problems.
+#'
+#' @inheritParams EL1
+#' @param deriv Logical: if \code{TRUE}, computes and returns the first two
+#'   directional derivatives of log-ETR w.r.t. \code{mu} along the ray from
+#'   the count-weighted sample mean towards the hypothesised value.
+#'
+#' @details
+#' Exponential tilting (ET) is a member of the generalised empirical
+#' likelihood family described in
+#' \insertCite{newey2004higher}{smoothemplik} and
+#' \insertCite{schennach2007point}{smoothemplik}.
+#'
+#' Negative weights are not allowed. Observations with zero counts
+#' do not contribute to the objective function.
+#'
+#' Let \eqn{z_i^* := z_i - \mu}{Z[i] := z[i] - mu} be the recentred
+#' observations, let \eqn{N := \sum_i c_i}{N := sum(c[i])} be the total
+#' sum of the processed counts, and let
+#' \eqn{w_i := c_i/N}{w[i] := c[i]/N} be the normalised counts.
+#'
+#' The implied probabilities minimise the Kullback--Leibler discrepancy
+#' from the distribution defined by the normalised counts:
+#' \deqn{\min_p \sum_i p_i \log(p_i/w_i)}{min_p sum_i p[i] * log(p[i]/w[i])}
+#' subject to
+#' \deqn{\sum_i p_i = 1,\qquad \sum_i p_i z_i^* = 0.}
+#'
+#' The resulting implied probabilities are
+#' \deqn{p_i(\lambda) =
+#'   \frac{w_i \exp(\lambda' z_i^*)}
+#'        {\sum_j w_j \exp(\lambda' z_j^*)}.}
+#'
+#' The search for the lambda multipliers is carried out via a damped
+#' Newton method applied to the convex log-partition function:
+#' \deqn{\Phi(\lambda) =
+#'   \log\left(\sum_i w_i \exp(\lambda' z_i^*)\right).}
+#'
+#' Its gradient and Hessian are the mean and covariance matrix,
+#' respectively, of the recentred observations under the implied
+#' probabilities.
+#'
+#' The log-partition function is evaluated using the log-sum-exp
+#' identity to avoid numerical overflow. Near zero, an alternative
+#' expression based on \code{expm1()} and \code{log1p()} is used to
+#' avoid loss of numerical precision.
+#'
+#' If \code{weight.control$renormalise} is \code{FALSE}, the total sum
+#' of the processed counts is used to scale the objective function.
+#' Otherwise, the counts are normalised to sum to one.
+#' The returned log-ETR is
+#' \deqn{\log ETR = N\Phi(\hat\lambda)
+#'   = -N\sum_i \hat p_i \log(\hat p_i/w_i).}
+#' Re-normalisation of the counts does not affect the theoretical
+#' values of the lambda multipliers or implied probabilities.
+#'
+#' Unlike empirical likelihood, exponential tilting does not require
+#' Taylor approximation of the logarithm during optimisation.
+#' The reason it does not need Taylor approximation is, its objective function is defined and smooth for every finite multiplier.
+#' However, a finite solution for lambda exists only if \code{mu}
+#' belongs to the relative interior of the convex hull of the
+#' observations with strictly positive processed counts.
+#'
+#' @return A list with the following values:
+#' \describe{
+#'     \item{logelr}{Logarithm of the exponential tilting ratio,
+#'       equal to zero if the hypothesised mean is equal to the
+#'       weighted sample mean.}
+#'     \item{lam}{Vector of Lagrange multipliers.}
+#'     \item{wts}{Observation probabilities, with one element per
+#'       original observation. Returned if \code{return.weights = TRUE};
+#'       otherwise \code{NULL}.}
+#'     \item{deriv}{Length-2 vector containing the first and second
+#'       directional derivatives along the ray towards \code{mu}
+#'       (if \code{deriv = TRUE}).}
+#'     \item{exitcode}{Integer termination code: 0 indicates success,
+#'       1 indicates that the maximum number of iterations has been reached,
+#'       and 3 indicates an inaccurate or non-finite numerical solution.}
+#'     \item{iter}{Number of iterations taken.}
+#'     \item{ndec}{Newton decrement.}
+#'     \item{gradnorm}{Euclidean norm of the probability-weighted
+#'       moment vector at the returned lambda.}
+#' }
+#'
+#' In case of unsuccessful optimisation, \code{logelr} is set to
+#' \code{-Inf}. If requested, the probabilities at the last valid
+#' iterate may still be returned, but they need not satisfy the
+#' moment restrictions.
+#'
+#' If the direction of the ray is zero, both directional derivatives
+#' are set to zero by convention. The second directional derivative
+#' may be \code{NA} if the tilted covariance matrix is singular.
+#'
+#' @references
+#' \insertAllCited{}
+#'
+#' @seealso [EL1()], [EL0()], [EuL()], [processWeights()]
+#'
+#' @examples
+#' # Uni-variate exponential tilting
+#' a <- ET(-4:5, mu = 0, return.weights = TRUE)
+#' sum(a$wts)  # Unity
+#' sum(a$wts * (-4:5))  # Zero
+#'
+#' # Multi-variate exponential tilting with counts
+#' z <- as.matrix(expand.grid(x = c(-1, 1), y = c(-1, 1)))
+#' ct <- c(6, 2, 3, 1)
+#' a <- ET(z, ct = ct, return.weights = TRUE, deriv = TRUE)
+#' a$lam
+#' sum(a$wts)  # Unity
+#' colSums(a$wts * z)  # Zero
+#'
+#' # Direct evaluation of the Kullback--Leibler discrepancy
+#' w <- ct / sum(ct)
+#' -sum(ct) * sum(a$wts * log(a$wts / w))
+#' a$logelr
+#'
+#' # Re-normalisation does not affect lambda or implied probabilities
+#' b <- ET(z, ct = ct, return.weights = TRUE, weight.control = list(renormalise = TRUE))
+#' all.equal(a$lam, b$lam)
+#' all.equal(a$wts, b$wts)
+#' all.equal(a$logelr / sum(ct), b$logelr)
+#' @export
 ET <- function(z, mu = NULL, ct = NULL, lambda.init = NULL,
                return.weights = FALSE, deriv = FALSE,
                weight.control = list(allow.negative = FALSE, renormalise = FALSE, tolerance = NULL, truncate.to = 0),

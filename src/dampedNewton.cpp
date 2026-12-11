@@ -1,4 +1,8 @@
 #include <RcppArmadillo.h>
+#include <limits>
+#include <algorithm>
+#include <cmath>
+
 using namespace Rcpp;
 using namespace arma;
 
@@ -77,12 +81,18 @@ List dampedNewtonCPP(Function fn, NumericVector par,
 
       bool finite_trial = std::isfinite(fnew) && gnew.is_finite() && hnew.is_finite();
       if (finite_trial) {
-        double armijo = f + alpha * t * arma::dot(g, step) + backeps;
-        double df = f - fnew; // > 0 if decrease
-        if (fnew <= armijo || df > 1e-16 || t < 1e-6) {
-          // Accept trial update (either Armijo satisfied, or tiny measurable decrease, or tiny step)
+        const double armijo = f + alpha * t * gTp + backeps;
+        // Allow for rounding errors when the predicted objective improvement is below floating-point resolution.
+        const double roundoff = 8.0 * std::numeric_limits<double>::epsilon() * std::max(1.0, std::abs(f));
+        // 3 conditions:
+        // - The predicted improvement is too small to measure reliably.
+        // - The objective has not deteriorated beyond the rounding allowance.
+        // - The gradient nevertheless improves, indicating that the trial step is numerically useful.
+        const bool near_optimum = std::abs(gTp) <= roundoff && fnew <= f + roundoff && arma::norm(gnew, 2) < gradnorm;
+        if (fnew <= armijo || near_optimum) {
           x = x_trial;  f = fnew;  g = gnew;  h = hnew;
-          if (t < 1e-6 && verbose) Rcout << "Line search: tiny step " << t << " accepted.\n";
+          if (near_optimum && fnew > armijo && verbose)
+            Rcout << "Line search: round-off-limited step ", t, " accepted.\n";
           break;
         }
       }
@@ -101,12 +111,13 @@ List dampedNewtonCPP(Function fn, NumericVector par,
       }
     }
 
+    gradnorm = arma::norm(g, 2);
     double rel_step = arma::norm(x - x_prev, 2) / std::max(1.0, arma::norm(x, 2));
     double rel_f    = std::abs(f - f_prev) / std::max(1.0, std::abs(f));
 
     if (verbose) Rcout << "Iter " << iter << "  f=" << f << "  |grad|=" << gradnorm
                        << "  decr=" << ndec << "  shrink=" << t
-                       << "  g'p=" << arma::dot(g, step)
+                       << "  g'p=" << gTp
                        << "  trace(H)=" << arma::trace(h)
                        << "  rel_step=" << rel_step
                        << "  rel_f=" << rel_f
