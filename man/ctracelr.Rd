@@ -22,10 +22,10 @@ ctracelr(z, ct = NULL, mu0, mu1, N = 5, verbose = FALSE, ...)
 \item{...}{Passed to \code{\link[=EL1]{EL1()}}.
 
 This function does not accept the starting lambda because it is much faster (3--5 times)
-to reuse the lambda from the previous iteration.}
+to reuse the lambda from the previous iteration.
 
-\item{order}{Passed to \code{\link[=EL1]{EL1()}}. It is highly advised to avoid using \code{NA}
-(no extrapolation) because the lambda search may fail with unmodified logarithm.}
+It is advised to avoid passing \code{log.control = list(order = NA)}
+(no extrapolation) to \code{ctracelr} because the lambda search may fail with the unmodified logarithm.}
 }
 \value{
 A matrix with one row at each mean from mu0 to mu1 and a column for each EL return value (except EL weights).

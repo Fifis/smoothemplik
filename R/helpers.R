@@ -267,6 +267,7 @@ trimmed.weighted.mean <- function(x, trim = 0, w = NULL, na.rm = FALSE, ...) {
 #' @param verbose Logical: show warnings about small weights?
 #' @param renormalise Logical: divide the weights by their total so that they
 #'   become valid probabilities?
+#' @param allow.negative Logical: skip non-negativity check for weights?
 #' @param tolerance Weight tolerance for counts to improve numerical stability
 #'   (defaults to \code{sqrt(.Machine$double.eps)} times the maximum weight).
 #' @param truncate.to Counts under \code{tolerance} will be set to this value.

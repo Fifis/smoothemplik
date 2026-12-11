@@ -24,6 +24,8 @@ processWeights(
 \item{renormalise}{Logical: divide the weights by their total so that they
 become valid probabilities?}
 
+\item{allow.negative}{Logical: skip non-negativity check for weights?}
+
 \item{tolerance}{Weight tolerance for counts to improve numerical stability
 (defaults to \code{sqrt(.Machine$double.eps)} times the maximum weight).}
 

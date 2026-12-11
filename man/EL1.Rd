@@ -54,6 +54,12 @@ of log-ELR w.r.t. \code{mu} in the direction of the hypothesised value.}
 
 \item{weight.control}{List of arguments passed to \code{\link[=processWeights]{processWeights()}}.}
 
+\item{log.control}{A named list containing the order of Taylor expansion of the logarithm
+(positive even integer such that the Taylor approximation of this order to
+\eqn{\log x}{log(x)} is self-concordant; usually 4 or 2) and the
+lower (default \code{1/NROW(z)}) and upper (default \code{Inf}) bounds beyond which it should occur
+(all three are spassed to \code{\link[=logTaylor]{logTaylor()}}).}
+
 \item{thresh}{Target tolerance on the squared Newton decrement: loop stops when \code{decr^2 <= thresh}.
 (If \code{verbose} is \code{TRUE}, decrement itself is printed.)}
 
@@ -78,13 +84,6 @@ Consider setting it to \code{1e-10} if backtracking seems to be failing due to r
 \item{ftol}{Function change tolerance: stop if the relative function-value change is less than \code{ftol}.}
 
 \item{stallmax}{Stop if both \code{rel_step <= steptol} and \code{rel_f <= ftol} hold for this many consecutive iterations.}
-
-\item{lower}{Lower cut-off for \code{\link[=logTaylor]{logTaylor()}}, default \code{1/NROW(z)}.}
-
-\item{upper}{Upper cut-off for \code{\link[=logTaylor]{logTaylor()}}, default \code{Inf}.}
-
-\item{order}{Positive even integer such that the Taylor approximation of this order to
-\eqn{\log x}{log(x)} is self-concordant; usually 4 or 2. Passed to \code{\link[=logTaylor]{logTaylor()}}.}
 }
 \value{
 A list with the following values:

@@ -46,6 +46,8 @@ for convex hull failure.}
 \item{kernel.args}{A list of arguments passed to \code{kernelWeights()} if
 \code{sel.weights} is a function.}
 
+\item{weight.control}{Passed to \code{\link[=EL]{EL()}}.}
+
 \item{minus}{If TRUE, returns SEL times -1 (for optimisation via minimisation).}
 
 \item{cores}{The number of cores used by \code{parallel::mclapply} to speed up the computation.}
@@ -73,8 +75,6 @@ otherwise, attaches certain attributes for diagnostics:
 \code{"probabilities"} for the matrix of weights (very large, not recommended for sample sizes larger than 2000).}
 
 \item{...}{Passed to \code{rho}.}
-
-\item{weight.tolerance}{Passed to \code{\link[=EL]{EL()}}.}
 }
 \value{
 A scalar with the SEL value and, if requested, attributes containing the diagnostic information attached to it.

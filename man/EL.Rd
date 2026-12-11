@@ -60,10 +60,12 @@ EL(type = "EL0", z = 1:9, mu = 4, boundary.tolerance = 1e-8)
 # EL1 with a custom order and iteration cap:
 set.seed(1)
 x <- cbind(rnorm(30), runif(30)-0.5)
-EL(type = "EL1", z = x, mu = c(0, 0), order = 4, itermax = 50, return.weights = TRUE)
+EL(type = "EL1", z = x, mu = c(0, 0), log.control = list(order = 4),
+   itermax = 50, return.weights = TRUE)
 # EuL with vt and truncation:
 set.seed(1)
-EL(type = "EuL", z = x, vt = runif(NROW(x)), weight.control = list(tolerance = 0.1, truncate.to = 0.1))
+EL(type = "EuL", z = x, vt = runif(NROW(x)),
+   weight.control = list(tolerance = 0.1, truncate.to = 0.1))
 
 EL(type = "ET", z = 1:9, mu = 4, return.weights = TRUE)
 

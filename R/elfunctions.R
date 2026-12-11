@@ -333,11 +333,12 @@ EL0 <- function(z, mu = NULL, ct = NULL, shift = NULL, return.weights = FALSE,
 #'   in sequential problems if supplied from the previous iteration.
 #' @param return.weights Logical: if \code{TRUE}, returns the empirical probabilities.
 #'   Default is memory-saving (\code{FALSE}).
-#' @param lower Lower cut-off for [logTaylor()], default \code{1/NROW(z)}.
-#' @param upper Upper cut-off for [logTaylor()], default \code{Inf}.
-#' @param order Positive even integer such that the Taylor approximation of this order to
-#'   \eqn{\log x}{log(x)} is self-concordant; usually 4 or 2. Passed to [logTaylor()].
 #' @param weight.control List of arguments passed to [processWeights()].
+#' @param log.control A named list containing the order of Taylor expansion of the logarithm
+#' (positive even integer such that the Taylor approximation of this order to
+#'   \eqn{\log x}{log(x)} is self-concordant; usually 4 or 2) and the
+#'   lower (default \code{1/NROW(z)}) and upper (default `Inf`) bounds beyond which it should occur
+#'   (all three are spassed to [logTaylor()]).
 #' @param deriv Logical: if \code{TRUE}, computes and returns the first two directional derivatives
 #'   of log-ELR w.r.t. \code{mu} in the direction of the hypothesised value.
 #' @param thresh Target tolerance on the squared Newton decrement: loop stops when \code{decr^2 <= thresh}.
@@ -503,13 +504,14 @@ EL1 <- function(z, mu = NULL, ct = NULL, shift = NULL, lambda.init = NULL,
 #' @param mu0 Starting point of trajectory
 #' @param mu1 End point of trajectory
 #' @param N Number of segments into which the path is split (i. e. \code{N+1} steps are used).
-#' @param order Passed to [EL1()]. It is highly advised to avoid using \code{NA}
-#'   (no extrapolation) because the lambda search may fail with unmodified logarithm.
 #' @param verbose Logical: report iteration progress?
 #' @param ... Passed to [EL1()].
 #'
 #' This function does not accept the starting lambda because it is much faster (3--5 times)
 #' to reuse the lambda from the previous iteration.
+#'
+#' It is advised to avoid passing `log.control = list(order = NA)`
+#' (no extrapolation) to `ctracelr` because the lambda search may fail with the unmodified logarithm.
 #'
 #' @return A matrix with one row at each mean from mu0 to mu1 and a column for each EL return value (except EL weights).
 #' @export
@@ -862,10 +864,12 @@ ET <- function(z, mu = NULL, ct = NULL, lambda.init = NULL,
 #' # EL1 with a custom order and iteration cap:
 #' set.seed(1)
 #' x <- cbind(rnorm(30), runif(30)-0.5)
-#' EL(type = "EL1", z = x, mu = c(0, 0), order = 4, itermax = 50, return.weights = TRUE)
+#' EL(type = "EL1", z = x, mu = c(0, 0), log.control = list(order = 4),
+#'    itermax = 50, return.weights = TRUE)
 #' # EuL with vt and truncation:
 #' set.seed(1)
-#' EL(type = "EuL", z = x, vt = runif(NROW(x)), weight.control = list(tolerance = 0.1, truncate.to = 0.1))
+#' EL(type = "EuL", z = x, vt = runif(NROW(x)),
+#'    weight.control = list(tolerance = 0.1, truncate.to = 0.1))
 #'
 #' EL(type = "ET", z = 1:9, mu = 4, return.weights = TRUE)
 #'
