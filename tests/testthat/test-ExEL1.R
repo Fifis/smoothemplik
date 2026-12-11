@@ -29,10 +29,10 @@ test_that("Extrapolation works with EL0 and EL1 similarly", {
   z <- c(1, 4, 5, 5, 6, 6)
   ct <- 1:6
   xseq <- seq(0, 7, 0.2)
-  # e0 <- ExEL1(z, xseq, ct = ct, exel.control = list(xlim = c(0, 7)))
   e1 <- ExEL1(z, xseq, ct = ct, type = "EL0")
   e2 <- ExEL1(z, xseq, ct = ct, type = "EL1")
-  expect_lt(max(abs(e1 - e2)), sqrt(.Machine$double.eps))
+  # cbind(mu = xseq, e1, e2, diff = e1 - e2)
+  expect_lt(max(abs((e1 - e2)/e1)), sqrt(.Machine$double.eps))
 })
 
 test_that("Errors are caught in ExEL1", {

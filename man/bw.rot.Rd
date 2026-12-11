@@ -34,7 +34,7 @@ A numeric vector of bandwidths that are a reasonable start optimal non-parametri
 }
 \description{
 A fail-safe function that would return a nice Silverman-like bandwidth
-  suggestion for data for which the standard deviation might be NA or 0.
+suggestion for data for which the standard deviation might be NA or 0.
 }
 \details{
 \eqn{\Sigma = \mathrm{\mathop{diag}}(\sigma^2_k)}{\Sigma = diag(\sigma^2_k)}
@@ -48,7 +48,6 @@ Then, the formula 4.12 in Silverman (1986) depends only on \eqn{\alpha}{\alpha},
 second derivative of the density. The (i, i)th element of the Hessian of multi-variate normal
 (\eqn{\phi(x_1, \ldots, x_d) = \phi(X)}{\phi(x_1, ..., x_d) = \phi(X)}) is
 \eqn{\phi(X)(x_i^2 - \sigma^2_i)/\sigma_i^4}{\phi(X)(x_i^2 - \sigma^2_i)/\sigma_i^4}.
-
 
 The rule-of-thumb bandwidth is obtained under the assumption that the true
 density is multivariate normal with zero covariances

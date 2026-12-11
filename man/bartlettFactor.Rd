@@ -10,20 +10,20 @@ bartlettFactor(x, centre = TRUE, bias.adj = TRUE)
 \item{x}{Numeric vector or matrix of estimating functions. If a matrix,
 rows are observations and columns are the components of \eqn{g}.}
 
-\item{centre}{Logical. If `TRUE` (default), centre each column of `x` by its
+\item{centre}{Logical. If \code{TRUE} (default), centre each column of \code{x} by its
 sample mean before computing the correction (this corresponds to plugging in
 a consistent \eqn{\hat\theta} so that
 \eqn{n^{-1}\sum g_i(\hat\theta)\approx 0}{1/n sum_i g_i(^theta) ~ 0}).}
 
-\item{bias.adj}{Logical. If `TRUE` (default), use the bias-reduced
+\item{bias.adj}{Logical. If \code{TRUE} (default), use the bias-reduced
 moment estimators. When \eqn{n \le 4}, the adjustment is disabled automatically.}
 }
 \value{
 Numeric scalar: the estimated Bartlett correction factor \eqn{b}.
-  For multivariate inputs, the value has an attribute \code{"components"} equal to
-  \code{c(b1, b2)} where \code{b = b_1 - b_2}. If \code{bias.adj = TRUE}, attributes
-  \code{"unadjusted"} and \code{"unadjusted.components"} store the corresponding
-  unadjusted estimates.
+For multivariate inputs, the value has an attribute \code{"components"} equal to
+\code{c(b1, b2)} where \code{b = b_1 - b_2}. If \code{bias.adj = TRUE}, attributes
+\code{"unadjusted"} and \code{"unadjusted.components"} store the corresponding
+unadjusted estimates.
 }
 \description{
 Compute the Bartlett correction factor \eqn{b} for empirical likelihood based on

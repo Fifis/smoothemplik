@@ -40,7 +40,7 @@ sum of \code{weights}.}
 \item{bw}{Bandwidth for the kernel: a scalar or a vector of the same length as \code{ncol(x)}.
 Since it is the crucial parameter in many applications, a warning is thrown if the bandwidth
 is not supplied, and then, Silverman's rule of thumb (via \code{bw.row()}) is applied
-to *every dimension* of \code{x}.}
+to \emph{every dimension} of \code{x}.}
 
 \item{kernel}{Character describing the desired kernel type. NB: due to limited machine precision, even Gaussian has finite support.}
 
@@ -68,7 +68,7 @@ of \code{x} via \code{ecdf} in order to map all values into the [0, 1] range. Ma
 be an integer vector of indices of columns to which the PIT should be applied.}
 }
 \value{
-A list of arguments that are taken by [kernelDensity()] and [kernelSmooth()].
+A list of arguments that are taken by \code{\link[=kernelDensity]{kernelDensity()}} and \code{\link[=kernelSmooth]{kernelSmooth()}}.
 }
 \description{
 Checks if the order is 2, 4, or 6, transforms the objects into matrices,

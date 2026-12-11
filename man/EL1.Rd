@@ -5,7 +5,7 @@
 \title{Self-concordant multi-variate empirical likelihood with counts}
 \source{
 This original code was written for \insertCite{owen2013self}{smoothemplik}
-and [published online](https://artowen.su.domains/empirical/) by Art B. Owen
+and \href{https://artowen.su.domains/empirical/}{published online} by Art B. Owen
 (March 2015, February 2017). The present version was rewritten in \code{Rcpp} and
 slightly reworked to contain fewer inner functions and loops.
 }
@@ -52,7 +52,7 @@ Default is memory-saving (\code{FALSE}).}
 \item{deriv}{Logical: if \code{TRUE}, computes and returns the first two directional derivatives
 of log-ELR w.r.t. \code{mu} in the direction of the hypothesised value.}
 
-\item{weight.control}{List of arguments passed to [processWeights()].}
+\item{weight.control}{List of arguments passed to \code{\link[=processWeights]{processWeights()}}.}
 
 \item{thresh}{Target tolerance on the squared Newton decrement: loop stops when \code{decr^2 <= thresh}.
 (If \code{verbose} is \code{TRUE}, decrement itself is printed.)}
@@ -79,24 +79,24 @@ Consider setting it to \code{1e-10} if backtracking seems to be failing due to r
 
 \item{stallmax}{Stop if both \code{rel_step <= steptol} and \code{rel_f <= ftol} hold for this many consecutive iterations.}
 
-\item{lower}{Lower cut-off for [logTaylor()], default \code{1/NROW(z)}.}
+\item{lower}{Lower cut-off for \code{\link[=logTaylor]{logTaylor()}}, default \code{1/NROW(z)}.}
 
-\item{upper}{Upper cut-off for [logTaylor()], default \code{Inf}.}
+\item{upper}{Upper cut-off for \code{\link[=logTaylor]{logTaylor()}}, default \code{Inf}.}
 
 \item{order}{Positive even integer such that the Taylor approximation of this order to
-\eqn{\log x}{log(x)} is self-concordant; usually 4 or 2. Passed to [logTaylor()].}
+\eqn{\log x}{log(x)} is self-concordant; usually 4 or 2. Passed to \code{\link[=logTaylor]{logTaylor()}}.}
 }
 \value{
 A list with the following values:
 \describe{
-    \item{logelr}{Log of empirical likelihood ratio (equal to 0 if the hypothesised mean is equal to the sample mean)}
-    \item{lam}{Vector of Lagrange multipliers}
-    \item{wts}{Observation weights/probabilities (vector of length n)}
-    \item{deriv}{Length-2 vector: directional first and second derivatives along the ray toward mu (if \code{deriv = TRUE})}
-    \item{exitcode}{Integer termination code returned by the numerical optimiser. Zero = success.}
-    \item{iter}{Number of iterations taken.}
-    \item{ndec}{Newton decrement (see Boyd & Vandenberghe).}
-    \item{gradnorm}{Norm of the gradient of log empirical likelihood.}
+\item{logelr}{Log of empirical likelihood ratio (equal to 0 if the hypothesised mean is equal to the sample mean)}
+\item{lam}{Vector of Lagrange multipliers}
+\item{wts}{Observation weights/probabilities (vector of length n)}
+\item{deriv}{Length-2 vector: directional first and second derivatives along the ray toward mu (if \code{deriv = TRUE})}
+\item{exitcode}{Integer termination code returned by the numerical optimiser. Zero = success.}
+\item{iter}{Number of iterations taken.}
+\item{ndec}{Newton decrement (see Boyd & Vandenberghe).}
+\item{gradnorm}{Norm of the gradient of log empirical likelihood.}
 }
 }
 \description{
@@ -121,7 +121,7 @@ pp. 464--466 for details. It is necessary that \code{0 < alpha < 1/2} and \code{
 \code{alpha = 0.3} seems better than 0.01 on some 2-dimensional test data (sometimes fewer iterations).
 
 The argument names, except for \code{lambda.init}, are matching the original names in Art B. Owen's implementation.
-The highly optimised one-dimensional counterpart, [EL0()], is designed to return a faster
+The highly optimised one-dimensional counterpart, \code{\link[=EL0]{EL0()}}, is designed to return a faster
 and a more accurate solution in the one-dimensional case.
 }
 \examples{
@@ -156,5 +156,5 @@ print(-2 * EL1(foc.lm(c(coef.el.constr, 3.14), xmat, yvec))$logelr)
 \insertAllCited{}
 }
 \seealso{
-[logTaylor()], [EL0()]
+\code{\link[=logTaylor]{logTaylor()}}, \code{\link[=EL0]{EL0()}}
 }

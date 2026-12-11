@@ -319,7 +319,7 @@ processWeights <- function(ct, n, verbose = FALSE, renormalise = FALSE,
   # Do not issue a warning if zero weights undergo idempotent truncation
   closeto0 <- (ct > 0 & ct < tolerance)
   if (any(closeto0)) {
-    if (verbose) warning("Counts closer to 0 than ", sprintf("%1.2e", tolerance),
+    if (verbose) warning("Positive counts closer to 0 than ", sprintf("%1.2e", tolerance),
                          " have been replaced with ", if (truncate.to == 0) "0." else truncate.to)
     ct[closeto0] <- truncate.to
   }

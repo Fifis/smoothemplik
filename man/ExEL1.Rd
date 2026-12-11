@@ -26,7 +26,7 @@ ExEL2(
 
 \item{mu}{Passed to \code{EL0}/\code{EL1}.}
 
-\item{type}{If \code{"EL0"}, uses uni-variate [EL0()] for calculations; same for \code{"EL1"}.}
+\item{type}{If \code{"EL0"}, uses uni-variate \code{\link[=EL0]{EL0()}} for calculations; same for \code{"EL1"}.}
 
 \item{exel.control}{A list with the following elements: \code{xlim} -- if \code{"auto"}, uses a quick boundary detection,
 otherwise should be a length-two numeric vector; \code{fmax} -- maximum allowed chi-squared statistic value for a thorough

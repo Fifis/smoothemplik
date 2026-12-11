@@ -32,14 +32,14 @@ brentZero(
 
 \item{extendInt}{Character:
 \describe{
-  \item{\code{"no"}}{Do not extend the interval (default).}
-  \item{\code{"yes"}}{Attempt to extend both ends until a sign change is found.}
-  \item{\code{"upX"}}{Assumes the function is increasing around the root and extends upward if needed.}
-  \item{\code{"downX"}}{Assumes the function is decreasing around the root and extends downward if needed.}
-  \item{\code{"right"}}{Attempt to extend the upper (right) end until a sign change is found.}
-  \item{\code{"left"}}{Attempt to extend the lower (left) end until a sign change is found.}
+\item{\code{"no"}}{Do not extend the interval (default).}
+\item{\code{"yes"}}{Attempt to extend both ends until a sign change is found.}
+\item{\code{"upX"}}{Assumes the function is increasing around the root and extends upward if needed.}
+\item{\code{"downX"}}{Assumes the function is decreasing around the root and extends downward if needed.}
+\item{\code{"right"}}{Attempt to extend the upper (right) end until a sign change is found.}
+\item{\code{"left"}}{Attempt to extend the lower (left) end until a sign change is found.}
 }
-This behavior mirrors that of [uniroot()].}
+This behavior mirrors that of \code{\link[=uniroot]{uniroot()}}.}
 
 \item{tol}{Small positive scalar: convergence tolerance. The search stops when the bracket size is smaller than
 \code{2 * .Machine$double.eps * abs(x) + tol}, or if the function evaluates to zero at the candidate root.}
@@ -53,12 +53,12 @@ and \code{trace = 2} provides detailed iteration-level output.}
 \value{
 A list with the following elements:
 \describe{
-  \item{root}{Location of the root.}
-  \item{f.root}{Function value at the root.}
-  \item{iter}{Total iteration count used.}
-  \item{init.it}{Number of initial \code{extendInt} iterations if there were any; NA otherwise.}
-  \item{estim.prec}{Estimate of the final bracket size.}
-  \item{exitcode}{0 for success, 1 for maximum initial iteration limit, 2 for maximum main iteration limit.}
+\item{root}{Location of the root.}
+\item{f.root}{Function value at the root.}
+\item{iter}{Total iteration count used.}
+\item{init.it}{Number of initial \code{extendInt} iterations if there were any; NA otherwise.}
+\item{estim.prec}{Estimate of the final bracket size.}
+\item{exitcode}{0 for success, 1 for maximum initial iteration limit, 2 for maximum main iteration limit.}
 }
 }
 \description{

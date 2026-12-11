@@ -9,19 +9,19 @@ smoothEmplik(
   theta,
   data,
   sel.weights = NULL,
-  weight.tolerance = 0,
-  type = c("auto", "EL0", "EL1", "EuL"),
+  type = c("auto", "EL0", "EL1", "EuL", "ET"),
   chull.fail = c("none", "taylor", "wald", "adjusted", "adjusted2", "balanced"),
   kernel.args = list(bw = NULL, kernel = "epanechnikov", order = 2, PIT = TRUE, sparse =
     TRUE),
+  weight.control = list(renormalise = TRUE, tolerance = 0, truncate.to = 0),
   minus = FALSE,
   cores = 1,
   chunks = NULL,
   sparse = FALSE,
   verbose = FALSE,
   bad.value = -Inf,
-  attach.attributes = c("none", "all", "ELRs", "residuals", "lam", "nabla", "converged",
-    "exitcode", "probabilities"),
+  attach.attributes = c("none", "all", "ELRs", "residuals", "lam", "nabla", "exitcode",
+    "probabilities"),
   ...
 )
 }
@@ -35,15 +35,13 @@ smoothEmplik(
 \item{sel.weights}{Either a matrix with valid kernel smoothing weights with rows adding up to 1,
 or a function that computes the kernel weights based on the \code{data} argument passed to \code{...}.}
 
-\item{weight.tolerance}{Passed to [EL()].}
-
 \item{type}{Character: \code{"auto"} for empirical likelihood, \code{"EuL"} for Euclidean likelihood,
-\code{"EL0"} for one-dimensional empirical likelihood. \code{"EL0"} is *strongly*
+\code{"EL0"} for one-dimensional empirical likelihood. \code{"EL0"} is \emph{strongly}
 recommended for 1-dimensional moment functions because it is faster and more robust:
 it searches for the Lagrange multiplier directly and has nice fail-safe options
 for convex hull failure.}
 
-\item{chull.fail}{Passed to [EL()].}
+\item{chull.fail}{Passed to \code{\link[=EL]{EL()}}.}
 
 \item{kernel.args}{A list of arguments passed to \code{kernelWeights()} if
 \code{sel.weights} is a function.}
@@ -71,11 +69,12 @@ otherwise, attaches certain attributes for diagnostics:
 \code{"residuals"} for the residuals (moment function values),
 \code{"lam"} for the Lagrange multipliers lambda in the EL problems,
 \code{"nabla"} for d/d(lambda)EL (should be close to zero because this must be true for any \code{theta}),
-\code{"converged"} for the convergence of #' individual EL problems,
 \code{"exitcode"} for the \code{EL} exit codes (0 for success),
 \code{"probabilities"} for the matrix of weights (very large, not recommended for sample sizes larger than 2000).}
 
 \item{...}{Passed to \code{rho}.}
+
+\item{weight.tolerance}{Passed to \code{\link[=EL]{EL()}}.}
 }
 \value{
 A scalar with the SEL value and, if requested, attributes containing the diagnostic information attached to it.

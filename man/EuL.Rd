@@ -12,7 +12,7 @@ EuL(
   shift = NULL,
   return.weights = FALSE,
   verbose = FALSE,
-  weight.control = list(allow.negative = FALSE, renormalise = FALSE, tolerance = NULL,
+  weight.control = list(allow.negative = TRUE, renormalise = TRUE, tolerance = NULL,
     truncate.to = 0)
 )
 }
@@ -22,7 +22,7 @@ EuL(
 \item{mu}{Hypothesised mean of \code{z} in the moment condition.}
 
 \item{ct}{Numeric count variable with non-negative values that indicates the multiplicity of observations.
-Can be fractional. See [processWeights()] for weight truncation and normalisation.}
+Can be fractional. See \code{\link[=processWeights]{processWeights()}} for weight truncation and normalisation.}
 
 \item{vt}{Numeric vector: non-negative variance weights for estimating the conditional
 variance of \code{z}. Probabilities are returned only for the observations where \code{vt > 0}.}
@@ -35,11 +35,11 @@ Default is memory-saving (\code{FALSE}).}
 
 \item{verbose}{Logical: if \code{TRUE}, prints warnings.}
 
-\item{weight.control}{Named list of arguments passed to [processWeights()],
+\item{weight.control}{Named list of arguments passed to \code{\link[=processWeights]{processWeights()}},
 including \code{renormalise}, \code{tolerance}, and \code{truncate.to}.}
 }
 \value{
-A list with the same structure as that in [EL1()].
+A list with the same structure as that in \code{\link[=EL1]{EL1()}}.
 }
 \description{
 Multi-variate Euclidean likelihood with analytical solution
@@ -81,5 +81,5 @@ colSums(a$wts * z)  # Zero
 \insertAllCited{}
 }
 \seealso{
-[EL1()]
+\code{\link[=EL1]{EL1()}}
 }

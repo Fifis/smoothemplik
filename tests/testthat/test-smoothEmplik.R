@@ -18,7 +18,7 @@ test_that("smoothEmplik works for a simple linear model", {
 
   SELopt <- smoothEmplik(rho = rho, theta = b.SEL$par, sel.weights = w, type = "EL0", attach.attributes = "all")
   a <- attributes(SELopt)
-  expect_equal(names(a), c("ELRs", "residuals", "lam", "nabla", "converged", "exitcode", "probabilities"))
+  expect_equal(names(a), c("ELRs", "residuals", "lam", "nabla", "exitcode", "probabilities"))
   r <- rho(b.SEL$par)
   expect_equal(a$residuals, r)
   expect_equal(a$exitcode, rep(0, 50))

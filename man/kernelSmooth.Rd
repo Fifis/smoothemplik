@@ -46,7 +46,7 @@ sum of \code{weights}.}
 \item{bw}{Bandwidth for the kernel: a scalar or a vector of the same length as \code{ncol(x)}.
 Since it is the crucial parameter in many applications, a warning is thrown if the bandwidth
 is not supplied, and then, Silverman's rule of thumb (via \code{bw.row()}) is applied
-to *every dimension* of \code{x}.}
+to \emph{every dimension} of \code{x}.}
 
 \item{kernel}{Character describing the desired kernel type. NB: due to limited machine precision, even Gaussian has finite support.}
 
@@ -89,25 +89,25 @@ to FALSE (shorthand).}
 \item{return.grid}{If \code{TRUE}, prepends \code{xout} to the return results.
 
 Standardisation is recommended for the purposes of numerical stability (sometimes
-  \code{lm()} might choke when the dependent variable takes very large absolute
-  values and its square is used).
+\code{lm()} might choke when the dependent variable takes very large absolute
+values and its square is used).
 
 The robust iterations are carried out, if requested, according to @cleveland1979robust.
 Huber weights are never zero; bisquare weights create a more robust re-descending
 estimator.
 
 Note: if \code{x} and \code{xout} are different but robust iterations were requested,
-  the robustification can take longer. TODO: do not estimate on (x, grid),
-  do the calculation with K.full straight away.
+the robustification can take longer. TODO: do not estimate on (x, grid),
+do the calculation with K.full straight away.
 
 Note: if \code{LOO} is used, it makes sense to de-duplicate observations first.
-  By default, this behaviour is not enforced in this function, but when it is
-  called in cross-validation routines, the de-duplication is forced. It makes
-  no sense to zero out once observation out of many repeated.}
+By default, this behaviour is not enforced in this function, but when it is
+called in cross-validation routines, the de-duplication is forced. It makes
+no sense to zero out once observation out of many repeated.}
 }
 \value{
 A vector of predicted values or, if \code{return.grid} is \code{TRUE},
-  a matrix with the predicted values in the last column.
+a matrix with the predicted values in the last column.
 }
 \description{
 Local kernel smoother

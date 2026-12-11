@@ -7,9 +7,9 @@
 ctracelr(z, ct = NULL, mu0, mu1, N = 5, verbose = FALSE, ...)
 }
 \arguments{
-\item{z}{Passed to [EL1()].}
+\item{z}{Passed to \code{\link[=EL1]{EL1()}}.}
 
-\item{ct}{Passed to [EL1()].}
+\item{ct}{Passed to \code{\link[=EL1]{EL1()}}.}
 
 \item{mu0}{Starting point of trajectory}
 
@@ -19,12 +19,12 @@ ctracelr(z, ct = NULL, mu0, mu1, N = 5, verbose = FALSE, ...)
 
 \item{verbose}{Logical: report iteration progress?}
 
-\item{...}{Passed to [EL1()].
+\item{...}{Passed to \code{\link[=EL1]{EL1()}}.
 
 This function does not accept the starting lambda because it is much faster (3--5 times)
 to reuse the lambda from the previous iteration.}
 
-\item{order}{Passed to [EL1()]. It is highly advised to avoid using \code{NA}
+\item{order}{Passed to \code{\link[=EL1]{EL1()}}. It is highly advised to avoid using \code{NA}
 (no extrapolation) because the lambda search may fail with unmodified logarithm.}
 }
 \value{

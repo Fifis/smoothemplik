@@ -67,9 +67,9 @@ cannot be less than this value.}
 
 \item{verbose}{Logical: print out the optimiser return code for diagnostics?}
 
-\item{attach.attributes}{Logical: if TRUE, returns the output of `optim()` for diagnostics.}
+\item{attach.attributes}{Logical: if TRUE, returns the output of \code{optim()} for diagnostics.}
 
-\item{control}{List: extra arguments to pass to the control-argument list of `optim`.}
+\item{control}{List: extra arguments to pass to the control-argument list of \code{optim}.}
 }
 \value{
 Numeric vector or scalar of the optimal bandwidth.

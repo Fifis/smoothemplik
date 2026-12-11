@@ -156,11 +156,7 @@ EL0 <- function(z, mu = NULL, ct = NULL, shift = NULL, return.weights = FALSE,
   }
 
   # The denominator for EL with counts is the sum of total counts, and with re-normalisation, it is the number of observations
-  n.denom <- if (weight.control$renormalise) n else sum(ct)
-  if (n.denom <= 0)
-    stop("Total weights after tolerance checks (", n.denom,
-         ") must be positive (check the counts and maybe decrease 'weight.control$tolerance', which is now ",
-         sprintf("%1.2e", ), ".")
+  n.denom <- sum(ct)
 
   # Enforcing the moment condition
   z <- z - mu
@@ -206,10 +202,10 @@ EL0 <- function(z, mu = NULL, ct = NULL, shift = NULL, return.weights = FALSE,
     # Do nothing, this is the default case
   } else {  # The main 'good' loop: EL may proceed because the spanning condition holds
     # Search bracket for lambda
+    posz <- z > 0
     negz <- z < 0
-    comp <- (ct / n.denom - 1 - shift) / z
-    min.lam <- suppressWarnings(max(comp[!negz]))
-    max.lam <- suppressWarnings(min(comp[negz]))
+    min.lam <- if (any(posz)) max((ct[posz] / n.denom - 1 - shift[posz]) / z[posz]) else -Inf
+    max.lam <- if (any(negz)) min((ct[negz] / n.denom - 1 - shift[negz]) / z[negz]) else Inf
     if (!is.finite(min.lam)) min.lam <- -max.lam
     if (!is.finite(max.lam)) max.lam <- -min.lam
     int <- c(min.lam, max.lam)
@@ -248,14 +244,14 @@ EL0 <- function(z, mu = NULL, ct = NULL, shift = NULL, return.weights = FALSE,
     if (!is.null(lam.list)) { # Some result with or without a warning as the second element of the list
       # Preparation for Owen's Taylor strategy
       lam <- lam.list$root
-      wvec <- ct * logTaylor(1 + z*lam + shift, der = 1, order = log.control$order, lower = log.control$lower, upper = log.control$upper)
-      if (!weight.control$renormalise) wvec <- wvec / n.denom
+      # Normalise implied weights unconditionally
+      wvec <- ct / n.denom * logTaylor(1 + z*lam + shift, der = 1, order = log.control$order, lower = log.control$lower, upper = log.control$upper)
       if (return.weights) wts[nonz] <- wvec
       logelr <- llik(lam)
       # Empirical fix for nonsensical probabilities
       # This should not happen unless the spanning condition fails and the Taylor expansion is very inaccurate
       if (any(wvec < 0) && logelr > 0) logelr <- -logelr
-      if (any(!is.finite(wvec))) exitcode <- 12L
+      if (any(!is.finite(wvec))) exitcode <- 12L  # TODO: this code is immediately overwritten by 0; fix this!
 
       # brentZero returns the number of iterations times -1 in case it exceeds the maximum number allowed
       estim.prec <- lam.list$estim.prec
@@ -293,14 +289,25 @@ EL0 <- function(z, mu = NULL, ct = NULL, shift = NULL, return.weights = FALSE,
 
   # Computing analytical derivatives
   if (deriv) {
-    u <- 1 + z*lam + shift
-    S0 <- sum(ct/u)
-    S1 <- sum(ct/u^2)
-    T1 <- sum(ct*z/u^2)
-    T2 <- sum(ct*z^2/u^2)
-    fp <- S0*lam
-    fpp <- lam^2*S1 - (S0 - lam*T1)^2/T2
-    deriv <- c(fp, fpp)
+    deriv <- c(NA_real_, NA_real_)
+
+    if (is.finite(lam) && is.finite(logelr)) {
+      u <- 1 + z*lam + shift
+      dl1 <- logTaylor(u, der = 1, order = log.control$order, lower = log.control$lower, upper = log.control$upper)
+      dl2 <- logTaylor(u, der = 2, order = log.control$order, lower = log.control$lower, upper = log.control$upper)
+      wd2 <- -ct * dl2
+
+      S0 <- sum(ct * dl1)
+      S1 <- sum(wd2)
+      T1 <- sum(z * wd2)
+      T2 <- sum(z^2 * wd2)
+
+      if (is.finite(T2) && T2 > 0) {
+        fp <- S0 * lam
+        fpp <- lam^2*S1 - (S0 - lam*T1)^2/T2
+        deriv <- c(fp, fpp)
+      }
+    }
   } else {
     deriv <- NULL
   }
@@ -447,6 +454,7 @@ EL1 <- function(z, mu = NULL, ct = NULL, shift = NULL, lambda.init = NULL,
 
   log.control0 <- list(order = 4, lower = NULL, upper = NULL)
   log.control <- utils::modifyList(log.control0, log.control, keep.null = TRUE)
+  if (is.null(log.control$order) || is.na(log.control$order) || log.control$order == 0) log.control$order <- NA_integer_
   if (is.null(log.control$lower)) log.control$lower <- rep(1/n, n)
   if (is.null(log.control$upper)) log.control$upper <- rep(Inf, n)
   if (length(log.control$lower) == 1L) log.control$lower <- rep(log.control$lower, n)
@@ -461,6 +469,7 @@ EL1 <- function(z, mu = NULL, ct = NULL, shift = NULL, lambda.init = NULL,
   nonz <- wghts$nonz
   if (length(nonz) == 0) stop("Processed weights ct must have at least one weight.")
 
+  znames <- rownames(z)
   z <- z[nonz, , drop = FALSE]
   ct <- ct[nonz]
   log.control$lower <- log.control$lower[nonz]
@@ -477,7 +486,7 @@ EL1 <- function(z, mu = NULL, ct = NULL, shift = NULL, lambda.init = NULL,
   # Restore zero-weight observations
   if (return.weights && !is.null(ret$wts)) {
     wts <- numeric(n)
-    names(wts) <- rownames(z)
+    names(wts) <- znames
     wts[nonz] <- ret$wts
     ret$wts <- wts
   }
@@ -596,7 +605,7 @@ ctracelr <- function(z, ct = NULL, mu0, mu1, N = 5, verbose = FALSE, ...) {
 #' colSums(a$wts * z)  # Zero
 EuL <- function(z, mu = NULL, ct = NULL, vt = NULL, shift = NULL,
                 return.weights = FALSE, verbose = FALSE,
-                weight.control = list(allow.negative = FALSE, renormalise = FALSE, tolerance = NULL, truncate.to = 0)
+                weight.control = list(allow.negative = TRUE, renormalise = TRUE, tolerance = NULL, truncate.to = 0)
 ) {
   if (is.null(dim(z)) || is.data.frame(z)) z <- as.matrix(z, rownames.force = TRUE)
   if (!is.matrix(z) || !is.numeric(z)) stop("z must be a numeric vector or matrix.")
@@ -619,25 +628,27 @@ EuL <- function(z, mu = NULL, ct = NULL, vt = NULL, shift = NULL,
   if (!is.null(ct) && any(!is.finite(ct)))
     stop("Non-finite weights (NA, NaN, Inf) are not welcome.")
 
-  # TODO: check: does EuL require the sum of weights to be one? I think not.
-  weight.control0 <- list(allow.negative = FALSE, renormalise = FALSE, tolerance = NULL, truncate.to = 0)
+  # TODO: check: does EuL require the sum of weights to be one in theory?
+  weight.control0 <- list(allow.negative = TRUE, renormalise = TRUE,
+                          tolerance = NULL, truncate.to = 0)
   weight.control <- utils::modifyList(weight.control0, weight.control, keep.null = TRUE)
 
-  # Process variance weights and determine the retained observations
-  an.orig <- weight.control$allow.negative
-  weight.control$allow.negative <- FALSE
-  vwghts <- do.call(processWeights, c(list(ct = vt, n = n, verbose = verbose), weight.control))
+  if (!isTRUE(weight.control$renormalise)) stop("EuL requires renormalise = TRUE.")
+
+  # Variance weights must be non-negative
+  vc <- weight.control
+  vc$allow.negative <- FALSE
+
+  vwghts <- do.call(processWeights, c(list(ct = vt, n = n, verbose = verbose), vc))
   nonz <- vwghts$nonz
   vt <- vwghts$ct[nonz]
 
-  # Process count weights on the retained support
-  weight.control$allow.negative <- an.orig
+  # Count weights may be signed; normalise on the retained support
   cwghts <- do.call(processWeights, c(list(ct = ct[nonz], n = length(nonz), verbose = verbose), weight.control))
   ct <- cwghts$ct
 
   # Analytical solution using the retained observations
-  ret <- EuLCPP(z = z[nonz, , drop = FALSE], mu = mu, ct = ct, vt = vt,
-                return_weights = return.weights, verbose = verbose)
+  ret <- EuLCPP(z = z[nonz, , drop = FALSE], mu = mu, ct = ct, vt = vt, return_weights = return.weights, verbose = verbose)
 
   # Restore observations with zero variance weights
   if (return.weights && !is.null(ret$wts)) {
@@ -768,6 +779,41 @@ EL <- function(z, ct = NULL, mu = NULL, shift = NULL,
   }
   call.args <- c(base_args, dots)
 
+  if (type %in% c("EuL", "ET") && chull.fail != "none")
+    stop("The selected convex-hull adjustment is not implemented for ", type, ".")
+
+  if (chull.fail %in% c("adjusted", "adjusted2", "balanced")) {
+    if (is.null(dim(z)) || is.data.frame(z)) z <- as.matrix(z)
+    n <- nrow(z)
+    d <- ncol(z)
+    if (is.null(mu)) mu <- rep(0, d)
+    if (length(mu) != d) stop("The length of mu must match the number of columns in z.")
+    if (!is.null(shift) && any(shift != 0)) stop("Non-zero shift is not implemented for adjusted EL.")
+
+    call.args$shift <- NULL
+    call.args$mu <- mu
+
+    wc0 <- list(allow.negative = FALSE, renormalise = FALSE, tolerance = NULL, truncate.to = 0)
+    wc <- if (is.null(call.args$weight.control)) wc0 else utils::modifyList(wc0, call.args$weight.control, keep.null = TRUE)
+    wc.pre <- wc
+    wc.pre$renormalise <- FALSE
+    wc.pre$allow.negative <- FALSE
+
+    wghts <- do.call(processWeights, c(list(ct = ct, n = n, verbose = verbose), wc.pre))
+    ct <- wghts$ct
+    nonz <- wghts$nonz
+
+    g <- sweep(z[nonz, , drop = FALSE], 2, mu, "-")
+    cpos <- ct[nonz]
+    zm <- drop(crossprod(g, cpos)) / sum(cpos)
+
+    wc$tolerance <- 0
+    wc$allow.negative <- FALSE
+    call.args$weight.control <- wc
+  }
+
+  backend <- switch(type, EL0 = EL0, EL1 = EL1, EuL = EuL, ET = ET)
+
   # Ordinary EL, ET or EuL: all weight processing is done by the back-end
   if (chull.fail == "none") {
     backend <- switch(type, EL0 = EL0, EL1 = EL1, EuL = EuL, ET = ET)
@@ -793,68 +839,53 @@ EL <- function(z, ct = NULL, mu = NULL, shift = NULL,
     )
     res <- list(logelr = res)
   } else if (chull.fail == "adjusted") {
-    if (is.null(dim(z))) z <- as.matrix(z)
-    an <- max(1, log(nrow(z))/2)
-    zm <- apply(z, 2, stats::weighted.mean, w = ct)
-    point1 <- mu - an * (zm - mu)  # For the moment function g = z-mu, the extra obs. is -a*mean(g)
+    an <- max(1, log(nrow(g))/2)
+    point1 <- mu - zm * an
     call.args$z <- rbind(z, point1)
-    call.args$ct <- c(ct, mean(ct))
-    res <- switch(
-      type,
-      EL1 = do.call(EL1, call.args),
-      EL0 = do.call(EL0, call.args),
-      EuL = stop("Euclidean likelihood needs no extrapolation. Call it without the 'chull.fail' argument."),
-      EuL = stop("Exponential tilting needs no extrapolation. Call it without the 'chull.fail' argument.")
-    )
+    call.args$ct <- c(ct, mean(cpos))
+    res <- do.call(backend, call.args)
     attr(res, "point1") <- point1
   } else if (chull.fail == "adjusted2") {
-    if (is.null(dim(z))) z <- as.matrix(z)
-    b  <- bartlettFactor(z)
+    b <- bartlettFactor(g)
     b1 <- attr(b, "components")[1]
     b2 <- attr(b, "components")[2]
-    zm <- apply(z, 2, stats::weighted.mean, w = ct)
-    if (NCOL(z) == 1) {
-      point1 <- -zm*b/2  # TODO: this is wrong! We must work in the space of moment functions, not z!
+    if (NCOL(z) == 1L) {
+      point1 <- mu - zm*b/2
       point2 <- NULL
     } else {
-      point1 <- -zm*b1/2
-      point2 <-  zm*b2/2
+      point1 <- mu - zm*b1/2
+      point2 <- mu + zm*b2/2
     }
-    call.args$z <- rbind(z, point1, point2)
-    call.args$ct <- if (NCOL(z) == 1) c(ct, mean(ct)) else c(ct, rep(mean(ct), 2))
-    res <- switch(
-      type,
-      EL1 = do.call(EL1, call.args),
-      EL0 = do.call(EL0, call.args),
-      EuL = stop("Euclidean likelihood needs no extrapolation. Call it without the 'chull.fail' argument."),
-      ET  = stop("Exponential tilting needs no extrapolation. Call it without the 'chull.fail' argument.")
-    )
+    points <- rbind(point1, point2)
+    call.args$z <- rbind(z, points)
+    call.args$ct <- c(ct, rep(mean(cpos), nrow(points)))
+    res <- do.call(backend, call.args)
     attr(res, "point1") <- point1
     attr(res, "point2") <- point2
-  } else if (chull.fail == "balanced") {  # Emerson & Owen 2009
-    # TODO: NOT TESTED
-    if (is.null(dim(z))) z <- as.matrix(z)
-    zbar <- apply(z, 2, mean, trim = 0.05)
-    zm <- colMeans(z)
-    zl <- sqrt(sum(zm^2))  # Length of the mean of z
-    V <- stats::var(z)
-    u <- zm / zl
-    cu <- 1 / drop(sqrt(t(u) %*% solve(V) %*% u))
-    s <- 1.6  # From Emerson & Owen (2009)
-    delta <- s*cu / zl
-    point1 <- -zbar * delta
-    point2 <- (2+delta)*zbar
-    call.args$z <- rbind(z, point1, point2)
-    if (!is.null(ct)) call.args$ct <- c(ct, rep(mean(ct), 2))
-    res <- switch(
-      type,
-      EL1 = do.call(EL1, call.args),
-      EL0 = do.call(EL0, call.args),
-      EuL = stop("Euclidean likelihood needs no extrapolation. Call it without the 'chull.fail' argument."),
-      ET  = stop("Exponential tilting needs no extrapolation. Call it without the 'chull.fail' argument.")
-    )
-    attr(res, "point1") <- point1
-    attr(res, "point2") <- point2
+  } else if (chull.fail == "balanced") {
+    zbar <- apply(g, 2, mean, trim = 0.05)
+    zm <- colMeans(g)
+    zl <- sqrt(sum(zm^2))
+
+    if (zl == 0) {
+      res <- do.call(backend, call.args)
+    } else {
+      V <- stats::var(g)
+      u <- zm / zl
+      cu <- 1 / sqrt(sum(u * solve(V, u)))
+      s <- 1.6
+      delta <- s*cu / zl
+
+      point1 <- mu - zbar * delta
+      point2 <- mu + (2 + delta)*zbar
+
+      call.args$z <- rbind(z, point1, point2)
+      call.args$ct <- c(ct, rep(mean(cpos), 2))
+
+      res <- do.call(backend, call.args)
+      attr(res, "point1") <- point1
+      attr(res, "point2") <- point2
+    }
   }
 
 

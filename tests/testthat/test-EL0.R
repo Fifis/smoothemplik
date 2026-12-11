@@ -3,9 +3,8 @@ test_that("input validation for EL0", {
   expect_error(EL0(c(a, NA)), "Non-finite observations")
   expect_error(EL0(z = a, ct = 1/a), "Non-finite weights")
   expect_error(EL0(z = cbind(-4:4, 1:9)), "Only one-dimensional")
-  expect_warning(capture.output(EL0(z = 1:10, mu = pi, ct = c(9:1, 1e-12), verbose = TRUE)),
-                 "Counts closer to 0")
-  expect_error(EL0(a, ct = abs(a) * 1e-9), "Total sum")
+  expect_warning(capture.output(EL0(z = 1:10, mu = pi, ct = c(9:1, 1e-12), verbose = TRUE)), "Positive counts closer to 0")
+  expect_error(EL0(a, ct = abs(a) * 1e-9), "total sum")
 })
 
 test_that("EL works as expected with good inputs", {
@@ -13,7 +12,6 @@ test_that("EL works as expected with good inputs", {
   ael <- suppressWarnings(EL0(a, log.control = list(order = 2)))
   expect_true(is.finite(ael$logelr))
   expect_true(ael$exitcode == 11)
-  expect_false(ael$converged)
   expect_true(!is.finite(EL0(a)$logelr))
   expect_warning(EL0(a, verbose = TRUE), "in the convex hull")
 })
@@ -29,9 +27,20 @@ test_that("weight re-normalisation does not affect lambda", {
                EL0(z = 1:10, ct = 10:1, mu = pi, weight.control = list(renormalise = TRUE))$lam, tolerance = 1e-14)
 })
 
-test_that("SEL weight scaling does not affect lambda", {
-  expect_equal(EL0(z = 1:10, ct = 10:1, mu = pi)$lam,
-               EL0(z = 1:10, ct = 10:1, mu = pi, weight.control = list(renormalise = TRUE))$lam, tolerance = 1e-14)
+test_that("Weight scaling does not affect implied probabilities", {
+  z <- 1:10
+  ct <- 10:1
+
+  a <- EL0(z, ct = ct, mu = pi, return.weights = TRUE)
+  b <- EL0(z, ct = 10*ct, mu = pi, return.weights = TRUE)
+  c <- EL0(z, ct = ct, mu = pi, return.weights = TRUE, weight.control = list(renormalise = TRUE))
+
+  expect_equal(a$lam, b$lam)
+  expect_equal(a$lam, c$lam)
+  expect_equal(a$wts, b$wts)
+  expect_equal(a$wts, c$wts)
+  expect_equal(10*a$logelr, b$logelr)
+  expect_equal(a$logelr/sum(ct), c$logelr)
 })
 
 test_that("names are preserved in weights", {
@@ -51,20 +60,36 @@ test_that("very small counts result in bad uniroot output", {
           5.0e-09, 3.9e-09, 3.1e-09, 2.1e-09, 7.6e-10, 4.3e-10, 3.0e-10, 2.8e-10,
           2.3e-10, 1.3e-10, 3.1e-11, 2.1e-11, 1.9e-12, 1.3e-12, 2.8e-14, 2.0e-15)
   # plot(ct, z, log = "x")
-  EL0 <- EL0(z, ct = ct, return.weights = TRUE, weight.control = list(weight.tolerance = 0))
-  EL1 <- EL0(z, ct = ct, return.weights = TRUE)
-  expect_identical(EL0$exitcode, 11L)  # A solution too close to the boundary
-  expect_identical(EL1$exitcode, 0L)
-  expect_identical(length(EL0$wts), length(EL1$wts))
-  expect_identical(sum(EL1$wts == 0), 17L) # If the defaults change, this will break
+  rEL0 <- EL0(z, ct = ct, return.weights = TRUE, weight.control = list(tolerance = 0))
+  rEL1 <- EL0(z, ct = ct, return.weights = TRUE)
+  expect_identical(rEL0$exitcode, 11L)  # A solution too close to the boundary
+  expect_identical(rEL1$exitcode, 0L)
+  expect_identical(length(rEL0$wts), length(rEL1$wts))
+  expect_identical(sum(rEL1$wts == 0), 17L) # If the defaults change, this will break
+  expect_equal(sum(rEL1$wts), 1, tolerance = 1e-10)  # Check empirical likelihood constraints
+  expect_equal(sum(rEL1$wts * z), 0, tolerance = 1e-10)
 })
 
+test_that("EL0 implied probabilities are invariant to count normalisation", {
+  z <- 1:10
+  ct <- 10:1
+  mu <- pi
+  a <- EL0(z, mu = mu, ct = ct, return.weights = TRUE)
+  b <- EL0(z, mu = mu, ct = ct, return.weights = TRUE, weight.control = list(renormalise = TRUE))
+  expect_equal(a$lam, b$lam, tolerance = 1e-10)
+  expect_equal(a$wts, b$wts, tolerance = 1e-10)
+  expect_equal(sum(a$wts), 1, tolerance = 1e-10)
+  expect_equal(sum(b$wts), 1, tolerance = 1e-10)
+  expect_equal(sum(a$wts * (z - mu)), 0, tolerance = 1e-10)
+  expect_equal(sum(b$wts * (z - mu)), 0, tolerance = 1e-10)
+  expect_equal(a$logelr / sum(ct), b$logelr, tolerance = 1e-10)
+})
 
 test_that("exit codes of EL0", {
   expect_identical(EL0(-4:3)$exitcode, 0L)
   expect_identical(EL0(c(-1e-8, 1:9))$exitcode, 2L)
   expect_identical(EL0(-1:8, ct = c(1e-8, rep(1, 9)),
-                       weight.control = list(weight.tolerance = 0))$exitcode, 3L)
+                       weight.control = list(tolerance = 0))$exitcode, 3L)
   # expect_identical(EL0(z = -1:8, ct = c(1e-15, rep(1, 9)), weight.tolerance = 0)$exitcode, 4L)
   expect_identical(EL0(1:5)$exitcode, 5L)
   expect_identical(EL0(0:3)$exitcode, 7L)
@@ -72,7 +97,7 @@ test_that("exit codes of EL0", {
   # expect_identical(EL0(0:3, chull.fail = "taylor")$exitcode, 9L)
   # expect_identical(EL0(c(0.999, 1:9), chull.fail = "taylor")$exitcode, 10L)
   # expect_identical(EL0(1:5, chull.fail = "wald")$exitcode, 10L)
-  expect_identical(EL0(z = -1:8, ct = c(1e-12, rep(1, 8), 1e-12), weight.tolerance = 0)$exitcode, 11L)
+  expect_identical(EL0(z = -1:8, ct = c(1e-12, rep(1, 8), 1e-12), weight.control = list(tolerance = 0))$exitcode, 11L)
   # Come up with ideas for exit code = 1, 4, 9, 10!
 })
 

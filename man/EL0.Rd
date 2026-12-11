@@ -24,7 +24,7 @@ EL0(
 \item{mu}{Hypothesised mean of \code{z} in the moment condition.}
 
 \item{ct}{Numeric count variable with non-negative values that indicates the multiplicity of observations.
-Can be fractional. See [processWeights()] for weight truncation and normalisation.}
+Can be fractional. See \code{\link[=processWeights]{processWeights()}} for weight truncation and normalisation.}
 
 \item{shift}{The value to add in the denominator (useful in case there are extra Lagrange multipliers):
 \eqn{1 + \lambda'Z + shift}{1 + lambda'Z + shift.}.}
@@ -39,25 +39,25 @@ solution because it is too close to the boundary. Unit: fraction of the feasible
 
 \item{verbose}{Logical: if \code{TRUE}, prints warnings.}
 
-\item{weight.control}{Named list of arguments passed to [processWeights()],
+\item{weight.control}{Named list of arguments passed to \code{\link[=processWeights]{processWeights()}},
 including \code{renormalise}, \code{tolerance}, and \code{truncate.to}.}
 
-\item{log.control}{List of arguments passed to [logTaylor()].}
+\item{log.control}{List of arguments passed to \code{\link[=logTaylor]{logTaylor()}}.}
 }
 \value{
 A list with the following elements:
 
 \describe{
-  \item{logelr}{Logarithm of the empirical likelihood ratio.}
-  \item{lam}{The Lagrange multiplier.}
-  \item{wts}{Observation weights/probabilities (of the same length as \code{z}).}
-  \item{iter}{The number of iterations used (from \code{brentZero}).}
-  \item{bracket}{The admissible interval for lambda (that is, yielding weights between 0 and 1).}
-  \item{estim.prec}{The approximate estimated precision of lambda (from \code{brentZero}).}
-  \item{f.root}{The value of the derivative of the objective function w.r.t. lambda at the root (from \code{brentZero}). Values \code{> sqrt(.Machine$double.eps)} indicate convergence problems.}
-  \item{deriv}{If requested, the first two derivatives of log-ELR w.r.t. \code{mu}}
-  \item{exitcode}{An integer indicating the reason of termination.}
-  \item{message}{Character string describing the optimisation termination status.}
+\item{logelr}{Logarithm of the empirical likelihood ratio.}
+\item{lam}{The Lagrange multiplier.}
+\item{wts}{Observation weights/probabilities (of the same length as \code{z}).}
+\item{iter}{The number of iterations used (from \code{brentZero}).}
+\item{bracket}{The admissible interval for lambda (that is, yielding weights between 0 and 1).}
+\item{estim.prec}{The approximate estimated precision of lambda (from \code{brentZero}).}
+\item{f.root}{The value of the derivative of the objective function w.r.t. lambda at the root (from \code{brentZero}). Values \code{> sqrt(.Machine$double.eps)} indicate convergence problems.}
+\item{deriv}{If requested, the first two derivatives of log-ELR w.r.t. \code{mu}}
+\item{exitcode}{An integer indicating the reason of termination.}
+\item{message}{Character string describing the optimisation termination status.}
 }
 }
 \description{
@@ -71,7 +71,7 @@ This function provides the core functionality for univariate empirical likelihoo
 The technical details is given in \insertCite{cosma2019inference}{smoothemplik},
 although the algorithm used in that paper is slower than the one provided by this function.
 
-If `weight.control$renormalise` is \code{FALSE}, then use the total sum of counts as the number
+If \code{weight.control$renormalise} is \code{FALSE}, then use the total sum of counts as the number
 of observations, like in vanilla empirical likelihood, due to formula (2.9) in
 \insertCite{owen2001empirical}{smoothemplik}; otherwise re-normalise the counts to 1
 according to \insertCite{cosma2019inference}{smoothemplik} (see p. 170, the topmost formula).
@@ -103,7 +103,7 @@ where \code{tol} is \code{.Machine$double.eps} and
 
 The sum of log-weights is maximised without Taylor expansion, forcing \code{mu} to be inside
 the convex hull of \code{z}. If a violation is happening, consider using
-\code{log.control = list(order = 4)} or switching to Euclidean likelihood via [EuL()].
+\code{log.control = list(order = 4)} or switching to Euclidean likelihood via \code{\link[=EuL]{EuL()}}.
 }
 \examples{
 # Figure 2.4 from Owen (2001) -- with a slightly different data point
@@ -144,5 +144,5 @@ print(c(out0$lam, out1$lam), 16)
 \insertAllCited{}
 }
 \seealso{
-[EL1()] for multi-variate EL based on minimisation w.r.t. lambda.
+\code{\link[=EL1]{EL1()}} for multi-variate EL based on minimisation w.r.t. lambda.
 }

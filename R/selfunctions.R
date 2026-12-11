@@ -33,7 +33,6 @@
 #' \code{"residuals"} for the residuals (moment function values),
 #' \code{"lam"} for the Lagrange multipliers lambda in the EL problems,
 #' \code{"nabla"} for d/d(lambda)EL (should be close to zero because this must be true for any \code{theta}),
-#' \code{"converged"} for the convergence of #' individual EL problems,
 #' \code{"exitcode"} for the \code{EL} exit codes (0 for success),
 #' \code{"probabilities"} for the matrix of weights (very large, not recommended for sample sizes larger than 2000).
 #' @param ... Passed to \code{rho}.
@@ -137,14 +136,15 @@
 #' image(b0grid, b1grid, log1p(seulgrid2))
 #' par(oldpar)
 #' }
-smoothEmplik <- function(rho, theta, data, sel.weights = NULL, weight.tolerance = 0,
-                         type = c("auto", "EL0", "EL1", "EuL"),
+smoothEmplik <- function(rho, theta, data, sel.weights = NULL,
+                         type = c("auto", "EL0", "EL1", "EuL", "ET"),
                          chull.fail = c("none", "taylor", "wald", "adjusted", "adjusted2", "balanced"),
                          kernel.args = list(bw = NULL, kernel = "epanechnikov", order = 2, PIT = TRUE, sparse = TRUE),
+                         weight.control = list(renormalise = TRUE, tolerance = 0, truncate.to = 0),
                          minus = FALSE,
                          cores = 1, chunks = NULL, sparse = FALSE, verbose = FALSE,
                          bad.value = -Inf,
-                         attach.attributes = c("none", "all", "ELRs", "residuals", "lam", "nabla", "converged", "exitcode", "probabilities"),
+                         attach.attributes = c("none", "all", "ELRs", "residuals", "lam", "nabla", "exitcode", "probabilities"),
                          ...
 ) {
   type       <- match.arg(type)
@@ -201,13 +201,13 @@ smoothEmplik <- function(rho, theta, data, sel.weights = NULL, weight.tolerance 
     if (is.list(wrow) && !is.null(wrow$idx) && !is.null(wrow$ct)) {
       zi  <- rho.series[wrow$idx]
       cti <- wrow$ct
-      res <- do.call(EL, list(z = zi, ct = cti, mu = 0, type = type, chull.fail = chull.fail, renormalise = TRUE, weight.tolerance = weight.tolerance, return.weights = attach.probs))
+      res <- do.call(EL, list(z = zi, ct = cti, mu = 0, type = type, chull.fail = chull.fail, weight.control = weight.control, return.weights = attach.probs))
       return(res)
     }
     # Case 2: numeric row of length n (or coercible)
     wr <- as.numeric(wrow)
     if (length(wr) != n) stop("smoothEmplik: weight row has incompatible length (expected ", n, ").")
-    res <- do.call(EL, list(z = rho.series, ct = wr, mu = 0, type = type, chull.fail = chull.fail, renormalise = TRUE, weight.tolerance = weight.tolerance, return.weights = attach.probs))
+    res <- do.call(EL, list(z = rho.series, ct = wr, mu = 0, type = type, chull.fail = chull.fail, weight.control = weight.control, return.weights = attach.probs))
     return(res)
   }
 
@@ -267,9 +267,7 @@ smoothEmplik <- function(rho, theta, data, sel.weights = NULL, weight.tolerance 
   if ("residuals" %in% attach.attributes || aa) attr(ret, "residuals") <- rho.series
   if ("lam" %in% attach.attributes || aa) attr(ret, "lam") <- unlist(lapply(empliklist, "[[", "lam"))
   if ("nabla" %in% attach.attributes || aa)
-    attr(ret, "nabla") <- if (type == "EL0") unlist(lapply(empliklist, "[[", "f.root")) else unlist(lapply(empliklist, "[[", "gradnorm"))
-  if ("converged" %in% attach.attributes || aa)  # uniroot has many exit codes, but the custom optimiser has only 2 defined by the termination criterion
-    attr(ret, "converged") <- if (type == "EL0") unlist(lapply(empliklist, "[[", "converged")) else unlist(lapply(empliklist, "[[", "exitcode")) == 0
+    attr(ret, "nabla") <- if (type %in% c("EL0", "EuL")) unlist(lapply(empliklist, "[[", "f.root")) else unlist(lapply(empliklist, "[[", "gradnorm"))
   if ("exitcode" %in% attach.attributes || aa) attr(ret, "exitcode") <- unlist(lapply(empliklist, "[[", "exitcode"))
   if (attach.probs) attr(ret, "probabilities") <- lapply(empliklist, "[[", "wts")
 

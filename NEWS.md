@@ -5,6 +5,7 @@ These bug fixes and features are scheduled for the upcoming releases.
 - BUG: Fix the DCV code with convolutions (especially the quartic one)
 - BUG: LOO estimation: instead of dropping unique (X, Y) observations, leave each conditioning points (only X)
 - BUG: Fix the optimiser control argument in `bw.CV()`, add `log()` for non-negativity and better scaling.
+- BUG: `brent.cpp`, where `fsb = eval(fsb);` should become `fsb = eval(fsb);`? Check!
 - FEATURE: add the GEL wrapper around EL, EuL, ET, HD, and CR
 - FEATURE: add message to the exit code of EL1/ET/HD/ECR
 - THEORY: Investigate if the weights ct in EuL must be renormalised or not; what yields the correct curvature?
@@ -46,6 +47,7 @@ not all arguments.
 - DEV: Add `RcppParallel::setThreadOptions(numThreads = "auto")` as the 1st line of parallel-capable functions, use `setDTthreads` also (check how `data.table` does it)
 - DEV: Write test cases for C++ functions with and without speed-ups
 - DEV: Check compatibility with R 3.0.0
+- DEV: Always try to minimise the number of unit tests whilst maximising coverage; try varying combinations of arguments at once
 - DEV: Add tests reproducing simple hard-coded examples
 - DEV: Check the release with `todor::todor_package()`, `lintr::lint_package()`, `R CMD check --as-cran`, and `goodpractice::gp()`
 

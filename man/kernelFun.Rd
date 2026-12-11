@@ -17,8 +17,8 @@ kernelFun(
 \item{kernel}{Kernel type: uniform, Epanechnikov, triangular, quartic, or Gaussian.}
 
 \item{order}{Kernel order. 2nd-order kernels are always non-negative.
-  *k*-th-order kernels have all moments from 1 to (k-1) equal to zero, which is
-  achieved by having some negative values.
+\emph{k}-th-order kernels have all moments from 1 to (k-1) equal to zero, which is
+achieved by having some negative values.
 \eqn{\int_{-\infty}^{+\infty} x^2 k(x) = \sigma^2_k = 1}.
 This is useful because in this case, the constant \code{k_2} in formulæ 3.12 and 3.21
 from \insertCite{silverman1986density;textual}{smoothemplik} is equal to 1.}

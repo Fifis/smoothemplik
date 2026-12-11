@@ -193,7 +193,7 @@ pit <- function(x, xout = NULL) {
 #' @param no.dedup Logical: if TRUE, sets \code{deduplicate.x} and \code{deduplicate.xout}
 #'   to FALSE (shorthand).
 #' @param PIT If TRUE, the Probability Integral Transform (PIT) is applied to all columns
-#'   of \code{x} via \code{ecdf} in order to map all values into the [0, 1] range. May
+#'   of \code{x} via \code{ecdf} in order to map all values into the \[0, 1\] range. May
 #'   be an integer vector of indices of columns to which the PIT should be applied.
 #'
 #' @description

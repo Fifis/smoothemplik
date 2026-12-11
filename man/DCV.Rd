@@ -31,10 +31,10 @@ sum of \code{weights}.}
 \item{same}{Logical: use the same bandwidth for all columns of \code{x}?
 
 Note: since DCV requires computing the leave-one-out estimator,
-  repeated observations are combined first; the de-duplication is therefore
-  forced in cross-validation. The only situation where de-duplication can be
-  skipped is passing de-duplicated data sets from outside (e.g. inside
-  optimisers).}
+repeated observations are combined first; the de-duplication is therefore
+forced in cross-validation. The only situation where de-duplication can be
+skipped is passing de-duplicated data sets from outside (e.g. inside
+optimisers).}
 
 \item{kernel}{Character describing the desired kernel type. NB: due to limited machine precision, even Gaussian has finite support.}
 

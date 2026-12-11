@@ -31,7 +31,7 @@ If \code{NULL}, then \code{x} itself is used as the grid.}
 \item{bw}{Bandwidth for the kernel: a scalar or a vector of the same length as \code{ncol(x)}.
 Since it is the crucial parameter in many applications, a warning is thrown if the bandwidth
 is not supplied, and then, Silverman's rule of thumb (via \code{bw.row()}) is applied
-to *every dimension* of \code{x}.}
+to \emph{every dimension} of \code{x}.}
 
 \item{kernel}{Character describing the desired kernel type. NB: due to limited machine precision, even Gaussian has finite support.}
 
@@ -47,7 +47,7 @@ Note that if \code{pit = TRUE}, then the kernel-based weights become nearest-nei
 internally in the built-in \code{loess} function) since the distances now depend on the ordering of data, not the values per se.
 
 Technical remark: if the kernel is Gaussian, then, the ratio of the tail density
-to the maximum value (at 0) is less than mach.eps/2 when abs(x) > 2*sqrt(106*log(2)) ~ 8.572.
+to the maximum value (at 0) is less than mach.eps/2 when abs(x) > 2\emph{sqrt(106}log(2)) ~ 8.572.
 This has implications the relative error of the calculation: even the
 kernel with full support (theoretically) may fail to produce numerically distinct
 values if the argument values are more than ~8.5 standard deviations away from the mean.}

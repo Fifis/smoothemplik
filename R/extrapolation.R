@@ -80,15 +80,25 @@ ExEL1 <- function(z, mu, type = c("auto", "EL0", "EL1"),
   if (d > 1) type <- "EL1"  # Against hard-coding EL0
 
   ell <- list(z = z, ...)
-  ct <- ell$ct
-  n <- NROW(z)
-  if (is.null(ct)) ct <- ell$ct <- rep(1, n)
-  z <- if (d == 1) z[ct != 0] else z[ct != 0, , drop = FALSE]
-  ct <- ct[ct != 0]
+
+  wc0 <- list(allow.negative = FALSE, renormalise = FALSE, tolerance = NULL, truncate.to = 0)
+  wc <- if (is.null(ell$weight.control)) wc0 else utils::modifyList(wc0, ell$weight.control, keep.null = TRUE)
+  wc$renormalise <- FALSE
+  wc$allow.negative <- FALSE
+  wghts <- do.call(processWeights, c(list(ct = ell$ct, n = NROW(z)), wc))
+  ell$ct <- wghts$ct
+  nonz <- wghts$nonz
+  # Retained sample for the extrapolation geometry
+  z <- if (is.null(dim(z))) z[nonz] else z[nonz, , drop = FALSE]
+  ct <- wghts$ct[nonz]
+  # Prevent the backend from truncating the weights again
+  wc$tolerance <- 0
+  ell$weight.control <- wc
+
   # Cleaning the dots from undesirable user arguments
   ell$mu <- NULL
   ell$return.weights <- FALSE  # To save memory
-  ell$renormalise <- FALSE
+  ell$weight.control$renormalise <- FALSE
   ell$deriv <- NULL
 
   def.ctl <- list(xlim = "auto", fmax = NA_real_, p = 0.999, df = NA_integer_)
@@ -239,13 +249,24 @@ ExEL2 <- function(z, mu, type = c("auto", "EL0", "EL1"),
   if (d > 1) type <- "EL1"  # Against hard-coding EL0
 
   ell <- list(z = z, ...)
-  ct <- ell$ct
-  if (is.null(ct)) ct <- ell$ct <- rep(1, NROW(z))
-  z <- if (d == 1) z[ct != 0] else z[ct != 0, , drop = FALSE]
-  ct <- ct[ct != 0]
+
+  wc0 <- list(allow.negative = FALSE, renormalise = FALSE, tolerance = NULL, truncate.to = 0)
+  wc <- if (is.null(ell$weight.control)) wc0 else utils::modifyList(wc0, ell$weight.control, keep.null = TRUE)
+  wc$renormalise <- FALSE
+  wc$allow.negative <- FALSE
+  wghts <- do.call(processWeights, c(list(ct = ell$ct, n = NROW(z)), wc))
+  ell$ct <- wghts$ct
+  nonz <- wghts$nonz
+  # Retained sample for the extrapolation geometry
+  z <- if (is.null(dim(z))) z[nonz] else z[nonz, , drop = FALSE]
+  ct <- wghts$ct[nonz]
+  # Prevent the backend from truncating the weights again
+  wc$tolerance <- 0
+  ell$weight.control <- wc
+
   ell$mu <- NULL
   ell$return.weights <- FALSE  # To save memory
-  ell$renormalise <- FALSE
+  ell$weight.control$renormalise <- FALSE
   ell$deriv <- NULL
 
   f <- switch(type,  # Lightweight, no derivatives

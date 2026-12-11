@@ -38,7 +38,7 @@ sum of \code{weights}.}
 \item{bw}{Bandwidth for the kernel: a scalar or a vector of the same length as \code{ncol(x)}.
 Since it is the crucial parameter in many applications, a warning is thrown if the bandwidth
 is not supplied, and then, Silverman's rule of thumb (via \code{bw.row()}) is applied
-to *every dimension* of \code{x}.}
+to \emph{every dimension} of \code{x}.}
 
 \item{kernel}{Character describing the desired kernel type. NB: due to limited machine precision, even Gaussian has finite support.}
 

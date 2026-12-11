@@ -15,9 +15,9 @@ processWeights(
 )
 }
 \arguments{
-\item{ct}{Numeric vector of weights. If `NULL`, equal weights are used.}
+\item{ct}{Numeric vector of weights. If \code{NULL}, equal weights are used.}
 
-\item{n}{The number of observations. Must be equal to the length of `ct`.}
+\item{n}{The number of observations. Must be equal to the length of \code{ct}.}
 
 \item{verbose}{Logical: show warnings about small weights?}
 
@@ -33,19 +33,19 @@ is a viable solution for the near-zero-denominator problem. Important:
 zero weights are not re-truncated to a non-zero floor!}
 }
 \value{
-A list with two elements: `ct` contains the processed weights, and `nonz`
+A list with two elements: \code{ct} contains the processed weights, and \code{nonz}
 the indices of non-zero weights.
 }
 \description{
 Process input weights for all EL-like functions
 }
 \details{
-If `renormalise` is \code{FALSE}, then use the total sum of counts as the number of observations,
-  like in vanilla empirical likelihood with observation multiplicity,
-  due to formula (2.9) in \insertCite{owen2001empirical}{smoothemplik},
-  otherwise re-normalises the counts to add up to 1 according to
-  \insertCite{cosma2019inference}{smoothemplik}
-  (p. 170, the topmost formula)
+If \code{renormalise} is \code{FALSE}, then use the total sum of counts as the number of observations,
+like in vanilla empirical likelihood with observation multiplicity,
+due to formula (2.9) in \insertCite{owen2001empirical}{smoothemplik},
+otherwise re-normalises the counts to add up to 1 according to
+\insertCite{cosma2019inference}{smoothemplik}
+(p. 170, the topmost formula)
 }
 \examples{
 set.seed(1)

@@ -56,10 +56,10 @@ no matrix has more than 2^27 elements).}
 \item{cores}{Integer: the number of CPU cores to use. High core count = high RAM usage.
 
 Note: since LSCV requires zeroing out the diagonals of the weight matrix,
-  repeated observations are combined first; the de-duplication is therefore
-  forced in cross-validation. The only situation where de-duplication can be
-  skipped is passing de-duplicated data sets from outside (e.g. inside
-  optimisers).}
+repeated observations are combined first; the de-duplication is therefore
+forced in cross-validation. The only situation where de-duplication can be
+skipped is passing de-duplicated data sets from outside (e.g. inside
+optimisers).}
 }
 \value{
 A numeric vector of the same length as \code{bw} or \code{nrow(bw)}.
