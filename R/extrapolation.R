@@ -274,9 +274,9 @@ ExEL2 <- function(z, mu, type = c("auto", "EL0", "EL1"),
               EL1 = function(m) do.call(EL1, c(list(mu = m, deriv = FALSE), ell))$logelr
   )
   fl <- switch(type,
-                EL0 = function(m) do.call(EL0, c(list(mu = m, deriv = TRUE), ell))[c("logelr", "deriv")],
-                EL1 = function(m) do.call(EL1, c(list(mu = m, deriv = TRUE), ell))[c("logelr", "deriv")]
-                )
+               EL0 = function(m) do.call(EL0, c(list(mu = m, deriv = TRUE), ell))[c("logelr", "deriv")],
+               EL1 = function(m) do.call(EL1, c(list(mu = m, deriv = TRUE), ell))[c("logelr", "deriv")]
+  )
 
   def.ctl <- list(xlim = "auto", fmax = NA_real_, p = 0.999, df = NA_integer_)
   exel.control <- if (is.null(exel.control)) def.ctl else utils::modifyList(def.ctl, exel.control)
@@ -338,70 +338,39 @@ ExEL2 <- function(z, mu, type = c("auto", "EL0", "EL1"),
       t1 <- tryCatch(brentZero(g, c(0, t_hi0), extendInt = "right", maxiter = 100)$root, error = function(e) NA_real_)
       if (!is.finite(t1)) stop("ExEL2 splice: could not locate cut t1 (root of -2*f = fmax). Try a different fmax or check EL convergence.")
 
-      f1 <- f(wm + t1 * v)
-      fp1 <- fl(wm + t1 * v)$deriv[1]  # Directional derivative f'_v at the cut (ELCPP returns it already)
-      W1 <- Wv(t1, a)
-
-      left_branch <- (fp1 > 0)  # The dome of log-ELR is growing
-      # Choice of bridge (see univariate logic):
-      #   use +exp when (left & f1>W1) OR (right & f1<W1); else use -exp
-      use_pos_exp <- (left_branch && (f1 > W1)) || (!left_branch && (f1 < W1))
-
-      # Bridge length tau : solve G(tau) = 0 with tau > 0
-      if (use_pos_exp) {
-        # h(t) = a0 + a1*t + a2*exp(t - t1)
-        G <- function(tau) {
-          t2 <- t1 + tau
-          et <- exp(tau)
-          a2 <- (Wpv(t2, a) - fp1) / (et - 1)
-          fp1 * tau + a2 * (et - tau - 1) - (Wv(t2, a) - f1)
+      # Bridge search (Lemma 1 of the paper). On the -2 log scale, F' = -2 fp1 and W = a t^2, so
+      # t0 = -fp1/a - t1, and the bridge is convex (a2 < 0 on the log scale) iff tau > t0.
+      # Everything is recomputed after each inward move of t1; wrong-sign roots are rejected.
+      t1.initial <- t1
+      for (attempt in 0:30) {
+        if (attempt > 0) t1 <- t1 * 0.8
+        f1  <- f(wm + t1 * v)
+        fp1 <- fl(wm + t1 * v)$deriv[1]  # Directional derivative f'_v at the cut (ELCPP returns it already)
+        W1  <- Wv(t1, a)
+        left_branch <- (fp1 > 0)  # The dome of log-ELR is growing
+        use_pos_exp <- (left_branch && (f1 > W1)) || (!left_branch && (f1 < W1))
+        t0 <- -fp1 / a - t1
+        bridge.ok <- use_pos_exp || (t0 < sqrt(2 * (f1 - W1) / a))  # Lemma 1(ii): case 2 may have no convex bridge
+        if (!bridge.ok) next
+        G <- if (use_pos_exp) {
+          function(tau) { t2 <- t1 + tau; et <- exp(tau); a2 <- (Wpv(t2, a) - fp1) / (et - 1)
+          fp1 * tau + a2 * (et - tau - 1) - (Wv(t2, a) - f1) }
+        } else {
+          function(tau) { t2 <- t1 + tau; e <- exp(-tau); d <- 1 - e; a1 <- (Wpv(t2, a) - fp1 * e) / d
+          a1 * (tau - d) + fp1 * d - (Wv(t2, a) - f1) }
         }
-      } else {
-        # h(t) = a0 + a1*t + a2*exp(-(t - t1))
-        G <- function(tau) {
-          t2 <- t1 + tau
-          e  <- exp(-tau)
-          d  <- 1 - e
-          W2 <- Wv(t2, a)
-          Wp2 <- Wpv(t2, a)
-          a1 <- (Wp2 - fp1 * e) / d
-          a1 * (tau - d) + fp1 * d - (W2 - f1)
-        }
-      }
-
-      # bracket tau robustly to the right
-      # tseq <- seq(0, t_hi0, length.out = 51)
-      # gseq <- sapply(tseq, G)
-      # plot(tseq, gseq)
-      tau <- tryCatch(suppressWarnings(brentZero(G, c(1e-6, max(1e-2, 0.1*t_hi0)), extendInt = "right", maxiter = 100)$root), error = function(e) NA_real_)
-      if (!is.finite(tau) || tau <= 1.01e-6) {
-        for (i in 1:30) {
-          # warning("ExEL2 splice: root for tau failed after bracketing. Starting extrapolating earlier by 80%.")
-          t1 <- t1 * 0.8
-          f1 <- f(wm + t1 * v)
-          fp1 <- fl(wm + t1 * v)$deriv[1]  # Directional derivative f'_v at the cut (ELCPP returns it already)
-          W1 <- Wv(t1, a)
-          tau <- tryCatch(suppressWarnings(brentZero(G, c(1e-6, max(1e-2, 0.1*t_hi0)), extendInt = "right", maxiter = 100)$root), error = function(e) NA_real_)
-          if (is.finite(tau) && tau >= 1.01e-6) break
-        }
-        if (i == 30) {
-          warning("Could not find an appropriate configuration -- returning an immediate Wald transition.")
-          tau <- 1e-8
-        }
-      }
-
-      t2 <- t1 + tau
-
-      if (use_pos_exp) {
-        et <- exp(tau)
-        a2 <- (Wpv(t2, a) - fp1) / (et - 1)
-        a1 <- fp1 - a2
+        lo  <- max(0, t0) + 1e-6  # Admissible side of t0: the root there is unique (Lemma 1)
+        tau <- tryCatch(suppressWarnings(brentZero(G, c(lo, lo + max(1e-2, 0.1*t_hi0)), extendInt = "right", maxiter = 100)$root), error = function(e) NA_real_)
+        if (!is.finite(tau)) next
+        t2 <- t1 + tau
+        if (use_pos_exp) { a2 <- (Wpv(t2, a) - fp1) / expm1(tau); a1 <- fp1 - a2 } else { a2 <- (Wpv(t2, a) - fp1) / (-expm1(-tau)); a1 <- fp1 + a2 }
         a0 <- f1 - a1 * t1 - a2
-      } else {
-        e  <- exp(-tau)
-        d  <- 1 - e
-        a1 <- (Wpv(t2, a) - fp1 * e) / d
-        a2 <- a1 - fp1
+        if (a2 < 0) break
+      }
+      if (!(exists("a2", inherits = FALSE) && is.finite(a2) && a2 < 0 && is.finite(tau))) {
+        warning("Could not find an appropriate configuration -- returning an immediate Wald transition.")
+        tau <- 1e-8; t2 <- t1 + tau
+        if (use_pos_exp) { a2 <- (Wpv(t2, a) - fp1) / expm1(tau); a1 <- fp1 - a2 } else { a2 <- (Wpv(t2, a) - fp1) / (-expm1(-tau)); a1 <- fp1 + a2 }
         a0 <- f1 - a1 * t1 - a2
       }
       # cat(sprintf("ray: a=%.6g, t1=%.6g, t2=%.6g, f1=%.6g, fp1=%.6g\n", a, t1, t2, f1, fp1))
@@ -513,8 +482,26 @@ ExEL2 <- function(z, mu, type = c("auto", "EL0", "EL1"),
       xmin <- if (any(mu <= wm)) brentZero(function(x) -2*f(x) - fmax, sort(c(xmin0, wm)), extendInt = "downX", maxiter = 20)$root else -Inf
     }
 
+    # Numerically stable G (proof of Lemma 1), on the -2 log-ELR scale; the root in t is the same as for the
+    # original forms, which lose all precision once exp(|t|) exceeds about 1e8 because of cancellation
+    Gstab <- function(x1, t, family) {
+      sg  <- sign(x1 - wm)
+      tp <- sg * t
+      th1 <- abs(x1 - wm)
+      ffd <- fl(x1)
+      fp1 <- ffd$deriv[1]
+      if (type == "EL1") fp1 <- sign(x1 - wm) * fp1  # Same convention as in the bridge loops
+      F1  <- -2 * ffd$logelr
+      Fp1 <- -2 * sg * fp1
+      t0  <- Fp1 / (2*a) - th1
+      D <- F1 - a*th1^2
+      s <- 2*a*(tp - t0)
+      B   <- if (abs(tp) < 1e-8) 1 - tp/2 else tp / expm1(tp)
+      case1 <- (family == "pos") == (sg > 0)  # exp(+) on the right and exp(-) on the left grow outwards
+      if (case1) D - 2*a*t0 + 2*a*(1 + t0)*tp - a*tp^2 - s*B else D + 2*a*t0 - 2*a*tp + a*tp^2 + s*B
+    }
     # Transition to a lower function
-    Gposexp <- function(x1, t) {
+    Gposexp.orig <- function(x1, t) {
       x2 <- x1 + t
       ffd <- fl(x1)   # List with $logelr and $deriv
       f1  <- ffd$logelr
@@ -526,7 +513,7 @@ ExEL2 <- function(z, mu, type = c("auto", "EL0", "EL1"),
       fp1*t + a2 * (et-t-1) - (W2 - f1)
     }
     # Transition to a higher function
-    Gnegexp <- function(x1, t) {
+    Gnegexp.orig <- function(x1, t) {
       ffd <- fl(x1)
       f1 <- ffd$logelr
       fp1 <- ffd$deriv[1]
@@ -537,6 +524,8 @@ ExEL2 <- function(z, mu, type = c("auto", "EL0", "EL1"),
       a1  <- (Wp2 - fp1*e) / d
       a1*(t - d) + fp1*d - (W2 - f1)   # = 0 at the solution
     }
+    Gposexp <- function(x1, t) Gstab(x1, t, "pos")
+    Gnegexp <- function(x1, t) Gstab(x1, t, "neg")
     # Bridges
     hposexp <- function(x, x1, a) a[1] + a[2]*x + a[3]*exp(x - x1)
     hnegexp <- function(x, x1, a) a[1] + a[2]*x + a[3]*exp(-(x - x1))
@@ -563,13 +552,13 @@ ExEL2 <- function(z, mu, type = c("auto", "EL0", "EL1"),
         fp1  <- ffpright$deriv[1]      # f'(x1)
         if (type == "EL1") fp1 <- sign(x1 - wm) * fp1
         if (W(x1) > f1) {  # Type-1 bridge with exp(x)
-          tr       <- wm - x1 - fp1/a
-          tmax     <- min(tr - 1e-6, tspan)
+          tr       <- wm - x1 - fp1/a  # = t0 of Lemma 1: the bridge is concave in log-ELR iff t > t0
+          tlo      <- max(0, tr) + 1e-6
           H <- function(t) Gposexp(x1 = x1, t = t)
           # xseq <- seq(0, 20, length.out = 101)
           # gseq <- sapply(xseq, H)
           # plot(xseq, gseq)
-          troot <- tryCatch(suppressWarnings(brentZero(H, c(1e-6, tmax), extendInt = "right", maxiter = 100)), error = function(e) NULL)
+          troot <- tryCatch(suppressWarnings(brentZero(H, c(tlo, tlo + max(1e-2, tspan)), extendInt = "right", maxiter = 100)), error = function(e) NULL)
           if (is.null(troot) || troot$iter >= 100) {
             a2 <- Inf  # For failure
             if (is.null(troot)) tspan <- tspan * 0.8
@@ -580,15 +569,17 @@ ExEL2 <- function(z, mu, type = c("auto", "EL0", "EL1"),
             a2  <- (Wp(x2) - fp1) / (et - 1)
             a1  <- fp1 - a2
             a0  <- f1 - a1*x1 - a2
-            h  <- function(x) hposexp(x, x1 = x1, a = c(a0, a1, a2))
+            h  <- local({ff1 <- f1; aa1 <- a1; aa2 <- a2; xx1 <- x1; function(x) ff1 + aa1*(x - xx1) + aa2*expm1(x - xx1)})  # Centred hposexp: equals f1 exactly at x1
           }
         } else {  # Type-2 bridge with exp(-x)
           # Wald below EL (transition to "higher"); search x2 > x1 for the root of Gnegexp
           H <- function(t) Gnegexp(x1 = x1, t = t)
           # xseq <- seq(x1, x1+2, length.out = 101)
           # plot(xseq, H(xseq))
-          tmax <- max(1e-2, 0.1*tspan)
-          troot <- tryCatch(suppressWarnings(brentZero(H, c(1e-6, tmax), extendInt = "right", maxiter = 100)), error = function(e) NULL)
+          tr  <- wm - x1 - fp1/a  # = t0 of Lemma 1
+          tlo <- max(0, tr) + 1e-6
+          bridge.ok <- tr < sqrt(2*(f1 - W(x1))/a)  # Lemma 1(ii); otherwise only concave bridges exist here
+          troot <- if (!bridge.ok) NULL else tryCatch(suppressWarnings(brentZero(H, c(tlo, tlo + max(1e-2, 0.1*tspan)), extendInt = "right", maxiter = 100)), error = function(e) NULL)
           if (is.null(troot) || troot$iter >= 100) {
             a2 <- Inf
             if (is.null(troot)) tspan <- tspan * 0.8
@@ -598,7 +589,7 @@ ExEL2 <- function(z, mu, type = c("auto", "EL0", "EL1"),
             a2 <- (Wp(x2) - fp1) / (1 - emt)
             a1 <- fp1 + a2
             a0 <- f1 - a1*x1 - a2
-            h  <- function(x) hnegexp(x, x1 = x1, a = c(a0, a1, a2))
+            h  <- local({ff1 <- f1; aa1 <- a1; aa2 <- a2; xx1 <- x1; function(x) ff1 + aa1*(x - xx1) + aa2*expm1(-(x - xx1))})  # Centred hnegexp: equals f1 exactly at x1
           }
         }
         # xseq <- seq(min(0, min(z)), max(0, 0.2, max(z)), length.out = 301)
@@ -616,15 +607,11 @@ ExEL2 <- function(z, mu, type = c("auto", "EL0", "EL1"),
         }
       }
       failure <- i >= 20
-
-      i.buf  <- i.right & (mu <= x2)
-      i.wald <- i.right & (mu > x2)
-      fexright <- numeric(length(mu))
-      # if (failure) warning("Could not find a suitable bridge (possible with severe outliers). Returning the usual Wald.")
-      if (any(i.buf))  fexright[i.buf]  <- h(mu[i.buf])
-      if (any(i.wald)) fexright[i.wald] <- W(mu[i.wald])
-      fexright <- fexright[i.right]
+      hR <- if (isTRUE(a2 < 0)) h else NULL
+      x1R <- x1
+      x2R <- x2  # Only a concave (valid) bridge
       aright   <- c(a0 = a0, a1 = a1, a2 = a2, x1 = x1, x2 = x2)
+      if (exists("h", inherits = FALSE)) rm(h)  # Do not leak the right bridge into the left loop
     }
 
     if (any(i.left)) {
@@ -641,8 +628,9 @@ ExEL2 <- function(z, mu, type = c("auto", "EL0", "EL1"),
           H <- function(t) Gnegexp(x1 = x1, t = t)
           # xseq <- seq(-10, 0, length.out = 101)
           # plot(xseq, H(xseq))
-          tmin <- min(-1e-6, -0.1*tspan)
-          troot <- tryCatch(suppressWarnings(brentZero(H, c(tmin, -1e-6), extendInt = "left", maxiter = 100)), error = function(e) NULL)
+          tl  <- wm - x1 - fp1/a  # = -t0 of Lemma 1 (mirrored): admissible t < min(0, tl)
+          thi <- min(0, tl) - 1e-6
+          troot <- tryCatch(suppressWarnings(brentZero(H, c(thi - max(1e-2, 0.1*tspan), thi), extendInt = "left", maxiter = 100)), error = function(e) NULL)
           if (is.null(troot) || troot$iter >= 100) {
             a2 <- Inf
             x2 <- x1
@@ -650,20 +638,21 @@ ExEL2 <- function(z, mu, type = c("auto", "EL0", "EL1"),
           } else {
             tneg <- troot$root
             x2   <- x1 + tneg
-            emt  <- exp(tneg)
-            a1   <- (Wp(x2)*emt - fp1) / (emt - 1)
-            a2 <- a1 - fp1
+            a2   <- (fp1 - Wp(x2)) / expm1(-tneg)  # Same value as before, without cancellation for large |tneg|
+            a1   <- fp1 + a2
             a0 <- f1 - a1 * x1 - a2
-            h  <- function(x) hnegexp(x, x1 = x1, a = c(a0, a1, a2))
+            h  <- local({ff1 <- f1; aa1 <- a1; aa2 <- a2; xx1 <- x1; function(x) ff1 + aa1*(x - xx1) + aa2*expm1(-(x - xx1))})  # Centred hnegexp: equals f1 exactly at x1
           }
         } else {  # Type-1 bridge with a0 + a1*x + a2*exp(x-x1)
-          tl      <- wm - x1 - fp1/a
-          tmin    <- max(-tspan, tl + 1e-6)
+          tl      <- wm - x1 - fp1/a  # = -t0 of Lemma 1 (mirrored): admissible t < min(0, tl)
+          thi     <- min(0, tl) - 1e-6
           H <- function(t) Gposexp(x1 = x1, t = t)
           # xseq <- seq(-10, 0, length.out = 101)
           # hseq <- sapply(xseq, H)
           # plot(xseq, hseq)
-          troot <- tryCatch(suppressWarnings(brentZero(H, c(tmin, -1e-6), extendInt = "left", maxiter = 100)), error = function(e) NULL)
+          # Left side: f1 >= W(x1) in log-ELR is case 2 of Lemma 1 (EL below Wald on the -2 log scale)
+          bridge.ok <- -tl < sqrt(2*(f1 - W(x1))/a)  # Lemma 1(ii); otherwise only concave bridges exist here
+          troot <- if (!bridge.ok) NULL else tryCatch(suppressWarnings(brentZero(H, c(thi - max(1e-2, tspan), thi), extendInt = "left", maxiter = 100)), error = function(e) NULL)
           if (is.null(troot) || troot$iter >= 100) {
             a2 <- Inf
             if (is.null(troot)) tspan <- tspan * 0.8
@@ -674,7 +663,7 @@ ExEL2 <- function(z, mu, type = c("auto", "EL0", "EL1"),
             a2  <- (Wp(x2) - fp1) / (et - 1)
             a1  <- fp1 - a2
             a0  <- f1 - a1*x1 - a2
-            h  <- function(x) hposexp(x, x1 = x1, a = c(a0, a1, a2))
+            h  <- local({ff1 <- f1; aa1 <- a1; aa2 <- a2; xx1 <- x1; function(x) ff1 + aa1*(x - xx1) + aa2*expm1(x - xx1)})  # Centred hposexp: equals f1 exactly at x1
           }
         }
         # xseq <- seq(min(0, min(z)), max(0, 0.2, max(z)), length.out = 301)
@@ -692,18 +681,30 @@ ExEL2 <- function(z, mu, type = c("auto", "EL0", "EL1"),
         }
       }
       failure <- i >= 20
-
-      i.buf  <- i.left & (mu >= x2)
-      i.wald <- i.left & (mu < x2)
-      fexleft <- numeric(length(mu))
-      # if (failure) warning("Could not find a suitable left bridge (possible with severe outliers). Returning the usual Wald.")
-      if (any(i.buf))  fexleft[i.buf]  <- h(mu[i.buf])
-      if (any(i.wald)) fexleft[i.wald] <- W(mu[i.wald])
-      fexleft <- fexleft[i.left]
+      hL <- if (isTRUE(a2 < 0)) h else NULL
+      x1L <- x1
+      x2L <- x2  # Only a concave (valid) bridge
       aleft   <- c(a0 = a0, a1 = a1, a2 = a2, x1 = x1, x2 = x2)
     }
 
-    logelr <- c(fexleft, fmid, fexright)
+    # Splice points actually used (moved inwards if no concave bridge existed at xmin/xmax)
+    if (any(i.right)) xmax <- x1R
+    if (any(i.left))  xmin <- x1L
+    i.left  <- mu < xmin
+    i.right <- mu > xmax
+    i.mid   <- !(i.left | i.right)
+    logelr <- numeric(length(mu))  # Keeps the order of mu
+    if (any(i.mid)) logelr[i.mid] <- sapply(mu[i.mid], f)
+    if (any(i.right)) {
+      i.buf <- i.right & (mu <= x2R)
+      if (any(i.buf) && !is.null(hR)) logelr[i.buf] <- hR(mu[i.buf])
+      logelr[i.right & !(i.buf & !is.null(hR))] <- W(mu[i.right & !(i.buf & !is.null(hR))])
+    }
+    if (any(i.left)) {
+      i.buf <- i.left & (mu >= x2L)
+      if (any(i.buf) && !is.null(hL)) logelr[i.buf] <- hL(mu[i.buf])
+      logelr[i.left & !(i.buf & !is.null(hL))] <- W(mu[i.left & !(i.buf & !is.null(hL))])
+    }
 
     attr(logelr, "xlim") <- c(xmin, xmax)
     attr(logelr, "parabola.coef") <- -0.5*a
@@ -714,4 +715,3 @@ ExEL2 <- function(z, mu, type = c("auto", "EL0", "EL1"),
   }
 
 }
-
