@@ -971,14 +971,16 @@ EL <- function(z, ct = NULL, mu = NULL, shift = NULL,
     )
     res <- list(logelr = res)
   } else if (chull.fail == "adjusted") {
-    an <- max(1, log(nrow(g))/2)
+    an <- max(1, log(sum(ct))/2)
     point1 <- mu - zm * an
     call.args$z <- rbind(z, point1)
-    call.args$ct <- c(ct, mean(cpos))
+    # If cpos are kernel weights, add another reasonable weight, otherwise one extra observation
+    new.weight <- if (max(cpos) < 1) mean(cpos) else 1
+    call.args$ct <- c(ct, new.weight)
     res <- do.call(backend, call.args)
     attr(res, "point1") <- point1
   } else if (chull.fail == "adjusted2") {
-    b <- bartlettFactor(g)
+    b <- bartlettFactor(g, weights = cpos)
     b1 <- attr(b, "components")[1]
     b2 <- attr(b, "components")[2]
     if (NCOL(z) == 1L) {
@@ -990,26 +992,27 @@ EL <- function(z, ct = NULL, mu = NULL, shift = NULL,
     }
     points <- rbind(point1, point2)
     call.args$z <- rbind(z, points)
-    call.args$ct <- c(ct, rep(mean(cpos), nrow(points)))
+    # Same safeguard
+    new.weight <- if (max(cpos) < 1) mean(cpos) else 1
+    call.args$ct <- c(ct, rep(new.weight, nrow(points)))
     res <- do.call(backend, call.args)
     attr(res, "point1") <- point1
     attr(res, "point2") <- point2
   } else if (chull.fail == "balanced") {
-    zbar <- apply(g, 2, mean, trim = 0.05)
-    zm <- colMeans(g)
     zl <- sqrt(sum(zm^2))
 
     if (zl == 0) {
       res <- do.call(backend, call.args)
     } else {
-      V <- stats::var(g)
+      denom <- if (max(cpos) < 1) sum(cpos) else sum(cpos) - 1  # Protection against kernel weights
+      V <- crossprod(sqrt(cpos)*sweep(g, 2, zm))/denom
       u <- zm / zl
       cu <- 1 / sqrt(sum(u * solve(V, u)))
       s <- 1.6
       delta <- s*cu / zl
 
-      point1 <- mu - zbar * delta
-      point2 <- mu + (2 + delta)*zbar
+      point1 <- mu - zm * delta
+      point2 <- mu + (2 + delta)*zm
 
       call.args$z <- rbind(z, point1, point2)
       call.args$ct <- c(ct, rep(mean(cpos), 2))

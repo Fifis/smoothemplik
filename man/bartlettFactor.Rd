@@ -4,11 +4,14 @@
 \alias{bartlettFactor}
 \title{Bartlett correction factor for empirical likelihood with estimating equations}
 \usage{
-bartlettFactor(x, centre = TRUE, bias.adj = TRUE)
+bartlettFactor(x, weights = NULL, centre = TRUE, bias.adj = TRUE)
 }
 \arguments{
 \item{x}{Numeric vector or matrix of estimating functions. If a matrix,
 rows are observations and columns are the components of \eqn{g}.}
+
+\item{weights}{Frequency counts. Very useful in the context
+of CPU-saving observation multiplicities (n = sum(weights)).}
 
 \item{centre}{Logical. If \code{TRUE} (default), centre each column of \code{x} by its
 sample mean before computing the correction (this corresponds to plugging in
@@ -69,6 +72,7 @@ n <- 100
 g <- cbind(rchisq(n, 4)-4, rchisq(n, 3)-3, rchisq(n, 6)-6, rnorm(n))
 bartlettFactor(g)  # Bias-adjusted, centred
 bartlettFactor(g, centre = FALSE)  # The true average was used in g
+bartlettFactor(g, weights = rep(1:10, 10))  # Observation weights / counts
 }
 \references{
 \insertAllCited{}
