@@ -45,7 +45,12 @@
 #'
 #' When \code{bias.adj = TRUE}, all moments are replaced by the
 #' bias-reduced estimators given in Eq. (10) and the table beneath it in
-#' \insertCite{liu2010adjusted}{smoothemplik}.
+#' \insertCite{liu2010adjusted}{smoothemplik}. A negative bias-adjusted \code{b_2} (in one
+#' dimension, the term with the squared third moment), which estimates a non-negative quantity
+#' equal to zero for symmetric distributions, is set to zero, and the attribute
+#' \code{"b2.truncated"} is \code{TRUE}. If the bias-adjusted factor (one dimension) or
+#' \code{b_1} (several dimensions) is below its minimum 1/2 or is not finite, the unadjusted
+#' estimates are used instead.
 #'
 #' @references
 #' \insertAllCited{}
@@ -102,12 +107,18 @@ bartlettFactor <- function(x, weights = NULL, centre = TRUE, bias.adj = TRUE) {
       a2_2t <- a2t^2 - a4t/n
       a3t <- n*a3 / (n-3)
       a3_2t <- a3t^2 - (a6 - a3t^2)/n
+      # a3_2t estimates the squared third moment, which is non-negative and zero for symmetric distributions;
+      # truncate a negative estimate at zero, as for b2 in the multivariate case
+      b2.trunc <- is.finite(a3_2t) && a3_2t < 0
+      if (b2.trunc) a3_2t <- 0
       b1 <- a4t / a2_2t / 2 - a3_2t / a2t^3 / 3
       # Population b >= 1/2 + skewness^2/6 >= 1/2 (Pearson's inequality); smaller values are estimation artefacts
       if (!is.finite(b1) || a4t <= 0 || a2_2t <= 0 || b1 < 0.5) {
         warning("The bias-adjusted Bartlett factor is below its theoretical minimum 1/2; using the unadjusted estimate.")
         b1 <- b0
+        b2.trunc <- FALSE
       }
+      attr(b1, "b2.truncated") <- b2.trunc
       attr(b1, "unadjusted") <- b0
       b0 <- b1
     }
@@ -184,13 +195,19 @@ bartlettFactor <- function(x, weights = NULL, centre = TRUE, bias.adj = TRUE) {
     b1t <- (a1t/2 - a2t/3 + a3t/2 - a4t/2) / q
     b2t <- (a5t/2 + 2*a6t) / q
     # Population b1 >= 1/2 (Pearson and Cauchy--Schwarz) and b2 >= 0
-    if (!is.finite(b1t) || !is.finite(b2t) || b1t < 0.5 || b2t < 0) {
+    if (!is.finite(b1t) || !is.finite(b2t) || b1t < 0.5) {
       warning("The bias-adjusted Bartlett components are outside their admissible range; using the unadjusted estimates.")
       b1t <- b1
       b2t <- b2
     }
+    # b2 is a sum of squared third moments, so b2 = 0 for every symmetric distribution, and its bias-adjusted
+    # estimate is then negative in a large share of samples: truncate it at zero instead of discarding the
+    # bias adjustment of b1 (no warning, as this is routine; the attribute records it)
+    b2.trunc <- b2t < 0
+    if (b2.trunc) b2t <- 0
     bdt <- b1t - b2t
     attr(bdt, "components") <- c(b1t, b2t)
+    attr(bdt, "b2.truncated") <- b2.trunc
     attr(bdt, "unadjusted") <- as.numeric(bd)
     attr(bdt, "unadjusted.components") <- c(b1, b2)
     bd <- bdt
