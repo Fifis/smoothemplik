@@ -338,4 +338,20 @@ processWeights <- function(ct, n, verbose = FALSE, renormalise = FALSE,
   return(list(ct = ct, nonz = nonz))
 }
 
+# Check only strict separations in the retained support. Equality can be a valid moment
+# restriction on a lower-dimensional affine hull, so leave it to the original solver.
+outsideMomentBox <- function(z, mu, ct) {
+  if (!all(is.finite(z)) || !all(is.finite(mu)) || any(ct <= 0)) return(FALSE)
+  any(vapply(seq_along(mu), function(j) mu[j] < min(z[, j]) || mu[j] > max(z[, j]), logical(1L)))
+}
+
+# Report proven infeasibility in the same list shape as the native EL and ET solvers.
+momentBoxFailure <- function(n, d, row.names, return.weights, deriv, verbose) {
+  if (verbose) warning("The target is strictly outside the coordinate bounds of the positive-weight support.", call. = FALSE)
+  wts <- if (return.weights) stats::setNames(numeric(n), row.names) else NULL
+  list(logelr = -Inf, lam = rep(NA_real_, d), wts = wts, deriv = if (deriv) rep(NA_real_, 2L) else NULL,
+       exitcode = 5L, iter = 0L, ndec = NA_real_, gradnorm = NA_real_)
+}
+
+
 

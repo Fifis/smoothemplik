@@ -35,10 +35,15 @@ root search with probability \code{p} and degrees of freedom \code{df}.}
 \item{...}{Also passed to \code{EL0}/\code{EL1}.}
 }
 \value{
-A numeric vector of log-ELR statistic of the same length as \code{mu}.
+A numeric vector of log-ELR statistics in target order.
 }
 \description{
 Extrapolated EL of the first kind (Taylor expansion)
+}
+\details{
+ExEL2 uses the Mahalanobis ray radius \eqn{s} with Wald statistic \eqn{s^2}.
+It keeps the original EL cut and joins the Wald tail by a tangent line or a convex exponential bridge.
+If the numerical bridge cannot be verified it uses the Taylor branch of ExEL1 on that ray and issues a warning.
 }
 \examples{
 z <- c(1, 4, 5, 5, 6, 6)
@@ -49,7 +54,7 @@ plot(xseq, -2*ExEL1(z, mu = xseq, ct = 1:6))
 abline(v = c(1.2, 5.8), h = qchisq(0.99, 1), lty = 3)
 
 # User-defined 'good' interval
-ctrl0 <- list(xlim = c(-1, 8)); ctrl1 <- list(xlim = c(2.5, 5.5))
+ctrl0 <- list(xlim = c(1.5, 5.5)); ctrl1 <- list(xlim = c(2.5, 5.8))
 plot(xseq, -2*ExEL1(z, xseq, ct = 1:6, exel.control = ctrl0), bty = "n")
 lines(xseq, -2*ExEL1(z, xseq, ct = 1:6, exel.control = ctrl1), col = 3)
 abline(v = ctrl1$xlim, lty = 3)
@@ -71,7 +76,7 @@ z <- -4:4
 ct <- 9:1
 xseq <- seq(-7, 10.5, 0.1)
 xl <- range(xseq)
-a0 <- ExEL1(z, mu = xseq, ct = ct, exel.control = list(xlim = c(-11, 11)))
+a0 <- vapply(xseq, function(x) EL0(z, mu = x, ct = ct)$logelr, numeric(1L))
 a1 <- ExEL1(z, mu = xseq, ct = ct)
 a2 <- ExEL2(z, mu = xseq, ct = ct)
 v1 <- attr(a1, "xlim")

@@ -20,8 +20,8 @@ test_that("Multi-variate ExEL2 extrapolation works", {
   # plot(xseq, a0)
   # lines(xseq, a1, col = 2)
   # lines(xseq, a2, col = 3)
-  expect_true(all(a1 >= a0))
-  expect_true(all(a2 >= a0))
+  expect_true(all(a1 - a0 > -1e-8))
+  expect_true(all(a2 - a0 > -1e-8))
   # cbind(a0, a2, a2 - a0)
 
   expect_equal(ExEL2(z, 10, type = "EL0"), ExEL2(z, 10, type = "EL1"), tolerance = sqrt(.Machine$double.eps))

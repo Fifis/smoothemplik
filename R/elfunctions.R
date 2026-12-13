@@ -476,6 +476,11 @@ EL1 <- function(z, mu = NULL, ct = NULL, shift = NULL, lambda.init = NULL,
   log.control$lower <- log.control$lower[nonz]
   log.control$upper <- log.control$upper[nonz]
 
+  # A strict coordinate separation rules out ordinary EL. Keep the numerical solver for
+  # the Taylor-log objective, shifts, and targets on any face of the box.
+  if (is.na(log.control$order) && shift == 0 && outsideMomentBox(z, mu, ct))
+    return(momentBoxFailure(n, d, znames, return.weights, deriv, verbose))
+
   ret <- ELCPP(z = z, ct = ct, mu = mu, shift = shift, lambda_init = lambda.init,
                return_weights = return.weights,
                order = log.control$order, lower = log.control$lower, upper = log.control$upper,
@@ -812,7 +817,11 @@ ET <- function(z, mu = NULL, ct = NULL, lambda.init = NULL,
   ct <- wghts$ct
   nonz <- wghts$nonz
 
-  ret <- ETCPP(z = z[nonz, , drop = FALSE], ct = ct[nonz], mu = mu,
+  active <- z[nonz, , drop = FALSE]
+  if (all(is.finite(lambda.init)) && outsideMomentBox(active, mu, ct[nonz]))
+    return(momentBoxFailure(n, d, rownames(z), return.weights, deriv, verbose))
+
+  ret <- ETCPP(z = active, ct = ct[nonz], mu = mu,
                lambda_init = lambda.init, return_weights = return.weights,
                deriv = deriv, thresh = thresh, itermax = itermax,
                verbose = verbose, alpha = alpha, beta = beta,
