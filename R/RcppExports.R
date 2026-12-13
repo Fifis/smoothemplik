@@ -13,6 +13,10 @@ EuLCPP <- function(z, mu, ct, vt, return_weights = FALSE, verbose = FALSE) {
     .Call(`_smoothemplik_EuLCPP`, z, mu, ct, vt, return_weights, verbose)
 }
 
+HDCPP <- function(z, ct, mu, lambda_init, return_weights, deriv = FALSE, thresh = 1e-30, itermax = 100L, verbose = FALSE, alpha = 0.3, beta = 0.8, backeps = 0.0, grad_tol = 1e-12, step_tol = 0.0, f_tol = 0.0, stallmax = 5L) {
+    .Call(`_smoothemplik_HDCPP`, z, ct, mu, lambda_init, return_weights, deriv, thresh, itermax, verbose, alpha, beta, backeps, grad_tol, step_tol, f_tol, stallmax)
+}
+
 brentMinCPP <- function(f, interval = numeric(), lower = NA_real_, upper = NA_real_, tol = 1e-8, maxiter = 500L, trace = 0L) {
     .Call(`_smoothemplik_brentMinCPP`, f, interval, lower, upper, tol, maxiter, trace)
 }

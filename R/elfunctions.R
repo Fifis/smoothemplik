@@ -841,6 +841,124 @@ ET <- function(z, mu = NULL, ct = NULL, lambda.init = NULL,
 }
 
 
+#' Multivariate Hellinger distance with counts
+#'
+#' Fits implied probabilities with hypothesised mean \code{mu} by minimising
+#' the Cressie--Read discrepancy with power \eqn{\gamma = -1/2}. Counts may be
+#' fractional and can represent kernel observation weights, as in the weighted
+#' EL implementation (see [EL1()]).
+#'
+#' @inheritParams EL1
+#' @param z Numeric vector or matrix with observations in rows and
+#'   coordinates in columns.
+#' @param deriv Logical. Return the first two directional derivatives of
+#'   \code{logelr} with respect to \code{mu} along the ray from the
+#'   count-weighted sample mean towards \code{mu}?
+#' @param gradtol Tolerance of the damped Newton optimisear
+#'   on the norm of the fitted moment residual after
+#'   scaling each non-zero centred column by its largest absolute value.
+#'
+#' @details
+#' Let \eqn{g_i=z_i-\mu}, \eqn{N} be the sum of the processed counts, and
+#' \eqn{w_i=c_i/N}. The fitted probabilities minimise
+#' \eqn{2\sum_i(\sqrt{p_i}-\sqrt{w_i})^2} subject to
+#' \eqn{\sum_i p_i=1} and \eqn{\sum_i p_i g_i=0} \insertCite{kitamura2013robustness}{smoothemplik}.
+#' The returned score
+#' \code{logelr} is minus \eqn{N} times this discrepancy. With
+#' \code{weight.control$renormalise = TRUE}, \eqn{N=1}.
+#'
+#' The damped Newton solver minimises
+#' \eqn{\sum_i w_i\lambda^\top g_i/(1-\lambda^\top g_i/2)}
+#' over positive denominators. The fitted probabilities are proportional
+#' to \eqn{w_i/(1-\widehat\lambda^\top g_i/2)^2}. This uses the
+#' \insertCite{newey2004higher}{smoothemplik} multiplier convention.
+#'
+#' The fit requires non-negative counts. Zero counts are excluded from the
+#' optimisation and receive zero probability. A finite multiplier fit
+#' requires \code{mu} in the relative interior of the convex hull of the
+#' observations with strictly positive processed counts.
+#'
+#' @return A list with \code{logelr}, the fitted score, \code{lam}, the
+#' multiplier, and \code{wts}, the implied probabilities in the original row
+#' order if requested, or \code{NULL}. It also includes \code{exitcode},
+#' \code{iter}, \code{ndec} (Newton decrement), and \code{gradnorm} (norm of
+#' the fitted moment residual in the original units). Exit code 0 indicates
+#' success, 1 indicates that the iteration limit was reached, 3 indicates an inaccurate or
+#' non-finite result, and 5 indicates that the absence of a finite multiplier
+#' was detected before optimisation.
+#' A failed fit has \code{logelr = -Inf} and may return probabilities from
+#' the last valid iterate. If requested, \code{deriv} gives both directional
+#' derivatives. They are zero when the ray has zero length. The second may be
+#' \code{NA} when the Hessian is singular on a non-zero ray.
+#'
+#'
+#' @references
+#' \insertAllCited{}
+#'
+#' @seealso [EL1()], [ET()], [processWeights()]
+#' @examples
+#' z <- c(-2, -1, 1, 3)
+#' counts <- c(1, 2, 3, 4)
+#' fit <- HD(z, ct = counts, return.weights = TRUE)
+#' sum(fit$wts * z)
+#' -2 * sum(counts) * sum((sqrt(fit$wts) - sqrt(counts / sum(counts)))^2)
+#' fit$logelr
+#' @export
+HD <- function(z, mu = NULL, ct = NULL, lambda.init = NULL,
+               return.weights = FALSE, deriv = FALSE,
+               weight.control = list(allow.negative = FALSE, renormalise = FALSE, tolerance = NULL, truncate.to = 0),
+               thresh = 1e-30, itermax = 100L, verbose = FALSE,
+               alpha = 0.3, beta = 0.8, backeps = 0,
+               gradtol = 1e-12, steptol = 0, ftol = 0, stallmax = 5) {
+  if (is.null(dim(z)) || is.data.frame(z)) z <- as.matrix(z)
+  n <- nrow(z)
+  d <- ncol(z)
+
+  if (length(mu) == 0) mu <- rep(0, d)
+  if (length(mu) != d) stop("The length of mu must be the same as the dimension of z.")
+  if (length(lambda.init) == 0) lambda.init <- rep(0, d)
+  if (length(lambda.init) != d) stop("The length of lambda.init must be the same as the dimension of z.")
+
+  # Apply the same truncation and count scaling as EL and ET before extracting the active rows.
+  defaults <- list(allow.negative = FALSE, renormalise = FALSE, tolerance = NULL, truncate.to = 0)
+  control <- utils::modifyList(defaults, weight.control, keep.null = TRUE)
+  weights <- do.call(processWeights, c(list(ct = ct, n = n, verbose = verbose), control))
+  nonz <- weights$nonz
+  counts <- weights$ct[nonz]
+  active <- z[nonz, , drop = FALSE]
+
+  # A bound in a varying coordinate forces zero fitted masses and prevents a finite HD tilt.
+  if (all(is.finite(lambda.init)) && all(is.finite(mu)) && all(is.finite(active)) && all(counts > 0)) {
+    if (outsideMomentBox(active, mu, counts))
+      return(momentBoxFailure(n, d, rownames(z), return.weights, deriv, verbose))
+    on.face <- any(vapply(seq_len(d), function(j) {
+      bounds <- range(active[, j])
+      bounds[1L] < bounds[2L] && mu[j] %in% bounds
+    }, logical(1L)))
+    if (on.face) {
+      if (verbose) warning("The target is on a boundary of the positive-weight support.", call. = FALSE)
+      return(momentBoxFailure(n, d, rownames(z), return.weights, deriv, verbose = FALSE))
+    }
+  }
+
+  ret <- HDCPP(z = active, ct = counts, mu = mu,
+               lambda_init = lambda.init, return_weights = return.weights,
+               deriv = deriv, thresh = thresh, itermax = itermax,
+               verbose = verbose, alpha = alpha, beta = beta,
+               backeps = backeps, grad_tol = gradtol,
+               step_tol = steptol, f_tol = ftol, stallmax = stallmax)
+
+  # Reinsert excluded rows, preserving the original row names and order.
+  if (return.weights && !is.null(ret$wts)) {
+    wts <- numeric(n)
+    names(wts) <- rownames(z)
+    wts[nonz] <- ret$wts
+    ret$wts <- wts
+  }
+  return(ret)
+}
+
+
 #' Unified empirical likelihood wrapper
 #'
 #' @description
