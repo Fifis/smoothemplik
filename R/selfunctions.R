@@ -2,14 +2,22 @@
 #'
 #' Evaluates SEL function for a given moment function at a certain parameter value.
 #'
-#' @param rho The moment function depending on parameters and data (and potentially other parameters). Must return a numeric vector.
+#' @param rho The moment function depending on parameters and data (and potentially other parameters).
+#'   Returns a numeric vector or a numeric matrix with one observation per row.
 #' @param theta A parameter at which the moment function is evaluated.
 #' @param data A data object on which the moment function is computed.
 #' @param type Character: \code{"auto"} for empirical likelihood, \code{"EuL"} for Euclidean likelihood,
 #'   \code{"EL0"} for one-dimensional empirical likelihood. \code{"EL0"} is *strongly*
 #'   recommended for 1-dimensional moment functions because it is faster and more robust:
 #'   it searches for the Lagrange multiplier directly and has nice fail-safe options
-#'   for convex hull failure.
+#'   for convex hull failure. Use \code{"ET"}, \code{"HD"}, or \code{"CR"} for
+#'   exponential tilting, Hellinger distance, or general Cressie--Read likelihood.
+#' @param gamma Power passed to \code{\link[=CR]{CR()}} when \code{type = "CR"}. For other types,
+#'   an explicitly supplied \code{gamma} is passed to the moment function.
+#' @param criterion Score to aggregate for \code{type = "CR"}. The default
+#'   \code{"discrepancy"} uses the exact local Cressie--Read discrepancy.
+#'   \code{"gel"} uses the centred local GEL criterion. For other types,
+#'   an explicitly supplied \code{criterion} is passed to the moment function.
 #' @param sel.weights Either a matrix with valid kernel smoothing weights with rows adding up to 1,
 #'   or a function that computes the kernel weights based on the \code{data} argument passed to \code{...}.
 #' @param weight.control Passed to [EL()].
@@ -36,6 +44,28 @@
 #' \code{"exitcode"} for the \code{EL} exit codes (0 for success),
 #' \code{"probabilities"} for the matrix of weights (very large, not recommended for sample sizes larger than 2000).
 #' @param ... Passed to \code{rho}.
+#'
+#' @details
+#' Each kernel row defines an empirical reference distribution for a local
+#' moment problem. Smith (2007a, Section 3.3) profiles the normalisation and
+#' moment multipliers to obtain the exact local Cressie--Read discrepancy
+#' \eqn{D_i}. Smith (2007b, Section 3) aggregates the local GEL score
+#' \eqn{Q_i=\max_\lambda\sum_j w_{ij}\rho_\gamma(\lambda^\top g_j)}.
+#' At a fixed parameter value the two profiles give the same fitted row
+#' probabilities. Their nonlinear relation can change the outer estimate
+#' when the scores are summed. The function returns \eqn{-\sum_i N_iD_i}
+#' by default or \eqn{-\sum_i N_iQ_i} with \code{criterion = "gel"}, where
+#' \eqn{N_i} is the total processed count for the row (one by default).
+#' \code{SEL()} is an alias for \code{smoothEmplik()}.
+#'
+#' @references
+#' Smith, R. J. (2007a). Efficient information theoretic inference for conditional
+#' moment restrictions. \emph{Journal of Econometrics}, 138(2), 430--460.
+#' \doi{10.1016/j.jeconom.2006.05.004}.
+#'
+#' Smith, R. J. (2007b). Local GEL methods for conditional moment restrictions.
+#' In \emph{The Refinement of Econometric Estimation and Test Procedures}, 100--122.
+#' \doi{10.1017/CBO9780511493157.007}.
 #'
 #' @return A scalar with the SEL value and, if requested, attributes containing the diagnostic information attached to it.
 #' @export
@@ -137,7 +167,7 @@
 #' par(oldpar)
 #' }
 smoothEmplik <- function(rho, theta, data, sel.weights = NULL,
-                         type = c("auto", "EL0", "EL1", "EuL", "ET", "HD"),
+                         type = c("auto", "EL0", "EL1", "EuL", "ET", "HD", "CR"),
                          chull.fail = c("none", "taylor", "wald", "adjusted", "adjusted2", "balanced"),
                          kernel.args = list(bw = NULL, kernel = "epanechnikov", order = 2, PIT = TRUE, sparse = TRUE),
                          weight.control = list(renormalise = TRUE, tolerance = 0, truncate.to = 0),
@@ -145,12 +175,28 @@ smoothEmplik <- function(rho, theta, data, sel.weights = NULL,
                          cores = 1, chunks = NULL, sparse = FALSE, verbose = FALSE,
                          bad.value = -Inf,
                          attach.attributes = c("none", "all", "ELRs", "residuals", "lam", "nabla", "exitcode", "probabilities"),
-                         ...
+                         ..., gamma = -1, criterion = c("discrepancy", "gel")
 ) {
   type       <- match.arg(type)
   chull.fail <- match.arg(chull.fail)
-  # Constructing residuals
-  rho.series <- rho(theta, data, ...)
+  # Reserve the new controls for CR while preserving existing moment-function arguments.
+  if (type == "CR") {
+    if (!is.numeric(gamma) || is.complex(gamma) || length(gamma) != 1L || !is.finite(gamma))
+      stop("gamma must be a finite numeric scalar.")
+    criterion <- match.arg(criterion)
+    rho.series <- rho(theta, data, ...)
+  } else {
+    rho.series <- if (missing(gamma) && missing(criterion)) {
+      rho(theta, data, ...)
+    } else if (missing(gamma)) {
+      rho(theta, data, ..., criterion = criterion)
+    } else if (missing(criterion)) {
+      rho(theta, data, ..., gamma = gamma)
+    } else {
+      rho(theta, data, ..., gamma = gamma, criterion = criterion)
+    }
+    criterion <- "discrepancy"
+  }
 
   # First-aid kit: abort if something is not finite
   if (any(!is.finite(rho.series))) {
@@ -193,22 +239,36 @@ smoothEmplik <- function(rho, theta, data, sel.weights = NULL,
     sel.weights <- Matrix::Matrix(sel.weights, sparse = TRUE)
   }
 
-  # A single evaluator that works for:
-  # - weight row vectors (length n), including sparse Matrix rows extracted as numeric
-  # - weight list items with fields $idx and $ct
+  # Use the same inner arguments for dense and indexed weight rows.
+  inner.args <- list(type = type, chull.fail = chull.fail, weight.control = weight.control, return.weights = attach.probs)
+  if (type == "CR") inner.args$gamma <- gamma
+
   eval_one <- function(wrow) {
-    # Case 1: list with indices/values -> evaluate on the subset
+    # Subset whole observations for compact rows, retaining all moment columns.
     if (is.list(wrow) && !is.null(wrow$idx) && !is.null(wrow$ct)) {
-      zi  <- rho.series[wrow$idx]
-      cti <- wrow$ct
-      res <- do.call(EL, list(z = zi, ct = cti, mu = 0, type = type, chull.fail = chull.fail, weight.control = weight.control, return.weights = attach.probs))
-      return(res)
+      zi <- if (is.null(dim(rho.series))) rho.series[wrow$idx] else rho.series[wrow$idx, , drop = FALSE]
+      counts <- wrow$ct
+    } else {
+      zi <- rho.series
+      counts <- as.numeric(wrow)
+      if (length(counts) != n) stop("smoothEmplik: weight row has incompatible length (expected ", n, ").")
     }
-    # Case 2: numeric row of length n (or coercible)
-    wr <- as.numeric(wrow)
-    if (length(wr) != n) stop("smoothEmplik: weight row has incompatible length (expected ", n, ").")
-    res <- do.call(EL, list(z = rho.series, ct = wr, mu = 0, type = type, chull.fail = chull.fail, weight.control = weight.control, return.weights = attach.probs))
-    return(res)
+
+    if (criterion == "gel" && any(counts < 0, na.rm = TRUE))
+      stop("Local GEL requires non-negative reference weights.", call. = FALSE)
+    res <- do.call(EL, c(list(z = zi, ct = counts), inner.args))
+
+    # Convert the fitted row before summing it. Smith's GEL score and the exact
+    # discrepancy share a row optimiser, but their nonlinear transformation
+    # does not commute with the outer sum.
+    if (criterion == "gel" && gamma != -1 && is.finite(res$logelr)) {
+      total <- if (isTRUE(weight.control$renormalise)) 1 else {
+        processed <- do.call(processWeights, c(list(ct = counts, n = length(counts)), weight.control))
+        sum(processed$ct)
+      }
+      res$logelr <- crLocalGELScore(res$logelr, gamma, total)
+    }
+    res
   }
 
   # Storage for per-point EL evaluations
@@ -267,13 +327,40 @@ smoothEmplik <- function(rho, theta, data, sel.weights = NULL,
   if ("residuals" %in% attach.attributes || aa) attr(ret, "residuals") <- rho.series
   if ("lam" %in% attach.attributes || aa) attr(ret, "lam") <- unlist(lapply(empliklist, "[[", "lam"))
   if ("nabla" %in% attach.attributes || aa)
-    attr(ret, "nabla") <- if (type %in% c("EL0", "EuL")) unlist(lapply(empliklist, "[[", "f.root")) else unlist(lapply(empliklist, "[[", "gradnorm"))
+    attr(ret, "nabla") <- unlist(lapply(empliklist, function(fit) {
+      if (is.null(fit$gradnorm)) fit$f.root else fit$gradnorm
+    }))
   if ("exitcode" %in% attach.attributes || aa) attr(ret, "exitcode") <- unlist(lapply(empliklist, "[[", "exitcode"))
   if (attach.probs) attr(ret, "probabilities") <- lapply(empliklist, "[[", "wts")
 
   return(ret)
 }
 
+
+
+#' @rdname smoothEmplik
+#' @export
+SEL <- smoothEmplik
+
+
+crLocalGELScore <- function(logelr, gamma, total) {
+  discrepancy <- max(0, -logelr / total)
+  if (discrepancy == 0) return(0)
+  if (gamma == 0) return(total * expm1(-discrepancy))
+
+  # Invert D = (S^(-gamma) - 1) / (gamma * (gamma + 1)) and recover
+  # the negative centred GEL score (S - 1) / (gamma + 1).
+  power <- gamma + 1
+  delta <- (gamma * discrepancy) * power
+  log.mass <- if (delta == 0) {
+    -power * discrepancy
+  } else if (is.infinite(delta) && delta > 0) {
+    -(log(abs(gamma)) + log(abs(power)) + log(discrepancy)) / gamma
+  } else {
+    -log1p(max(-1, delta)) / gamma
+  }
+  total * (expm1(log.mass) / power)
+}
 
 
 #' Convert a weight vector to list

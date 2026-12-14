@@ -1111,14 +1111,124 @@ QEL <- function(z, mu = NULL, ct = NULL, shift = NULL, lambda.init = NULL,
 
 
 
+#' Weighted empirical Cressie--Read likelihood
+#'
+#' Fits implied probabilities with hypothesised mean \code{mu} using the
+#' Cressie--Read discrepancy with power \code{gamma}.
+#'
+#' @inheritParams HD
+#' @param gamma Finite numeric power. Exact powers \code{-1}, \code{-0.5},
+#'   \code{0}, and \code{1} use [EL()], [HD()], [ET()], and [EuL()],
+#'   respectively.
+#' @param chull.fail Convex-hull adjustment passed to [EL()] at \code{gamma = -1}.
+#' @param ... Additional arguments passed to the selected solver. For example,
+#'   \code{type = "EL1"} selects the multivariate EL solver for a scalar
+#'   moment, and \code{vt} overrides the variance weights of [EuL()]. For
+#'   other powers, the numerical controls are those documented in [HD()].
+#'
+#' @details
+#' For a general power the fitted probabilities minimise
+#' \eqn{\sum_i w_i h_\gamma(p_i/w_i)} subject to
+#' \eqn{\sum_i p_i=1}, \eqn{\sum_i p_i(z_i-\mu)=0}, and \eqn{p_i\geq0}.
+#' Here \eqn{w_i} are the normalised processed counts, and
+#' \eqn{h_\gamma(r)=[r^{\gamma+1}-1-(\gamma+1)(r-1)]/[\gamma(\gamma+1)]}.
+#' The score is minus the exact fitted discrepancy times the total processed
+#' count. Non-negative implied probabilities can be zero when \code{gamma > 0}.
+#' Large absolute powers or highly uneven counts can make the tilt near a
+#' cutoff difficult to resolve numerically; the solver checks the fitted moments.
+#'
+#' At \code{gamma = 1}, [EuL()] provides the signed quadratic fit. The
+#' variance weights default to \code{vt = ct} in this branch, so both sets
+#' of weights agree for the one-weight Cressie--Read problem. An explicit
+#' \code{vt} is passed through to [EuL()].
+#'
+#' @return A list in the format of the selected solver. General powers use
+#'   the fields documented in [HD()], with \code{lam} in the Newey--Smith
+#'   convention. Directional derivatives are unavailable along rays that
+#'   cross a hull face. If requested, the second directional derivative can be
+#'   \code{NA} at a clipping threshold or with a singular Hessian.
+#' @seealso [EL()], [smoothEmplik()]
+#' @export
+CR <- function(z, mu = NULL, ct = NULL, gamma = -1, return.weights = FALSE, verbose = FALSE,
+               ..., chull.fail = "none") {
+  if (!is.numeric(gamma) || is.complex(gamma) || length(gamma) != 1L || !is.finite(gamma))
+    stop("gamma must be a finite numeric scalar.")
+
+  # Let each special case retain its own defaults and method-specific arguments.
+  if (gamma == -1)
+    return(EL(z = z, mu = mu, ct = ct, return.weights = return.weights, verbose = verbose,
+              chull.fail = chull.fail, ...))
+  if (!identical(chull.fail, "none"))
+    stop("Convex-hull adjustments for CR are implemented only for gamma = -1.", call. = FALSE)
+  if (gamma == -0.5)
+    return(HD(z = z, mu = mu, ct = ct, return.weights = return.weights, verbose = verbose, ...))
+  if (gamma == 0)
+    return(ET(z = z, mu = mu, ct = ct, return.weights = return.weights, verbose = verbose, ...))
+  if (gamma == 1) {
+    args <- list(...)
+    if (!"vt" %in% names(args)) args$vt <- ct
+    return(do.call(EuL, c(list(z = z, mu = mu, ct = ct, return.weights = return.weights, verbose = verbose), args)))
+  }
+
+  fitCR(z = z, mu = mu, ct = ct, gamma = gamma, return.weights = return.weights, verbose = verbose, ...)
+}
+
+
+fitCR <- function(z, mu, ct, gamma, return.weights, verbose, lambda.init = NULL, deriv = FALSE,
+                  weight.control = list(), thresh = 1e-30, itermax = 100L,
+                  alpha = 0.3, beta = 0.8, backeps = 0, gradtol = 1e-12, steptol = 0, ftol = 0, stallmax = 5) {
+  if (is.null(dim(z)) || is.data.frame(z)) z <- as.matrix(z)
+  if (!is.matrix(z) || !is.numeric(z)) stop("z must be a numeric vector or matrix.")
+  n <- nrow(z)
+  d <- ncol(z)
+  if (length(mu) == 0L) mu <- rep(0, d)
+  if (length(mu) != d) stop("The length of mu must be the same as the dimension of z.")
+  if (length(lambda.init) == 0L) lambda.init <- rep(0, d)
+  if (length(lambda.init) != d) stop("The length of lambda.init must be the same as the dimension of z.")
+
+  # Work on the support of the processed counts and keep the original row order for the output.
+  weights <- do.call(processWeights, c(list(ct = ct, n = n, verbose = verbose), weight.control))
+  nonz <- weights$nonz
+  counts <- weights$ct[nonz]
+  active <- z[nonz, , drop = FALSE]
+  if (all(is.finite(lambda.init)) && outsideMomentBox(active, mu, counts))
+    return(momentBoxFailure(n, d, rownames(z), return.weights, deriv, verbose))
+
+  # Negative powers require a positive tilt throughout the retained support. Positive
+  # powers can fit a face by assigning zero mass to some of those observations.
+  if (gamma < 0 && all(is.finite(lambda.init)) && all(is.finite(mu)) && all(is.finite(active)) && all(counts > 0)) {
+    on.face <- any(vapply(seq_len(d), function(j) {
+      bounds <- range(active[, j])
+      bounds[1L] < bounds[2L] && mu[j] %in% bounds
+    }, logical(1L)))
+    if (on.face) {
+      if (verbose) warning("The target is on a boundary of the positive-weight support.", call. = FALSE)
+      return(momentBoxFailure(n, d, rownames(z), return.weights, deriv, verbose = FALSE))
+    }
+  }
+
+  ret <- CRCPP(z = active, ct = counts, mu = mu, gamma = gamma, lambda_init = lambda.init,
+               return_weights = return.weights, deriv = deriv, thresh = thresh, itermax = itermax,
+               verbose = verbose, alpha = alpha, beta = beta, backeps = backeps, grad_tol = gradtol,
+               step_tol = steptol, f_tol = ftol, stallmax = stallmax)
+  if (return.weights && !is.null(ret$wts)) {
+    wts <- numeric(n)
+    names(wts) <- rownames(z)
+    wts[nonz] <- ret$wts
+    ret$wts <- wts
+  }
+  ret
+}
+
+
 #' Unified empirical likelihood wrapper
 #'
 #' @description
-#' Call [EL0()], [EL1()], [EuL()], [ET()], or [HD()] through a single interface.
+#' Call [EL0()], [EL1()], [EuL()], [ET()], [HD()], or \code{\link[=CR]{CR()}} through a single interface.
 #' If extrapolation is requested, switch to dedicated functions.
 #' Anything method-specific goes into \code{EL.args}.
 #'
-#' @param type Character: one of \code{c("auto", "EL1", "EL0", "EuL", "ET")}. If \code{"auto"},
+#' @param type Character: one of \code{c("auto", "EL1", "EL0", "EuL", "ET", "HD", "CR")}. If \code{"auto"},
 #'   uses \code{"EL1"} for multi-variate data and \code{"EL0"} for uni-variate.
 #' @inheritParams EL1
 #' @param chull.fail Character: \code{"none"} calls the original EL (which may return
@@ -1129,7 +1239,8 @@ QEL <- function(z, mu = NULL, ct = NULL, shift = NULL, lambda.init = NULL,
 #'   \insertCite{liu2010adjusted}{smoothemplik}, and \code{"balanced"} adds two
 #'   pseudo-observations according to \insertCite{emerson2009calibration}{smoothemplik}.
 #' @param ... Named extra arguments passed to the selected back-end (e.g. \code{order},
-#'   \code{itermax}, \code{lambda.init}, \code{vt}, \code{truncate.to}, \code{boundary.tolerance}, ...).
+#'   \code{itermax}, \code{lambda.init}, \code{vt}, \code{truncate.to}, or \code{boundary.tolerance}).
+#'   For \code{type = "CR"}, supply the power as \code{gamma}.
 #'
 #' @return A list with either the return value of the selected back-end  or (for extrapolation
 #'   methods) at least the \code{logelr} list value and extrapolation attributes.
@@ -1163,7 +1274,7 @@ QEL <- function(z, mu = NULL, ct = NULL, shift = NULL, lambda.init = NULL,
 #'
 #' @export
 EL <- function(z, ct = NULL, mu = NULL, shift = NULL,
-               type = c("auto", "EL1", "EL0", "EuL", "ET"),
+               type = c("auto", "EL1", "EL0", "EuL", "ET", "HD", "CR"),
                chull.fail = c("none", "taylor", "wald", "adjusted", "adjusted2", "balanced"),
                return.weights = FALSE, verbose = FALSE, ...) {
 
@@ -1190,7 +1301,14 @@ EL <- function(z, ct = NULL, mu = NULL, shift = NULL,
   }
   call.args <- c(base_args, dots)
 
-  if (type %in% c("EuL", "ET") && chull.fail != "none")
+  # CR dispatches to EL for gamma = -1, including its convex-hull adjustments.
+  if (type == "CR") {
+    res <- do.call(CR, c(call.args, list(chull.fail = chull.fail)))
+    attr(res, "method") <- type
+    return(res)
+  }
+
+  if (type %in% c("EuL", "ET", "HD") && chull.fail != "none")
     stop("The selected convex-hull adjustment is not implemented for ", type, ".")
 
   if (chull.fail %in% c("adjusted", "adjusted2", "balanced")) {
@@ -1223,11 +1341,10 @@ EL <- function(z, ct = NULL, mu = NULL, shift = NULL,
     call.args$weight.control <- wc
   }
 
-  backend <- switch(type, EL0 = EL0, EL1 = EL1, EuL = EuL, ET = ET)
+  backend <- switch(type, EL0 = EL0, EL1 = EL1, EuL = EuL, ET = ET, HD = HD)
 
-  # Ordinary EL, ET or EuL: all weight processing is done by the back-end
+  # The selected solver processes the weights for an ordinary fit.
   if (chull.fail == "none") {
-    backend <- switch(type, EL0 = EL0, EL1 = EL1, EuL = EuL, ET = ET)
     res <- do.call(backend, call.args)
   } else if (chull.fail == "taylor") {
     call.args$type <- type
@@ -1259,7 +1376,7 @@ EL <- function(z, ct = NULL, mu = NULL, shift = NULL,
     res <- do.call(backend, call.args)
     attr(res, "point1") <- point1
   } else if (chull.fail == "adjusted2") {
-    b <- bartlettFactor(g, weights = cpos)
+    b <- bartlettFactor(g, weights = cpos, bias.adj = FALSE)
     b1 <- attr(b, "components")[1]
     b2 <- attr(b, "components")[2]
     if (NCOL(z) == 1L) {
