@@ -58,7 +58,7 @@ not all arguments.
 - Added the Hellinger Distance  (HD) estimator
 - Added the Quartic Empirical Likelihood (QEL) estimator
 - Added the Exponential Tilting (ET) estimator
-- Rewrote the exponential bridge implementation in ExEL2 for better numerical stability
+- Rewrote the exponential bridge implementation in the Wald extrapolator (`ExGEL2()`) for better numerical stability
 
 # smoothemplik 0.0.18
 

@@ -1,57 +1,67 @@
-#' Extrapolated EL of the first kind (Taylor expansion)
+#' Extrapolated generalised empirical likelihood
 #'
-#' @param z Passed to \code{EL0}/\code{EL1}.
-#' @param mu Passed to \code{EL0}/\code{EL1}.
-#' @param type If \code{"EL0"}, uses uni-variate [EL0()] for calculations; same for \code{"EL1"}.
-#' @param exel.control A list with the following elements: \code{xlim} -- if \code{"auto"}, uses a quick boundary detection,
-#'   otherwise should be a length-two numeric vector; \code{fmax} -- maximum allowed chi-squared statistic value for a thorough
-#'   root search with probability \code{p} and degrees of freedom \code{df}.
-#' @param ... Also passed to \code{EL0}/\code{EL1}.
+#' @param z Numeric observations, one observation per row for multivariate data.
+#' @param mu Scalar targets for univariate data, or one row per target for multivariate data.
+#' @param gamma Finite Cressie--Read power or one of \code{"EL"}, \code{"ET"}, and \code{"HD"}.
+#'   Euclidean likelihood (\code{"EuL"} or \code{1}) requires no extrapolation.
+#' @param type For empirical likelihood, choose [EL0()] or [EL1()]. The default selects by dimension.
+#' @param exgel.control A list controlling the splice. \code{xlim} is \code{"auto"} or a pair
+#'   of univariate splice points. \code{fmax} is the target value of minus twice the
+#'   log-ratio. For multivariate data it defaults to a chi-squared quantile with parameters
+#'   \code{p} and \code{df}, which default to \code{0.999} and the effective moment dimension.
+#' @param ... Additional arguments passed to the selected solver, including \code{ct} and
+#'   \code{weight.control}.
 #'
-#' @returns A numeric vector of log-ELR statistics in target order.
-#' @details ExEL2 uses the Mahalanobis ray radius \eqn{s} with Wald statistic \eqn{s^2}.
-#' It keeps the original EL cut and joins the Wald tail by a tangent line or a convex exponential bridge.
-#' If the numerical bridge cannot be verified it uses the Taylor branch of ExEL1 on that ray and issues a warning.
+#' @returns A numeric vector of extrapolated log-ratios in target order.
+#' @details \code{\link[=ExGEL1]{ExGEL1()}} continues the exact log-ratio using a second-order Taylor expansion.
+#' \code{\link[=ExGEL2]{ExGEL2()}} uses the Mahalanobis ray radius \eqn{s}, with Wald statistic \eqn{s^2}, and
+#' joins the exact log-ratio to the Wald tail by a tangent line or a convex exponential bridge.
+#' If the bridge cannot be verified, it uses the Taylor continuation at the same splice.
+#' When the requested level cannot be reached at a usable interior point on a ray, both
+#' functions select an interior splice with finite derivatives. This can occur for HD and ET
+#' because their discrepancies can remain finite at the boundary.
+#' Count weights are processed once. Setting `weight.control$renormalise = TRUE`
+#' uses a unit total for both the exact score and its continuation.
 #' @export
 #'
 #' @examples
 #' z <- c(1, 4, 5, 5, 6, 6)
-#' ExEL1(z, 0.5, ct = 1:6)
+#' ExGEL1(z, 0.5, ct = 1:6)
 #'
 #' xseq <- seq(0, 7, 0.2)
-#' plot(xseq, -2*ExEL1(z, mu = xseq, ct = 1:6))
+#' plot(xseq, -2*ExGEL1(z, mu = xseq, ct = 1:6))
 #' abline(v = c(1.2, 5.8), h = qchisq(0.99, 1), lty = 3)
 #'
 #' # User-defined 'good' interval
 #' ctrl0 <- list(xlim = c(1.5, 5.5)); ctrl1 <- list(xlim = c(2.5, 5.8))
-#' plot(xseq, -2*ExEL1(z, xseq, ct = 1:6, exel.control = ctrl0), bty = "n")
-#' lines(xseq, -2*ExEL1(z, xseq, ct = 1:6, exel.control = ctrl1), col = 3)
+#' plot(xseq, -2*ExGEL1(z, xseq, ct = 1:6, exgel.control = ctrl0), bty = "n")
+#' lines(xseq, -2*ExGEL1(z, xseq, ct = 1:6, exgel.control = ctrl1), col = 3)
 #' abline(v = ctrl1$xlim, lty = 3)
 #'
 #' # Root searching
 #' ctrl2 <- list(fmax = qchisq(0.99, 1))
-#' plot(xseq, -2*ExEL1(z, xseq, ct = 1:6, exel.control = ctrl0), bty = "n")
-#' lines(xseq, -2*ExEL1(z, xseq, ct = 1:6, exel.control = ctrl2), col = 3)
+#' plot(xseq, -2*ExGEL1(z, xseq, ct = 1:6, exgel.control = ctrl0), bty = "n")
+#' lines(xseq, -2*ExGEL1(z, xseq, ct = 1:6, exgel.control = ctrl2), col = 3)
 #' abline(h = qchisq(0.99, 1), lty = 3)
 #'
 #' # With EL1 vs. EL0 -- very little discrepancy
 #' xseq <- seq(0.8, 1.4, length.out = 101)
-#' plot(xseq, -2*ExEL1(z, xseq, ct = 1:6, exel.control = ctrl0), bty = "n")
-#' lines(xseq, -2*ExEL1(z, xseq, ct = 1:6, type = "EL0"), col = 3)
-#' lines(xseq, -2*ExEL1(z, xseq, ct = 1:6, type = "EL1"), col = 2, lty = 2, lwd = 2)
+#' plot(xseq, -2*ExGEL1(z, xseq, ct = 1:6, exgel.control = ctrl0), bty = "n")
+#' lines(xseq, -2*ExGEL1(z, xseq, ct = 1:6, type = "EL0"), col = 3)
+#' lines(xseq, -2*ExGEL1(z, xseq, ct = 1:6, type = "EL1"), col = 2, lty = 2, lwd = 2)
 #'
-#' # Comparing ExEL2 vs ExEL1 with bridges containing exp(x)
+#' # Comparing ExGEL2 vs ExGEL1 with bridges containing exp(x)
 #' z <- -4:4
 #' ct <- 9:1
 #' xseq <- seq(-7, 10.5, 0.1)
 #' xl <- range(xseq)
 #' a0 <- vapply(xseq, function(x) EL0(z, mu = x, ct = ct)$logelr, numeric(1L))
-#' a1 <- ExEL1(z, mu = xseq, ct = ct)
-#' a2 <- ExEL2(z, mu = xseq, ct = ct)
+#' a1 <- ExGEL1(z, mu = xseq, ct = ct)
+#' a2 <- ExGEL2(z, mu = xseq, ct = ct)
 #' v1 <- attr(a1, "xlim")
 #' v2 <- c(attr(a2, "bridge.left")[c("x1", "x2")], attr(a2, "bridge.right")[c("x1", "x2")])
 #'
-#' plot(xseq, a0, ylim = c(-300, 0), xlim = xl, main = "ExEL splices",
+#' plot(xseq, a0, ylim = c(-300, 0), xlim = xl, main = "ExGEL splices",
 #'   bty = "n", xlab = "mu", ylab = "logELR(mu)")
 #' lines(xseq, a1, col = 2, lwd = 2)
 #' lines(xseq, a2, col = 4, lwd = 2)
@@ -62,7 +72,7 @@
 #'
 #' dx <- diff(xseq[1:2])
 #' plot(xseq[-1], diff(a1)/dx, col = 2, type = "l", lwd = 2,
-#'   main = "Derivatives of ExEL splice", bty = "n", ylim = c(-100, 100),
+#'   main = "Derivatives of ExGEL splice", bty = "n", ylim = c(-100, 100),
 #'   xlab = "mu", ylab = "d/dmu logELR(mu)")
 #' lines(xseq[-1], diff(a2)/dx, col = 4, lwd = 2)
 #' abline(v = c(v1, v2), lty = 3, col = "#00000055")
@@ -72,107 +82,50 @@
 #' set.seed(1)
 #' X <- cbind(rchisq(30, 3), rchisq(30, 3))
 #' ct <- runif(30)
-#' -2*ExEL1(X, mu = c(-1, -1),  ct = ct)  # Outside the hull
-#' -2*ExEL2(X, mu = c(-1, -1),  ct = ct)
-ExEL1 <- function(z, mu, type = c("auto", "EL0", "EL1"),
-                  exel.control = list(xlim = "auto", fmax = NA, p = 0.999, df = NA), ...) {
-  type <- match.arg(type)
-  if (type == "auto") type <- if (NCOL(z) > 1) "EL1" else "EL0"
-
-  d <- NCOL(z)
-  if (d > 1) type <- "EL1"  # Against hard-coding EL0
-
-  ell <- list(z = z, ...)
-
-  wc0 <- list(allow.negative = FALSE, renormalise = FALSE, tolerance = NULL, truncate.to = 0)
-  wc <- if (is.null(ell$weight.control)) wc0 else utils::modifyList(wc0, ell$weight.control, keep.null = TRUE)
-  wc$renormalise <- FALSE
-  wc$allow.negative <- FALSE
-  wghts <- do.call(processWeights, c(list(ct = ell$ct, n = NROW(z)), wc))
-  ell$ct <- wghts$ct
-  nonz <- wghts$nonz
-  # Retained sample for the extrapolation geometry
-  z <- if (is.null(dim(z))) z[nonz] else z[nonz, , drop = FALSE]
-  ct <- wghts$ct[nonz]
-  # Prevent the backend from truncating the weights again
-  wc$tolerance <- 0
-  ell$weight.control <- wc
-
-  # Cleaning the dots from undesirable user arguments
-  ell$mu <- NULL
-  ell$return.weights <- FALSE  # To save memory
-  ell$weight.control$renormalise <- FALSE
-  ell$deriv <- NULL
+#' -2*ExGEL1(X, mu = c(-1, -1),  ct = ct)  # Outside the hull
+#' -2*ExGEL2(X, mu = c(-1, -1),  ct = ct)
+ExGEL1 <- function(z, mu, gamma = -1, type = c("auto", "EL0", "EL1"),
+                   exgel.control = list(), ...) {
+  setup <- exgelSample(z, gamma, match.arg(type), list(...))
+  z <- setup$z
+  d <- ncol(z)
+  wm <- setup$centre
+  f <- function(m) setup$evaluate(m)$logelr
+  fl <- function(m) setup$evaluate(m, deriv = TRUE)
+  usable <- function(fit) exgelUsable(fit, setup$transformed)
 
   def.ctl <- list(xlim = "auto", fmax = NA_real_, p = 0.999, df = NA_integer_)
-  exel.control <- if (is.null(exel.control)) def.ctl else utils::modifyList(def.ctl, exel.control)
-  fmax   <- exel.control$fmax
-  p  <- if (is.na(exel.control$p))  0.999 else exel.control$p
-  df <- if (is.na(exel.control$df)) d else exel.control$df
-  if (!is.finite(fmax)) fmax <- stats::qchisq(p = p, df = df)  # exel.control may still hold the NA
-
-  fl <- switch(type, # f value + derivatives in a list; ct is already inside ell
-               EL0 = function(m) do.call(EL0, c(list(mu = m, deriv = TRUE), ell))[c("logelr", "deriv")],
-               EL1 = function(m) do.call(EL1, c(list(mu = m, deriv = TRUE), ell))[c("logelr", "deriv")])
-  f <- switch(type,
-              EL0 = function(m) do.call(EL0, c(list(mu = m, deriv = FALSE), ell))$logelr,
-              EL1 = function(m) do.call(EL1, c(list(mu = m, deriv = FALSE), ell))$logelr)
-
-  wm <- if (d == 1) stats::weighted.mean(z, ct) else drop(crossprod(ct, z)) / sum(ct)
+  control <- if (is.null(exgel.control)) def.ctl else utils::modifyList(def.ctl, exgel.control)
+  fmax <- exgelCutLevel(control, max(1L, setup$rank))
 
   if (d > 1) {
-    if (!identical(exel.control$xlim, "auto")) stop("ExEL1 (multivariate): only xlim='auto' is supported.")
-    # Allow mu as a vector (length d) or a matrix (rows = targets)
-    mumat <- if (is.null(dim(mu))) matrix(mu, ncol = d) else {
-      if (ncol(mu) != d) stop("mu must have d columns.")
-      mu
+    if (!identical(control$xlim, "auto")) stop("ExGEL1 (multivariate): only xlim='auto' is supported.")
+    targets <- exgelTargets(mu, d)
+    if (setup$rank < d) {
+      reduced <- exgelReduce(setup, targets)
+      control$fmax <- fmax
+      return(as.numeric(do.call(ExGEL1, c(list(z = reduced$z, mu = reduced$mu, gamma = setup$gamma,
+                                             type = setup$el.type, exgel.control = control), reduced$args))))
     }
 
-    # Scalar objective along a ray (for Brent): g(t) = -2 f_v(t) - fmax
-
-    # Evaluate each target
-    logelr <- apply(mumat, 1, function(murow) {
+    logelr <- apply(targets, 1, function(murow) {
       vv <- murow - wm
       t <- sqrt(sum(vv^2))
-      if (t == 0) return(f(murow))  # At centre: return true EL
-      v <- vv / t  # Direction between wm and mu
-
-      # Find tmax with Brent
-      tzero <- function(t) -2*f(wm + t*v) - fmax
-      tmax <- tryCatch(brentZero(tzero, c(0, max(t, 1e-6)), extendInt = "right", maxiter = 100)$root, error = function(e) NA_real_)
-      # tseq <- seq(0, t, length.out = 51)
-      # plot(tseq, sapply(tseq, tzero)); abline(h = 0, lty = 2)
-
-      if (!is.finite(tmax)) {
-        warning("ExEL1: could not find the desired cut-off point. Trying shrinkage to find at least a rough finite value.")
-        tmax <- t
-        for (i in 1:20) {
-          tmax <- tmax * 0.5
-          tzero.safe <- tryCatch(tzero(tmax), error = function(e) return(NA_real_))
-          if (is.finite(tzero.safe)) {
-            tmax <- tryCatch(brentZero(tzero, c(0, tmax), extendInt = "right", maxiter = 100)$root, error = function(e) NA_real_)
-            if (is.finite(tmax)) break  # Else shrink again and retry
-          }
-        }
-        if (i == 20) stop("ExEL1: could not find the desired cut-off point. Report this bug to GitHub.")
-      }
-
-      if (t <= tmax) return(f(murow))  # No extrapolation, true EL
-
-      # Analytic directional derivatives
-      mumax <- wm + tmax * v
-      flmax  <- fl(mumax)
-
-      # Taylor branch along the ray
-      dt <- t - tmax
-      return(flmax$logelr + dt * (flmax$deriv[1] + 0.5 * dt * flmax$deriv[2]))
+      if (t == 0) return(f(murow))
+      v <- vv / t
+      ray <- function(radius, deriv = FALSE) setup$evaluate(wm + radius * v, deriv)
+      cut <- exgelRayCut(ray, exgelBoxRadius(z, wm, v), fmax, usable, extend = setup$quartic)
+      if (t <= cut$radius) return(f(murow))
+      dt <- t - cut$radius
+      cut$fit$logelr + dt * (cut$fit$deriv[1L] + 0.5 * dt * cut$fit$deriv[2L])
     })
 
     return(as.numeric(logelr))
   } else {
     # Evaluation range to determine which mu are acceptable
     # A value must be computed for all cases
-    zu <- sort(unique(z))
+    mu <- drop(exgelTargets(mu, d))
+    zu <- sort(unique(z[, 1L]))
     nu <- length(zu)
     dzu <- diff(zu)
     if (nu >= 10) {
@@ -190,21 +143,36 @@ ExEL1 <- function(z, mu, type = c("auto", "EL0", "EL1"),
     }
     xmax0 <- zu[length(zu)] - rgap
     xmin0 <- zu[1] + rgap
-    if (xmin0 >= xmax0) stop("ExEL1: wrong limit order (left ", xmin0, ", right ", xmax0,
+    if (xmin0 >= xmax0) stop("ExGEL1: wrong limit order (left ", xmin0, ", right ", xmax0,
                              "). This should never be the case; please report this bug.")
 
-    if (identical(exel.control$xlim, "auto") && is.na(exel.control$fmax)) {
+    if (identical(control$xlim, "auto") && is.na(control$fmax)) {
       # No user xlim supplied, no user fmax supplied
       # On a strongly weighted sample the gap-based endpoints need not enclose the weighted mean.
       xmin <- if (xmin0 < wm) xmin0 else zu[1L] + (wm - zu[1L])/2
       xmax <- if (xmax0 > wm) xmax0 else wm + (zu[nu] - wm)/2
-    } else if (is.numeric(exel.control$xlim)) {
-      xmin <- min(exel.control$xlim)
-      xmax <- max(exel.control$xlim)
+    } else if (!identical(control$xlim, "auto")) {
+      limits <- exgelLimits(control$xlim)
+      xmin <- limits[1L]
+      xmax <- limits[2L]
     } else {  # xmax and xmin must be searched for
-      # Fast and slightly inaccurate defaults for a quick search
-      xmax <- if (any(mu >= wm)) brentZero(function(x) -2*f(x) - fmax, sort(c(wm, xmax0)),  extendInt = "upX", maxiter = 50)$root else Inf
-      xmin <- if (any(mu <= wm)) brentZero(function(x) -2*f(x) - fmax, sort(c(xmin0, wm)), extendInt = "downX", maxiter = 50)$root else -Inf
+      cut <- function(v, reach) {
+        ray <- function(radius, deriv = FALSE) setup$evaluate(wm + v * radius, deriv)
+        wm + v * exgelRayCut(ray, reach, fmax, usable, extend = setup$quartic)$radius
+      }
+      xmax <- if (any(mu >= wm)) cut(1, max(z) - wm) else Inf
+      xmin <- if (any(mu <= wm)) cut(-1, wm - min(z)) else -Inf
+    }
+
+    if (identical(control$xlim, "auto") && is.na(control$fmax)) {
+      if (any(mu < xmin) && !usable(fl(xmin))) {
+        ray <- function(radius, deriv = FALSE) setup$evaluate(wm - radius, deriv)
+        xmin <- wm - exgelInteriorCut(ray, wm - xmin, usable)$radius
+      }
+      if (any(mu > xmax) && !usable(fl(xmax))) {
+        ray <- function(radius, deriv = FALSE) setup$evaluate(wm + radius, deriv)
+        xmax <- wm + exgelInteriorCut(ray, xmax - wm, usable)$radius
+      }
     }
 
     i.left  <- mu < xmin
@@ -219,18 +187,20 @@ ExEL1 <- function(z, mu, type = c("auto", "EL0", "EL1"),
     }
     if (any(i.left)) {
       fminlist <- fl(xmin)
+      if (!usable(fminlist)) stop("ExGEL1 could not verify the value and curvature of the left splice.")
       fp  <- fminlist$deriv[1]
       fpp <- fminlist$deriv[2]
-      if (type == "EL1") fp <- sign(xmin - wm) * fp  # Convert directional derivative (along ray) to d/dx if it came from EL1
+      if (setup$type != "EL0") fp <- sign(xmin - wm) * fp
       aleft <- getParabola(xmin, fminlist$logelr, fp, fpp)
       dx <- mu[i.left] - xmin
       logelr[i.left] <- fminlist$logelr + dx * (fp + 0.5 * fpp * dx)
     }
     if (any(i.right)) {
       fmaxlist <- fl(xmax)
+      if (!usable(fmaxlist)) stop("ExGEL1 could not verify the value and curvature of the right splice.")
       fp  <- fmaxlist$deriv[1]
       fpp <- fmaxlist$deriv[2]
-      if (type == "EL1") fp <- sign(xmax - wm) * fp
+      if (setup$type != "EL0") fp <- sign(xmax - wm) * fp
       aright <- getParabola(xmax, fmaxlist$logelr, fp, fpp)
       dx <- mu[i.right] - xmax
       logelr[i.right] <- fmaxlist$logelr + dx * (fp + 0.5 * fpp * dx)
@@ -244,61 +214,45 @@ ExEL1 <- function(z, mu, type = c("auto", "EL0", "EL1"),
 }
 
 
-#' @rdname ExEL1
+#' @rdname ExGEL1
 #' @export
-ExEL2 <- function(z, mu, type = c("auto", "EL0", "EL1"),
-                  exel.control = list(xlim = "auto", fmax = NA, p = 0.999, df = NA), ...) {
-  type <- match.arg(type)
-  d <- NCOL(z)
-  if (d > 1L) type <- "EL1"
-  if (type == "auto") type <- "EL0"
-
-  # Threshold weights once so that the EL evaluation and the Wald geometry use the same support.
-  ell <- list(z = z, ...)
-  wc0 <- list(allow.negative = FALSE, renormalise = FALSE, tolerance = NULL, truncate.to = 0)
-  wc <- if (is.null(ell$weight.control)) wc0 else utils::modifyList(wc0, ell$weight.control, keep.null = TRUE)
-  wc$renormalise <- FALSE
-  wc$allow.negative <- FALSE
-  weights <- do.call(processWeights, c(list(ct = ell$ct, n = NROW(z)), wc))
-  z <- as.matrix(z)[weights$nonz, , drop = FALSE]
-  ct <- weights$ct[weights$nonz]
-  nc <- sum(ct)
-  wm <- unname(colSums(z * (ct / nc)))
-  zc <- sweep(z, 2L, wm, "-")
-  sigma <- crossprod(zc * sqrt(ct / nc))
-  chol.sigma <- tryCatch(chol(sigma), error = function(e) NULL)
-  if (is.null(chol.sigma) || any(!is.finite(chol.sigma))) stop("ExEL2 requires positive-definite weighted covariance.")
-  wc$tolerance <- 0
-  ell$ct <- weights$ct
-  ell$weight.control <- wc
-  ell$mu <- NULL
-  ell$return.weights <- FALSE
-  ell$deriv <- NULL
-  backend <- switch(type, EL0 = EL0, EL1 = EL1)
-  evaluate <- function(m, deriv = FALSE) do.call(backend, c(list(mu = m, deriv = deriv), ell))
+ExGEL2 <- function(z, mu, gamma = -1, type = c("auto", "EL0", "EL1"),
+                   exgel.control = list(), ...) {
+  setup <- exgelSample(z, gamma, match.arg(type), list(...))
+  z <- setup$z
+  d <- ncol(z)
+  nc <- sum(setup$ct)
+  wm <- setup$centre
+  evaluate <- setup$evaluate
+  usable <- function(fit) exgelUsable(fit, setup$transformed)
 
   # Keep the existing manual and gap-based options for one-dimensional inputs.
   defaults <- list(xlim = "auto", fmax = NA_real_, p = 0.999, df = NA_integer_)
-  control <- if (is.null(exel.control)) defaults else utils::modifyList(defaults, exel.control)
+  control <- if (is.null(exgel.control)) defaults else utils::modifyList(defaults, exgel.control)
   fixed.cut <- d > 1L || !is.na(control$fmax)
-  fmax <- control$fmax
-  if (fixed.cut && !is.finite(fmax)) {
-    p <- if (is.na(control$p)) defaults$p else control$p
-    df <- if (is.na(control$df)) d else control$df
-    fmax <- stats::qchisq(p, df)
+  fmax <- exgelCutLevel(control, max(1L, setup$rank))
+  if (d > 1L && !identical(control$xlim, "auto")) stop("ExGEL2 (multivariate): only xlim='auto' is supported.")
+  mu <- exgelTargets(mu, d)
+  if (setup$rank < d) {
+    reduced <- exgelReduce(setup, mu)
+    control$fmax <- fmax
+    return(as.numeric(do.call(ExGEL2, c(list(z = reduced$z, mu = reduced$mu, gamma = setup$gamma,
+                                             type = setup$el.type, exgel.control = control), reduced$args))))
   }
-  if (fixed.cut && (!is.finite(fmax) || fmax <= 0)) stop("ExEL2 requires a positive, finite EL cut-off.")
-  if (d > 1L && !identical(control$xlim, "auto")) stop("ExEL2 (multivariate): only xlim='auto' is supported.")
-  if (any(!is.finite(mu))) stop("ExEL2 requires finite targets.")
+  if (d == 1L) mu <- drop(mu)
+  if (!length(mu)) return(numeric())
+
+  zc <- sweep(z, 2L, wm, "-")
+  sigma <- crossprod(zc * sqrt(setup$ct / nc))
+  chol.sigma <- tryCatch(chol(sigma), error = function(e) NULL)
+  if (is.null(chol.sigma) || any(!is.finite(chol.sigma))) stop("ExGEL2 requires positive-definite weighted covariance.")
 
   lower <- unname(apply(z, 2L, min))
   upper <- unname(apply(z, 2L, max))
   if (d == 1L && !identical(control$xlim, "auto")) {
-    if (!is.numeric(control$xlim) || length(control$xlim) != 2L || any(!is.finite(control$xlim)))
-      stop("ExEL2 requires two finite numeric limits, or xlim='auto'.")
-    limits <- sort(unname(control$xlim))
+    limits <- exgelLimits(control$xlim)
     if (!(lower < limits[1L] && limits[1L] < wm && wm < limits[2L] && limits[2L] < upper))
-      stop("ExEL2 limits must be strictly inside the sample range and enclose its weighted mean.")
+      stop("ExGEL2 limits must be strictly inside the sample range and enclose its weighted mean.")
     fixed.cut <- FALSE
   } else if (d == 1L && !fixed.cut) {
     zu <- sort(unique(z[, 1L]))
@@ -310,42 +264,45 @@ ExEL2 <- function(z, mu, type = c("auto", "EL0", "EL1"),
                 if (upper - gap > wm) upper - gap else wm + (upper - wm)/2)
   }
 
-  # Fit each ray in the dimensionless radius s. EL derivatives in the original coordinates are
-  # rescaled to F(s) = -2 log ELR, so the exact Wald statistic on this ray is s^2.
+  # Fit each ray in the dimensionless radius s. Rescale the GEL derivatives to
+  # F(s) = -2 log-ratio, so the exact Wald statistic on this ray is s^2.
   build <- function(v, cut = NULL, farthest = Inf) {
     scale <- sqrt(nc) * sqrt(sum(backsolve(chol.sigma, v, transpose = TRUE)^2))
-    if (!is.finite(scale) || scale <= 0) stop("ExEL2 could not compute a finite Wald ray scale.")
+    if (!is.finite(scale) || scale <= 0) stop("ExGEL2 could not compute a finite Wald ray scale.")
     direction <- v / scale
     ray <- function(s, deriv = FALSE) evaluate(wm + s * direction, deriv)
     s1 <- cut * scale
     if (is.null(cut)) {
-      active <- direction != 0
-      box <- ifelse(direction[active] > 0, upper[active], lower[active])
-      hi <- min((box - wm[active]) / direction[active])
-      objective <- function(s) -2 * ray(s)$logelr - fmax
-      # An exterior bracket remains valid even when the dual objective is infinite beyond the hull.
-      s1 <- brentZero(objective, c(0, hi), f_lower = objective(0), f_upper = Inf,
-                      tol = 1e-12 * min(1, hi), maxiter = 150L)$root
+      splice <- exgelRayCut(ray, exgelBoxRadius(z, wm, direction), fmax, usable, extend = setup$quartic)
+      s1 <- splice$radius
+      at <- splice$fit
     }
     if (farthest * scale <= s1) return(list(s1 = s1, scale = scale))
-    at <- ray(s1, TRUE)
+    if (!is.null(cut)) {
+      at <- ray(s1, TRUE)
+      if (!usable(at) && identical(control$xlim, "auto")) {
+        splice <- exgelInteriorCut(ray, s1, usable)
+        s1 <- splice$radius
+        at <- splice$fit
+      }
+    }
+    if (!usable(at)) stop("ExGEL2 could not verify the value and curvature of the splice.")
     f1 <- -2 * at$logelr
-    sign <- if (type == "EL0") v[1L] else 1
+    sign <- if (setup$type == "EL0") v[1L] else 1
     p1 <- -2 * at$deriv[1L] * sign / scale
     curvature <- -2 * at$deriv[2L] / scale^2
-    if (!all(is.finite(c(s1, f1, p1, curvature))) || s1 <= 0 || p1 <= 0 || curvature <= 0 ||
-        (fixed.cut && abs(f1 - fmax) > 1e-7 * max(1, fmax)))
-      stop("ExEL2 could not verify an interior EL splice at the requested cut-off.")
+    if (!all(is.finite(c(s1, f1, p1, curvature))) || s1 <= 0 || p1 <= 0 || curvature <= 0)
+      stop("ExGEL2 could not verify a convex interior splice.")
     splice <- list(s1 = s1, scale = scale, f1 = f1, p1 = p1, curvature = curvature)
-    bridge <- exel2Bridge(s1, f1, p1)
+    bridge <- exgel2Bridge(s1, f1, p1)
     if (is.null(bridge)) {
-      warning("ExEL2 could not verify the numerical bridge; using ExEL1 at the original cut-off.", call. = FALSE)
+      warning("ExGEL2 could not verify the numerical bridge; using a Taylor continuation at the splice.", call. = FALSE)
       bridge <- list(family = "taylor", tau = Inf)
     }
     c(splice, bridge)
   }
 
-  # Use a centred value formula and use raw EL inside its splice, even if a bridge falls back.
+  # Use a centred value formula and the exact score inside its splice, including after a bridge fallback.
   outer <- function(s, sp) {
     ds <- s - sp$s1
     if (sp$family == "taylor") return(-0.5 * (sp$f1 + ds * (sp$p1 + 0.5 * sp$curvature * ds)))
@@ -353,25 +310,19 @@ ExEL2 <- function(z, mu, type = c("auto", "EL0", "EL1"),
     -0.5 * sp$value(ds)
   }
   if (d > 1L) {
-    if (is.null(dim(mu))) {
-      if (length(mu) %% d) stop("ExEL2 target length must be a multiple of the sample dimension.")
-      mu <- matrix(mu, ncol = d)
-    }
-    if (ncol(mu) != d) stop("mu must have d columns.")
-    if (!nrow(mu)) return(numeric())
     fallback <- logical(nrow(mu))
     out <- vapply(seq_len(nrow(mu)), function(i) {
       target <- mu[i, ]
       delta <- target - wm
       t <- sqrt(sum(delta^2))
       if (t == 0) return(evaluate(target)$logelr)
-      # An interior target at the chosen EL level needs no bridge calculation.
-      ordinary <- evaluate(target)$logelr
-      if (is.finite(ordinary) && -2 * ordinary <= fmax) return(ordinary)
-      sp <- build(delta / t)
+      # Use the same splice for all targets on this ray, including feasible
+      # targets beyond an interior fallback for a bounded GEL criterion.
+      sp <- build(delta / t, farthest = t)
       s <- t * sp$scale
       if (s <= sp$s1) {
-        if (!is.finite(ordinary)) stop("ExEL2 could not evaluate EL inside its splice.")
+        ordinary <- evaluate(target)$logelr
+        if (!is.finite(ordinary)) stop("ExGEL2 could not evaluate the selected estimator inside its splice.")
         return(ordinary)
       }
       fallback[i] <<- sp$family == "taylor"
@@ -416,10 +367,206 @@ ExEL2 <- function(z, mu, type = c("auto", "EL0", "EL1"),
 }
 
 
+exgelGamma <- function(gamma) {
+  if (is.character(gamma) && length(gamma) == 1L && !is.na(gamma)) {
+    gamma <- unname(c(el = -1, et = 0, hd = -0.5, eul = 1)[tolower(gamma)])
+  }
+  if (!is.numeric(gamma) || is.complex(gamma) || length(gamma) != 1L || !is.finite(gamma))
+    stop("gamma must be a finite numeric power or one of 'EL', 'ET', 'HD', or 'EuL'.")
+  gamma
+}
+
+exgelSample <- function(z, gamma, type, args) {
+  gamma <- exgelGamma(gamma)
+  if (gamma == 1) stop("Euclidean likelihood requires no extrapolation.")
+
+  # The dispatcher may supply a score-scale transformation or select the
+  # quartic estimator. Neither option is forwarded to the underlying solver.
+  private <- args[intersect(c(".score.transform", ".quartic"), names(args))]
+  args[names(private)] <- NULL
+  transform <- private$.score.transform
+  if (!is.null(transform) && !is.function(transform)) stop(".score.transform must be a function.")
+  quartic <- isTRUE(private$.quartic)
+  z <- as.matrix(z)
+  if (!is.numeric(z) || is.complex(z) || !nrow(z) || !ncol(z))
+    stop("z must be a non-empty numeric vector or matrix.")
+  if (quartic) {
+    type <- "auto"
+    backend <- QEL
+  } else if (gamma == -1) {
+    type <- if (ncol(z) > 1L) "EL1" else if (type == "auto") "EL0" else type
+    backend <- if (type == "EL0") EL0 else EL1
+  } else {
+    type <- "auto"
+    backend <- if (gamma == 0) ET else if (gamma == -0.5) HD else function(...) CR(..., gamma = gamma)
+  }
+
+  # Use one set of processed counts for the geometry and all exact fits.
+  wc <- args$weight.control
+  if (!identical(wc, gelPreparedCounts)) {
+    defaults <- list(allow.negative = FALSE, renormalise = FALSE, tolerance = NULL, truncate.to = 0)
+    wc <- utils::modifyList(defaults, if (is.null(wc)) list() else wc, keep.null = TRUE)
+    wc$allow.negative <- FALSE
+  }
+  n <- nrow(z)
+  weights <- gelSolverWeights(args$ct, n, isTRUE(args$verbose), wc)
+  active <- weights$nonz
+  z <- z[active, , drop = FALSE]
+  ct <- weights$ct[active]
+  if (any(!is.finite(z))) stop("Extrapolation requires finite observations on the positive-weight support.")
+  total <- sum(ct)
+  args$weight.control <- gelPreparedCounts
+  # Subset observation-specific controls along with their observations.
+  if (length(args$shift) == n && n > 1L) args$shift <- args$shift[active]
+  for (field in c("lower", "upper")) {
+    if (length(args$log.control[[field]]) == n && n > 1L)
+      args$log.control[[field]] <- args$log.control[[field]][active]
+  }
+  args[c("ct", "mu", "z", "deriv", "return.weights")] <- NULL
+  evaluate <- function(mu, deriv = FALSE) {
+    fit <- do.call(backend, c(list(z = z, ct = ct, mu = mu, deriv = deriv, return.weights = FALSE), args))
+    if (!is.null(transform)) {
+      adjusted <- transform(fit, total)
+      fit[c("logelr", "deriv")] <- adjusted[c("logelr", "deriv")]
+    }
+    fit
+  }
+
+  centre <- drop(crossprod(ct / total, z))
+  constant <- apply(z, 2L, function(column) all(column == column[1L]))
+  centre[constant] <- z[1L, constant]
+  centered <- sweep(z, 2L, centre, "-")
+  scale <- apply(abs(centered), 2L, max)
+  scale[scale == 0] <- 1
+  scaled <- sweep(centered, 2L, scale, "/")
+  decomposition <- svd(scaled, nu = 0L)
+  rank <- sum(decomposition$d > max(dim(scaled)) * .Machine$double.eps * max(decomposition$d))
+
+  list(z = z, ct = ct, centre = centre, evaluate = evaluate, type = type, el.type = type, gamma = gamma,
+       rank = rank, scaled = scaled, scale = scale, basis = decomposition$v, args = c(list(ct = ct), args, private),
+       quartic = quartic, transformed = !is.null(transform))
+}
+
+exgelReduce <- function(setup, targets) {
+  if (!setup$rank) stop("There must be at least two unique observations for extrapolation.")
+  # Work in the effective affine span when moments are redundant. A ray leaving
+  # that span starts outside the hull and has no interior splice.
+  basis <- setup$basis[, seq_len(setup$rank), drop = FALSE]
+  scaled <- sweep(sweep(targets, 2L, setup$centre, "-"), 2L, setup$scale, "/")
+  reduced <- scaled %*% basis
+  residual <- scaled - reduced %*% t(basis)
+  if (any(sqrt(rowSums(residual^2)) > sqrt(.Machine$double.eps) * pmax(1, sqrt(rowSums(scaled^2)))))
+    stop("Extrapolation targets must lie in the affine span of the positive-weight observations.")
+  args <- setup$args
+  if (length(args$lambda.init) == ncol(setup$z))
+    args$lambda.init <- drop(crossprod(basis, setup$scale * args$lambda.init))
+  list(z = setup$scaled %*% basis, mu = reduced, args = args)
+}
+
+exgelTargets <- function(mu, d) {
+  if (!is.numeric(mu) || is.complex(mu) || any(!is.finite(mu)))
+    stop("Extrapolation requires finite numeric targets.")
+  if (is.null(dim(mu))) {
+    if (length(mu) %% d) stop("Target length must be a multiple of the sample dimension.")
+    mu <- matrix(mu, ncol = d)
+  }
+  if (!is.matrix(mu) || ncol(mu) != d) stop("mu must have d columns.")
+  mu
+}
+
+exgelCutLevel <- function(control, d) {
+  if (length(control$fmax) != 1L || !(is.numeric(control$fmax) || is.na(control$fmax)))
+    stop("fmax must be one numeric value.")
+  fmax <- control$fmax
+  if (!is.finite(fmax)) {
+    p <- if (is.na(control$p)) 0.999 else control$p
+    df <- if (is.na(control$df)) d else control$df
+    fmax <- stats::qchisq(p, df)
+  }
+  if (!is.finite(fmax) || fmax <= 0) stop("Extrapolation requires a positive, finite cut-off.")
+  fmax
+}
+
+exgelLimits <- function(xlim) {
+  if (!is.numeric(xlim) || length(xlim) != 2L || any(!is.finite(xlim)) || xlim[1L] == xlim[2L])
+    stop("Supply two distinct finite numeric limits, or xlim='auto'.")
+  sort(unname(xlim))
+}
+
+exgelBoxRadius <- function(z, centre, direction) {
+  search <- which(direction != 0)
+  min(vapply(search, function(j) {
+    bound <- if (direction[j] > 0) max(z[, j]) else min(z[, j])
+    (bound - centre[j]) / direction[j]
+  }, numeric(1L)))
+}
+
+exgelUsable <- function(fit, transformed = FALSE) {
+  is.finite(fit$logelr) && length(fit$deriv) == 2L && all(is.finite(fit$deriv)) &&
+    (!transformed || fit$deriv[2L] < 0)
+}
+
+exgelInteriorCut <- function(ray, radius, usable = exgelUsable) {
+  for (i in seq_len(24L)) {
+    fit <- ray(radius, deriv = TRUE)
+    if (radius > 0 && usable(fit)) return(list(radius = radius, fit = fit))
+    radius <- 0.75 * radius
+  }
+  stop("Could not verify an interior GEL splice with two finite derivatives.")
+}
+
+exgelRayCut <- function(ray, upper, level, usable = exgelUsable, extend = FALSE) {
+  if (!is.finite(upper) || upper <= 0)
+    stop("Could not find a positive, finite range for the extrapolation ray.")
+  lower <- 0
+  objective <- function(radius) -2 * ray(radius)$logelr - level
+  f.lower <- objective(0)
+  if (!is.finite(f.lower) || f.lower >= 0)
+    stop("Could not evaluate the selected estimator at the weighted mean.")
+
+  # Quartic EL is defined beyond the hull, so the data box need not bound a
+  # level search. For probability-based GEL the same box is a geometric bound.
+  if (extend) {
+    for (i in seq_len(36L)) {
+      value <- objective(upper)
+      next.upper <- 2 * upper
+      if (!is.finite(value) || value >= 0 || !is.finite(next.upper)) break
+      upper <- next.upper
+    }
+  }
+
+  # Find a finite bracket for the chosen level. An infeasible evaluation only
+  # bounds the ray; it does not certify that the level was reached.
+  for (i in seq_len(36L)) {
+    middle <- lower + (upper - lower)/2
+    if (middle == lower || middle == upper) break
+    value <- objective(middle)
+    if (!is.finite(value)) {
+      upper <- middle
+    } else if (value >= 0) {
+      tol <- max(.Machine$double.xmin, 1e-12 * min(1, middle))
+      root <- tryCatch(brentZero(objective, c(lower, middle), f_lower = f.lower, f_upper = value,
+                                tol = tol, maxiter = 150L)$root, error = function(e) NA_real_)
+      if (is.finite(root) && root > 0) {
+        fit <- ray(root, deriv = TRUE)
+        if (usable(fit) && abs(-2 * fit$logelr - level) <= 1e-7 * max(1, level))
+          return(list(radius = root, fit = fit))
+        return(exgelInteriorCut(ray, 0.9 * root, usable))
+      }
+      upper <- middle
+    } else {
+      lower <- middle
+      f.lower <- value
+    }
+  }
+  exgelInteriorCut(ray, 0.9 * lower, usable)
+}
+
+
 # Solve the value-and-slope matching equation on the admissible side of t0. The sign of the
 # common residual at L chooses the growing or decaying family; either may be appropriate
-# even when the sign of the EL–Wald value difference at the cut is known.
-exel2Bridge <- function(s1, f1, p1) {
+# even when the sign of the GEL–Wald value difference at the cut is known.
+exgel2Bridge <- function(s1, f1, p1) {
   t0 <- p1/2 - s1
   D <- f1 - s1^2
   L <- max(0, t0)
