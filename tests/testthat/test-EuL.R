@@ -55,3 +55,22 @@ test_that("exit codes of EuL", {
   expect_equal(EuL(matrix(1:2, nrow = 1))$exitcode, 1)
   expect_equal(EuL(cbind(1:4, 2:5))$exitcode, 2)
 })
+
+test_that("EuL returns the Hotelling-type statistic on the EL1 scale", {
+  set.seed(1)
+  z <- cbind(rnorm(20), rexp(20))
+  ct <- rep(1:2, 10)
+  mu <- c(0.3, 0.8)
+  N <- sum(ct)
+  zc <- drop(crossprod(ct, z)) / N
+  Omega <- crossprod(sweep(z, 2, colMeans(z))) / nrow(z)  # Unit variance weights, normalised
+  a <- EuL(z, mu = mu, ct = ct, return.weights = TRUE)
+  b <- EuL(z, mu = mu, ct = ct, return.weights = TRUE, weight.control = list(renormalise = TRUE))
+  expect_equal(-2 * a$logelr, N * drop(crossprod(zc - mu, solve(Omega, zc - mu))), tolerance = 1e-10)
+  expect_equal(list(b$logelr, b$lam, b$wts), list(a$logelr / N, a$lam, a$wts), tolerance = 1e-10)
+  # Integer counts equal replication if they also serve as variance weights, and the statistic agrees
+  # with EL to first order near the mean
+  expect_equal(EuL(z[rep(1:20, ct), ], mu = mu)$logelr, EuL(z, mu = mu, ct = ct, vt = ct)$logelr, tolerance = 1e-10)
+  m <- colMeans(z) + c(0.02, -0.01)
+  expect_equal(EuL(z, mu = m)$logelr, EL1(z, mu = m)$logelr, tolerance = 0.05)
+})

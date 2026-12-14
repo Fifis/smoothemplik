@@ -593,7 +593,16 @@ ctracelr <- function(z, ct = NULL, mu0, mu1, N = 5, verbose = FALSE, ...) {
 #' to be non-singular. Observations with zero count weights but positive
 #' variance weights may receive non-zero implied weights.
 #'
-#' The returned log-ELR is the negative local weighted Euclidean discrepancy.
+#' The returned log-ELR is the negative weighted Euclidean discrepancy. With
+#' \eqn{N := \sum_i c_i}{N := sum(c[i])}, the count-weighted mean \eqn{\bar z_c}{zc},
+#' and the variance-weighted covariance matrix \eqn{\hat\Omega}{Omega} (with the variance weights
+#' normalised to sum to one), it equals
+#' \deqn{\log ELR = -\frac{N}{2} (\bar z_c - \mu)' \hat\Omega^{-1} (\bar z_c - \mu),}{log ELR = -N/2 * (zc - mu)' Omega^(-1) (zc - mu),}
+#' so that \eqn{-2\log ELR}{-2 log ELR} is the Hotelling-type statistic of
+#' \insertCite{owen2001empirical}{smoothemplik} (Section 3.15), asymptotically \eqn{\chi^2_d}{chi^2_d}
+#' with the default unit counts, and on the same scale as [EL1()].
+#' If \code{weight.control$renormalise} is \code{TRUE}, the counts are normalised to sum to one,
+#' which divides \code{logelr} by \eqn{N}{N} and does not affect \code{lam} or the probabilities.
 #'
 #' @return A list with the same structure as that in [EL1()].
 #' @seealso [EL1()]
@@ -612,7 +621,7 @@ ctracelr <- function(z, ct = NULL, mu0, mu1, N = 5, verbose = FALSE, ...) {
 #' colSums(a$wts * z)  # Zero
 EuL <- function(z, mu = NULL, ct = NULL, vt = NULL, shift = NULL,
                 return.weights = FALSE, verbose = FALSE,
-                weight.control = list(allow.negative = TRUE, renormalise = TRUE, tolerance = NULL, truncate.to = 0)
+                weight.control = list(allow.negative = TRUE, renormalise = FALSE, tolerance = NULL, truncate.to = 0)
 ) {
   if (is.null(dim(z)) || is.data.frame(z)) z <- as.matrix(z, rownames.force = TRUE)
   if (!is.matrix(z) || !is.numeric(z)) stop("z must be a numeric vector or matrix.")
@@ -635,16 +644,14 @@ EuL <- function(z, mu = NULL, ct = NULL, vt = NULL, shift = NULL,
   if (!is.null(ct) && any(!is.finite(ct)))
     stop("Non-finite weights (NA, NaN, Inf) are not welcome.")
 
-  # TODO: check: does EuL require the sum of weights to be one in theory?
-  weight.control0 <- list(allow.negative = TRUE, renormalise = TRUE,
+  weight.control0 <- list(allow.negative = TRUE, renormalise = FALSE,
                           tolerance = NULL, truncate.to = 0)
   weight.control <- utils::modifyList(weight.control0, weight.control, keep.null = TRUE)
 
-  if (!isTRUE(weight.control$renormalise)) stop("EuL requires renormalise = TRUE.")
-
-  # Variance weights must be non-negative
+  # Variance weights must be non-negative; only their relative sizes matter
   vc <- weight.control
   vc$allow.negative <- FALSE
+  vc$renormalise <- TRUE
 
   vwghts <- do.call(processWeights, c(list(ct = vt, n = n, verbose = verbose), vc))
   nonz <- vwghts$nonz
@@ -654,8 +661,11 @@ EuL <- function(z, mu = NULL, ct = NULL, vt = NULL, shift = NULL,
   cwghts <- do.call(processWeights, c(list(ct = ct[nonz], n = length(nonz), verbose = verbose), weight.control))
   ct <- cwghts$ct
 
-  # Analytical solution using the retained observations
-  ret <- EuLCPP(z = z[nonz, , drop = FALSE], mu = mu, ct = ct, vt = vt, return_weights = return.weights, verbose = verbose)
+  # Analytical solution using the retained observations and normalised counts,
+  # scaled by the total count N as in EL1 (N = 1 if the counts have been re-normalised)
+  N <- sum(ct)
+  ret <- EuLCPP(z = z[nonz, , drop = FALSE], mu = mu, ct = ct / N, vt = vt, return_weights = return.weights, verbose = verbose)
+  ret$logelr <- N * ret$logelr
 
   # Restore observations with zero variance weights
   if (return.weights && !is.null(ret$wts)) {
