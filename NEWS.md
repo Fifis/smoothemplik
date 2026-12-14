@@ -52,6 +52,18 @@ not all arguments.
 - DEV: Add tests reproducing simple hard-coded examples
 - DEV: Check the release with `todor::todor_package()`, `lintr::lint_package()`, `R CMD check --as-cran`, and `goodpractice::gp()`
 
+# smoothemplik 0.1.0
+
+- Added the Exponential Tilting (ET) estimator
+- Added the Hellinger Distance  (HD) estimator
+- Added the Quartic Empirical Likelihood (QEL) estimator
+- Added the Exponential Tilting (ET) estimator
+- Rewrote the exponential bridge implementation in ExEL2 for better numerical stability
+
+# smoothemplik 0.0.18
+
+- Fixed a failing test by relaxing a tolerance
+
 # smoothemplik 0.0.17 (2025-10-28)
 
 - Fixed failing equality tests for Macs (due to inferior accuracy)

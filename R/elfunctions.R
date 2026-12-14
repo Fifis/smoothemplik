@@ -959,10 +959,152 @@ HD <- function(z, mu = NULL, ct = NULL, lambda.init = NULL,
 }
 
 
+#' Multi-variate quartic empirical likelihood (QEL) with counts
+#'
+#' Implements the quartic-empirical-likelihood-ratio test for the mean of the coordinates of \code{z}
+#' (with the hypothesised value \code{mu}). The counts need not be integer;
+#' in the context of local likelihoods, they can be kernel observation weights.
+#'
+#' @inheritParams EL1
+#' @param shift Not implemented; must be \code{NULL} or zero. (The additional multiplier
+#'   \code{eta} returned by this function plays the role of the shift.)
+#' @param deriv Logical: if \code{TRUE}, computes and returns the first two directional derivatives
+#'   of log-QELR w.r.t. \code{mu} along the ray from the count-weighted sample mean towards
+#'   the hypothesised value.
+#'
+#' @details
+#' Quartic EL \insertCite{corcoran1998bartlett}{smoothemplik} replaces \eqn{-\log x}{-log(x)}
+#' in the primal EL problem by its fourth-order Taylor polynomial about 1,
+#' \deqn{\varphi(x) = -\left(y - \frac{y^2}{2} + \frac{y^3}{3} - \frac{y^4}{4}\right), \quad y = x - 1,}{phi(x) = -(y - y^2/2 + y^3/3 - y^4/4), y = x - 1,}
+#' which is strictly convex on the whole real line. Let \eqn{z^*_i := z_i - \mu}{Z[i] := z[i] - mu}
+#' be the re-centred observations and \eqn{N := \sum_i c_i}{N := sum(c[i])}. The implied probabilities solve
+#' \deqn{\min_p \sum_i c_i \varphi(N p_i / c_i)}{min_p sum_i c[i] * phi(N p[i] / c[i])}
+#' subject to
+#' \deqn{\sum_i p_i = 1,\qquad \sum_i p_i z_i^* = 0.}
+#' Since \eqn{\varphi}{phi} is finite everywhere, the problem is feasible and has a unique
+#' solution whenever \code{mu} lies in the affine hull of the observations with positive counts,
+#' in particular outside their convex hull \insertCite{owen2013self}{smoothemplik}.
+#' The implied probabilities may then be negative.
+#'
+#' With \eqn{u_i := 1 + \eta + \lambda' z^*_i}{u[i] := 1 + eta + lambda'Z[i]}, the implied probabilities are
+#' \eqn{p_i = (c_i/N) x_i}{p[i] = c[i]/N * x[i]}, where \eqn{\varphi'(x_i) = -u_i}{phi'(x[i]) = -u[i]}
+#' (a cubic equation with a unique real root). For EL, \eqn{\varphi'(x) = -1/x}{phi'(x) = -1/x}
+#' gives \eqn{x_i = 1/u_i}{x[i] = 1/u[i]} and \eqn{\eta = 0}{eta = 0} at the optimum;
+#' for the quartic, the multiplier \eqn{\eta}{eta} cannot be eliminated
+#' \insertCite{owen2013self}{smoothemplik}, and it plays the role of \code{shift} in [EL1()].
+#' The multipliers minimise the convex dual
+#' \deqn{F(\eta, \lambda) = N(1 + \eta) + \sum_i c_i \varphi^* (-u_i)}{F(eta, lambda) = N(1 + eta) + sum_i c[i] phi*(-u[i])}
+#' by the damped Newton method [dampedNewton()], and \code{logelr} is its minimum, which is non-positive
+#' and equal to zero if \code{mu} is the count-weighted sample mean, as in [EL1()].
+#' Internally, the observations are centred at the count-weighted sample mean and scaled column-wise,
+#' which keeps the Hessian well conditioned for distant \code{mu}.
+#'
+#' Quartic EL agrees with EL only to second order near the sample mean; it does not reproduce
+#' the EL statistic exactly anywhere else, inside or outside the convex hull.
+#'
+#' If \code{weight.control$renormalise} is \code{FALSE}, the total sum of the processed counts
+#' is used as the number of observations; otherwise, the counts are normalised to sum to one,
+#' which divides \code{logelr} by \eqn{N}{N} and does not affect \code{lam} or the probabilities.
+#'
+#' @return A list with the following values:
+#' \describe{
+#'     \item{logelr}{Log of the quartic empirical likelihood ratio (equal to 0 if the hypothesised
+#'       mean is equal to the count-weighted sample mean).}
+#'     \item{lam}{Vector of Lagrange multipliers.}
+#'     \item{eta}{Lagrange multiplier of the normalisation constraint (zero at the sample mean).}
+#'     \item{wts}{Observation probabilities, possibly negative (vector of length n), if
+#'       \code{return.weights = TRUE}; otherwise \code{NULL}.}
+#'     \item{deriv}{Length-2 vector: directional first and second derivatives along the ray
+#'       towards \code{mu} (if \code{deriv = TRUE}).}
+#'     \item{exitcode}{Integer termination code: 0 indicates success,
+#'       1 indicates that the maximum number of iterations has been reached,
+#'       and 3 indicates an inaccurate or non-finite numerical solution.}
+#'     \item{iter}{Number of iterations taken.}
+#'     \item{ndec}{Newton decrement.}
+#'     \item{gradnorm}{Euclidean norm of the constraint residuals at the returned multipliers.}
+#' }
+#'
+#' In case of unsuccessful optimisation, \code{logelr} is set to \code{-Inf}.
+#'
+#' @references
+#' \insertAllCited{}
+#'
+#' @seealso [EL1()], [ET()], [EuL()], [processWeights()]
+#'
+#' @examples
+#' earth <- c(
+#'   5.5, 5.61, 4.88, 5.07, 5.26, 5.55, 5.36, 5.29, 5.58, 5.65, 5.57, 5.53, 5.62, 5.29,
+#'   5.44, 5.34, 5.79, 5.1, 5.27, 5.39, 5.42, 5.47, 5.63, 5.34, 5.46, 5.3, 5.75, 5.68, 5.85
+#' )
+#' QEL(earth, mu = 5.517)$logelr  # Close to EL1(earth, mu = 5.517)$logelr
+#' QEL(earth, mu = 4.5)$logelr    # Finite outside the convex hull, unlike EL
+#'
+#' # Multi-variate quartic EL with counts
+#' z <- as.matrix(expand.grid(x = c(-1, 1), y = c(-1, 1)))
+#' ct <- c(6, 2, 3, 1)
+#' a <- QEL(z, mu = c(1.5, 0), ct = ct, return.weights = TRUE, deriv = TRUE)
+#' sum(a$wts)  # Unity
+#' colSums(a$wts * z)  # mu
+#' a$wts  # Some are negative
+#' @export
+QEL <- function(z, mu = NULL, ct = NULL, shift = NULL, lambda.init = NULL,
+                return.weights = FALSE, deriv = FALSE,
+                weight.control = list(allow.negative = FALSE, renormalise = FALSE, tolerance = NULL, truncate.to = 0),
+                thresh = 1e-30, itermax = 100L, verbose = FALSE,
+                alpha = 0.3, beta = 0.8, backeps = 0,
+                gradtol = 1e-12, steptol = 1e-12, ftol = 1e-14, stallmax = 5) {
+  if (is.null(dim(z)) || is.data.frame(z)) z <- as.matrix(z)
+  n <- nrow(z)
+  d <- ncol(z)
+
+  if (length(mu) == 0) mu <- rep(0, d)
+  if (length(mu) != d) stop("The length of mu must be the same as the dimension of z.")
+  if (any(!is.finite(mu))) stop("Non-finite values of mu are not allowed.")
+
+  if (!is.null(shift) && (any(!is.finite(shift)) || any(shift != 0)))
+    stop("Non-zero shift is not implemented for QEL.")
+
+  if (length(lambda.init) == 0) lambda.init <- rep(0, d)
+  if (length(lambda.init) != d) stop("The length of lambda.init must be the same as the dimension of z.")
+  if (any(!is.finite(lambda.init))) stop("Non-finite starting lambdas are not allowed.")
+
+  weight.control0 <- list(allow.negative = FALSE, renormalise = FALSE, tolerance = NULL, truncate.to = 0)
+  weight.control <- utils::modifyList(weight.control0, weight.control, keep.null = TRUE)
+  wghts <- do.call(processWeights, c(list(ct = ct, n = n, verbose = verbose), weight.control))
+  ct <- wghts$ct
+  nonz <- wghts$nonz
+  if (length(nonz) == 0) stop("Processed weights ct must have at least one weight.")
+
+  znames <- rownames(z)
+  z <- z[nonz, , drop = FALSE]
+  ct <- ct[nonz]
+
+  # No convex-hull or moment-box check: the quartic objective is finite for every mu
+  ret <- QELCPP(z = z, ct = ct, mu = mu, lambda_init = lambda.init,
+                return_weights = return.weights, deriv = deriv,
+                thresh = thresh, itermax = itermax, verbose = verbose,
+                alpha = alpha, beta = beta, backeps = backeps, grad_tol = gradtol,
+                step_tol = steptol, f_tol = ftol, stallmax = stallmax)
+
+  # Restore zero-weight observations
+  if (return.weights && !is.null(ret$wts)) {
+    wts <- numeric(n)
+    names(wts) <- znames
+    wts[nonz] <- ret$wts
+    ret$wts <- wts
+  }
+
+  if (ret$exitcode > 0) ret$logelr <- -Inf
+
+  return(ret)
+}
+
+
+
 #' Unified empirical likelihood wrapper
 #'
 #' @description
-#' Call \code{EL0()}, \code{EL1()}, \code{EuL()}, or `[ET()]` through a single interface.
+#' Call [EL0()], [EL1()], [EuL()], [ET()], or [HD()] through a single interface.
 #' If extrapolation is requested, switch to dedicated functions.
 #' Anything method-specific goes into \code{EL.args}.
 #'
@@ -1135,7 +1277,7 @@ EL <- function(z, ct = NULL, mu = NULL, shift = NULL,
       V <- crossprod(sqrt(cpos)*sweep(g, 2, zm))/denom
       u <- zm / zl
       cu <- 1 / sqrt(sum(u * solve(V, u)))
-      s <- 1.6
+      s <- 1.6  # Interpolate linearly between 1.6 for dimension 2 to 2.5 for dimension 30 (Emerson & Owen 2009)
       delta <- s*cu / zl
 
       point1 <- mu - zm * delta
@@ -1154,7 +1296,4 @@ EL <- function(z, ct = NULL, mu = NULL, shift = NULL,
   attr(res, "method") <- type
   res
 }
-
-
-
 
