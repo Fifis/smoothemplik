@@ -2,6 +2,7 @@
 % Please edit documentation in R/selfunctions.R
 \name{smoothEmplik}
 \alias{smoothEmplik}
+\alias{SEL}
 \title{Smoothed Empirical Likelihood function value}
 \usage{
 smoothEmplik(
@@ -9,7 +10,7 @@ smoothEmplik(
   theta,
   data,
   sel.weights = NULL,
-  type = c("auto", "EL0", "EL1", "EuL", "ET", "HD"),
+  type = c("auto", "EL0", "EL1", "EuL", "ET", "HD", "CR"),
   chull.fail = c("none", "taylor", "wald", "adjusted", "adjusted2", "balanced"),
   kernel.args = list(bw = NULL, kernel = "epanechnikov", order = 2, PIT = TRUE, sparse =
     TRUE),
@@ -22,11 +23,37 @@ smoothEmplik(
   bad.value = -Inf,
   attach.attributes = c("none", "all", "ELRs", "residuals", "lam", "nabla", "exitcode",
     "probabilities"),
-  ...
+  ...,
+  gamma = -1,
+  criterion = c("discrepancy", "gel")
+)
+
+SEL(
+  rho,
+  theta,
+  data,
+  sel.weights = NULL,
+  type = c("auto", "EL0", "EL1", "EuL", "ET", "HD", "CR"),
+  chull.fail = c("none", "taylor", "wald", "adjusted", "adjusted2", "balanced"),
+  kernel.args = list(bw = NULL, kernel = "epanechnikov", order = 2, PIT = TRUE, sparse =
+    TRUE),
+  weight.control = list(renormalise = TRUE, tolerance = 0, truncate.to = 0),
+  minus = FALSE,
+  cores = 1,
+  chunks = NULL,
+  sparse = FALSE,
+  verbose = FALSE,
+  bad.value = -Inf,
+  attach.attributes = c("none", "all", "ELRs", "residuals", "lam", "nabla", "exitcode",
+    "probabilities"),
+  ...,
+  gamma = -1,
+  criterion = c("discrepancy", "gel")
 )
 }
 \arguments{
-\item{rho}{The moment function depending on parameters and data (and potentially other parameters). Must return a numeric vector.}
+\item{rho}{The moment function depending on parameters and data (and potentially other parameters).
+Returns a numeric vector or a numeric matrix with one observation per row.}
 
 \item{theta}{A parameter at which the moment function is evaluated.}
 
@@ -39,7 +66,8 @@ or a function that computes the kernel weights based on the \code{data} argument
 \code{"EL0"} for one-dimensional empirical likelihood. \code{"EL0"} is \emph{strongly}
 recommended for 1-dimensional moment functions because it is faster and more robust:
 it searches for the Lagrange multiplier directly and has nice fail-safe options
-for convex hull failure.}
+for convex hull failure. Use \code{"ET"}, \code{"HD"}, or \code{"CR"} for
+exponential tilting, Hellinger distance, or general Cressie--Read likelihood.}
 
 \item{chull.fail}{Passed to \code{\link[=EL]{EL()}}.}
 
@@ -75,12 +103,33 @@ otherwise, attaches certain attributes for diagnostics:
 \code{"probabilities"} for the matrix of weights (very large, not recommended for sample sizes larger than 2000).}
 
 \item{...}{Passed to \code{rho}.}
+
+\item{gamma}{Power passed to \code{\link[=CR]{CR()}} when \code{type = "CR"}. For other types,
+an explicitly supplied \code{gamma} is passed to the moment function.}
+
+\item{criterion}{Score to aggregate for \code{type = "CR"}. The default
+\code{"discrepancy"} uses the exact local Cressie--Read discrepancy.
+\code{"gel"} uses the centred local GEL criterion. For other types,
+an explicitly supplied \code{criterion} is passed to the moment function.}
 }
 \value{
 A scalar with the SEL value and, if requested, attributes containing the diagnostic information attached to it.
 }
 \description{
 Evaluates SEL function for a given moment function at a certain parameter value.
+}
+\details{
+Each kernel row defines an empirical reference distribution for a local
+moment problem. Smith (2007a, Section 3.3) profiles the normalisation and
+moment multipliers to obtain the exact local Cressie--Read discrepancy
+\eqn{D_i}. Smith (2007b, Section 3) aggregates the local GEL score
+\eqn{Q_i=\max_\lambda\sum_j w_{ij}\rho_\gamma(\lambda^\top g_j)}.
+At a fixed parameter value the two profiles give the same fitted row
+probabilities. Their nonlinear relation can change the outer estimate
+when the scores are summed. The function returns \eqn{-\sum_i N_iD_i}
+by default or \eqn{-\sum_i N_iQ_i} with \code{criterion = "gel"}, where
+\eqn{N_i} is the total processed count for the row (one by default).
+\code{SEL()} is an alias for \code{smoothEmplik()}.
 }
 \examples{
 set.seed(1)
@@ -178,4 +227,13 @@ contour(b0grid, b1grid, seulgrid2, levels = levs,
 image(b0grid, b1grid, log1p(seulgrid2))
 par(oldpar)
 }
+}
+\references{
+Smith, R. J. (2007a). Efficient information theoretic inference for conditional
+moment restrictions. \emph{Journal of Econometrics}, 138(2), 430--460.
+\doi{10.1016/j.jeconom.2006.05.004}.
+
+Smith, R. J. (2007b). Local GEL methods for conditional moment restrictions.
+In \emph{The Refinement of Econometric Estimation and Test Procedures}, 100--122.
+\doi{10.1017/CBO9780511493157.007}.
 }

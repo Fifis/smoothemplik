@@ -9,7 +9,7 @@ EL(
   ct = NULL,
   mu = NULL,
   shift = NULL,
-  type = c("auto", "EL1", "EL0", "EuL", "ET"),
+  type = c("auto", "EL1", "EL0", "EuL", "ET", "HD", "CR"),
   chull.fail = c("none", "taylor", "wald", "adjusted", "adjusted2", "balanced"),
   return.weights = FALSE,
   verbose = FALSE,
@@ -26,7 +26,7 @@ EL(
 \item{shift}{The value to add in the denominator (useful in case there are extra
 Lagrange multipliers): \eqn{1 + \lambda'Z + shift}{1 + lambda'Z + shift}.}
 
-\item{type}{Character: one of \code{c("auto", "EL1", "EL0", "EuL", "ET")}. If \code{"auto"},
+\item{type}{Character: one of \code{c("auto", "EL1", "EL0", "EuL", "ET", "HD", "CR")}. If \code{"auto"},
 uses \code{"EL1"} for multi-variate data and \code{"EL0"} for uni-variate.}
 
 \item{chull.fail}{Character: \code{"none"} calls the original EL (which may return
@@ -43,14 +43,15 @@ Default is memory-saving (\code{FALSE}).}
 \item{verbose}{Logical: print output diagnostics?}
 
 \item{...}{Named extra arguments passed to the selected back-end (e.g. \code{order},
-\code{itermax}, \code{lambda.init}, \code{vt}, \code{truncate.to}, \code{boundary.tolerance}, ...).}
+\code{itermax}, \code{lambda.init}, \code{vt}, \code{truncate.to}, or \code{boundary.tolerance}).
+For \code{type = "CR"}, supply the power as \code{gamma}.}
 }
 \value{
 A list with either the return value of the selected back-end  or (for extrapolation
 methods) at least the \code{logelr} list value and extrapolation attributes.
 }
 \description{
-Call \code{\link[=EL0]{EL0()}}, \code{\link[=EL1]{EL1()}}, \code{\link[=EuL]{EuL()}}, \code{\link[=ET]{ET()}}, or \code{\link[=HD]{HD()}} through a single interface.
+Call \code{\link[=EL0]{EL0()}}, \code{\link[=EL1]{EL1()}}, \code{\link[=EuL]{EuL()}}, \code{\link[=ET]{ET()}}, \code{\link[=HD]{HD()}}, or \code{\link[=CR]{CR()}} through a single interface.
 If extrapolation is requested, switch to dedicated functions.
 Anything method-specific goes into \code{EL.args}.
 }
