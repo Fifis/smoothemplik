@@ -12,7 +12,7 @@ EuL(
   shift = NULL,
   return.weights = FALSE,
   verbose = FALSE,
-  weight.control = list(allow.negative = TRUE, renormalise = TRUE, tolerance = NULL,
+  weight.control = list(allow.negative = TRUE, renormalise = FALSE, tolerance = NULL,
     truncate.to = 0)
 )
 }
@@ -66,7 +66,16 @@ The analytical solution requires the variance-weighted covariance matrix
 to be non-singular. Observations with zero count weights but positive
 variance weights may receive non-zero implied weights.
 
-The returned log-ELR is the negative local weighted Euclidean discrepancy.
+The returned log-ELR is the negative weighted Euclidean discrepancy. With
+\eqn{N := \sum_i c_i}{N := sum(c[i])}, the count-weighted mean \eqn{\bar z_c}{zc},
+and the variance-weighted covariance matrix \eqn{\hat\Omega}{Omega} (with the variance weights
+normalised to sum to one), it equals
+\deqn{\log ELR = -\frac{N}{2} (\bar z_c - \mu)' \hat\Omega^{-1} (\bar z_c - \mu),}{log ELR = -N/2 * (zc - mu)' Omega^(-1) (zc - mu),}
+so that \eqn{-2\log ELR}{-2 log ELR} is the Hotelling-type statistic of
+\insertCite{owen2001empirical}{smoothemplik} (Section 3.15), asymptotically \eqn{\chi^2_d}{chi^2_d}
+with the default unit counts, and on the same scale as \code{\link[=EL1]{EL1()}}.
+If \code{weight.control$renormalise} is \code{TRUE}, the counts are normalised to sum to one,
+which divides \code{logelr} by \eqn{N}{N} and does not affect \code{lam} or the probabilities.
 }
 \examples{
 set.seed(1)

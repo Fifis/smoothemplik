@@ -92,7 +92,7 @@ List dampedNewtonCPP(Function fn, NumericVector par,
         if (fnew <= armijo || near_optimum) {
           x = x_trial;  f = fnew;  g = gnew;  h = hnew;
           if (near_optimum && fnew > armijo && verbose)
-            Rcout << "Line search: round-off-limited step ", t, " accepted.\n";
+            Rcout << "Line search: round-off-limited step " << t << " accepted.\n";
           break;
         }
       }

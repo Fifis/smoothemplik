@@ -9,7 +9,7 @@ smoothEmplik(
   theta,
   data,
   sel.weights = NULL,
-  type = c("auto", "EL0", "EL1", "EuL", "ET"),
+  type = c("auto", "EL0", "EL1", "EuL", "ET", "HD"),
   chull.fail = c("none", "taylor", "wald", "adjusted", "adjusted2", "balanced"),
   kernel.args = list(bw = NULL, kernel = "epanechnikov", order = 2, PIT = TRUE, sparse =
     TRUE),

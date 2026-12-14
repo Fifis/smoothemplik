@@ -50,7 +50,7 @@ A list with either the return value of the selected back-end  or (for extrapolat
 methods) at least the \code{logelr} list value and extrapolation attributes.
 }
 \description{
-Call \code{EL0()}, \code{EL1()}, \code{EuL()}, or \verb{[ET()]} through a single interface.
+Call \code{\link[=EL0]{EL0()}}, \code{\link[=EL1]{EL1()}}, \code{\link[=EuL]{EuL()}}, \code{\link[=ET]{ET()}}, or \code{\link[=HD]{HD()}} through a single interface.
 If extrapolation is requested, switch to dedicated functions.
 Anything method-specific goes into \code{EL.args}.
 }

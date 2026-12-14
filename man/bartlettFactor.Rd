@@ -57,7 +57,12 @@ decomposition \code{b = b_1 - b_2}.
 
 When \code{bias.adj = TRUE}, all moments are replaced by the
 bias-reduced estimators given in Eq. (10) and the table beneath it in
-\insertCite{liu2010adjusted}{smoothemplik}.
+\insertCite{liu2010adjusted}{smoothemplik}. A negative bias-adjusted \code{b_2} (in one
+dimension, the term with the squared third moment), which estimates a non-negative quantity
+equal to zero for symmetric distributions, is set to zero, and the attribute
+\code{"b2.truncated"} is \code{TRUE}. If the bias-adjusted factor (one dimension) or
+\code{b_1} (several dimensions) is below its minimum 1/2 or is not finite, the unadjusted
+estimates are used instead.
 }
 \examples{
 set.seed(1)
