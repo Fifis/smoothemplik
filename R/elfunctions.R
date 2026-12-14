@@ -123,20 +123,19 @@ EL0 <- function(z, mu = NULL, ct = NULL, shift = NULL, return.weights = FALSE,
   if (NCOL(z) > 1) stop("Only one-dimensional vectors or matrices are supported.")
   if (is.data.frame(z)) z <- as.matrix(z)
   if (!is.null(dim(z))) z <- drop(z)
-  if (any(!is.finite(z))) stop("Non-finite observations (NA, NaN, Inf) are not welcome.")
-
+  # GEL has already checked the retained rows and supplied the scalar target.
+  if (!identical(weight.control, gelPreparedCounts)) {
+    if (any(!is.finite(z))) stop("Non-finite observations (NA, NaN, Inf) are not welcome.")
+    if (is.null(mu)) mu <- 0
+  }
   n <- length(z)
-
-  if (is.null(mu)) mu <- 0
 
   if (is.null(shift)) shift <- rep(0, n)
   if (length(shift) == 1L) shift <- rep(shift, n)
   if (length(shift) != n) stop("The length of shift must equal the number of observations.")
 
-  weight.control0 <- list(allow.negative = FALSE, renormalise = FALSE, tolerance = NULL, truncate.to = 0)
-  weight.control <- utils::modifyList(weight.control0, weight.control, keep.null = TRUE)
 
-  wghts <- do.call(processWeights, c(list(ct = ct, n = n, verbose = verbose), weight.control))
+  wghts <- gelSolverWeights(ct, n, verbose, weight.control)
   ct <- wghts$ct
   nonz <- wghts$nonz
 
@@ -441,9 +440,11 @@ EL1 <- function(z, mu = NULL, ct = NULL, shift = NULL, lambda.init = NULL,
   n <- nrow(z)
   d <- ncol(z)
 
-  if (length(mu) == 0) mu <- rep(0, d)
-  if (length(mu) != d) stop("The length of mu must be the same as the dimension of z.")
-  if (any(!is.finite(mu))) stop("Non-finite values of mu are not allowed.")
+  if (!identical(weight.control, gelPreparedCounts)) {
+    if (length(mu) == 0) mu <- rep(0, d)
+    if (length(mu) != d) stop("The length of mu must be the same as the dimension of z.")
+    if (any(!is.finite(mu))) stop("Non-finite values of mu are not allowed.")
+  }
 
   if (is.null(shift)) shift <- 0
   if (is.null(shift)) shift <- 0
@@ -463,9 +464,7 @@ EL1 <- function(z, mu = NULL, ct = NULL, shift = NULL, lambda.init = NULL,
   if (length(log.control$lower) != n) stop("The length of lower must be either 1 or n.")
   if (length(log.control$upper) != n) stop("The length of upper must be either 1 or n.")
 
-  weight.control0 <- list(allow.negative = FALSE, renormalise = FALSE, tolerance = NULL, truncate.to = 0)
-  weight.control <- utils::modifyList(weight.control0, weight.control, keep.null = TRUE)
-  wghts <- do.call(processWeights, c(list(ct = ct, n = n, verbose = verbose), weight.control))
+  wghts <- gelSolverWeights(ct, n, verbose, weight.control)
   ct <- wghts$ct
   nonz <- wghts$nonz
   if (length(nonz) == 0) stop("Processed weights ct must have at least one weight.")
@@ -604,7 +603,8 @@ ctracelr <- function(z, ct = NULL, mu0, mu1, N = 5, verbose = FALSE, ...) {
 #' If \code{weight.control$renormalise} is \code{TRUE}, the counts are normalised to sum to one,
 #' which divides \code{logelr} by \eqn{N}{N} and does not affect \code{lam} or the probabilities.
 #'
-#' @return A list with the same structure as that in [EL1()].
+#' @return A list with the same structure as that in [EL1()]. The
+#'   \code{"total.count"} attribute gives the processed count on the variance support.
 #' @seealso [EL1()]
 #' @export
 #'
@@ -666,6 +666,7 @@ EuL <- function(z, mu = NULL, ct = NULL, vt = NULL, shift = NULL,
   N <- sum(ct)
   ret <- EuLCPP(z = z[nonz, , drop = FALSE], mu = mu, ct = ct / N, vt = vt, return_weights = return.weights, verbose = verbose)
   ret$logelr <- N * ret$logelr
+  attr(ret, "total.count") <- N
 
   # Restore observations with zero variance weights
   if (return.weights && !is.null(ret$wts)) {
@@ -816,14 +817,14 @@ ET <- function(z, mu = NULL, ct = NULL, lambda.init = NULL,
   n <- nrow(z)
   d <- ncol(z)
 
-  if (length(mu) == 0) mu <- rep(0, d)
-  if (length(mu) != d) stop("The length of mu must be the same as the dimension of z.")
+  if (!identical(weight.control, gelPreparedCounts)) {
+    if (length(mu) == 0) mu <- rep(0, d)
+    if (length(mu) != d) stop("The length of mu must be the same as the dimension of z.")
+  }
   if (length(lambda.init) == 0) lambda.init <- rep(0, d)
   if (length(lambda.init) != d) stop("The length of lambda.init must be the same as the dimension of z.")
 
-  weight.control0 <- list(allow.negative = FALSE, renormalise = FALSE, tolerance = NULL, truncate.to = 0)
-  weight.control <- utils::modifyList(weight.control0, weight.control, keep.null = TRUE)
-  wghts <- do.call(processWeights, c(list(ct = ct, n = n, verbose = verbose), weight.control))
+  wghts <- gelSolverWeights(ct, n, verbose, weight.control)
   ct <- wghts$ct
   nonz <- wghts$nonz
 
@@ -924,15 +925,15 @@ HD <- function(z, mu = NULL, ct = NULL, lambda.init = NULL,
   n <- nrow(z)
   d <- ncol(z)
 
-  if (length(mu) == 0) mu <- rep(0, d)
-  if (length(mu) != d) stop("The length of mu must be the same as the dimension of z.")
+  if (!identical(weight.control, gelPreparedCounts)) {
+    if (length(mu) == 0) mu <- rep(0, d)
+    if (length(mu) != d) stop("The length of mu must be the same as the dimension of z.")
+  }
   if (length(lambda.init) == 0) lambda.init <- rep(0, d)
   if (length(lambda.init) != d) stop("The length of lambda.init must be the same as the dimension of z.")
 
   # Apply the same truncation and count scaling as EL and ET before extracting the active rows.
-  defaults <- list(allow.negative = FALSE, renormalise = FALSE, tolerance = NULL, truncate.to = 0)
-  control <- utils::modifyList(defaults, weight.control, keep.null = TRUE)
-  weights <- do.call(processWeights, c(list(ct = ct, n = n, verbose = verbose), control))
+  weights <- gelSolverWeights(ct, n, verbose, weight.control)
   nonz <- weights$nonz
   counts <- weights$ct[nonz]
   active <- z[nonz, , drop = FALSE]
@@ -1067,9 +1068,11 @@ QEL <- function(z, mu = NULL, ct = NULL, shift = NULL, lambda.init = NULL,
   n <- nrow(z)
   d <- ncol(z)
 
-  if (length(mu) == 0) mu <- rep(0, d)
-  if (length(mu) != d) stop("The length of mu must be the same as the dimension of z.")
-  if (any(!is.finite(mu))) stop("Non-finite values of mu are not allowed.")
+  if (!identical(weight.control, gelPreparedCounts)) {
+    if (length(mu) == 0) mu <- rep(0, d)
+    if (length(mu) != d) stop("The length of mu must be the same as the dimension of z.")
+    if (any(!is.finite(mu))) stop("Non-finite values of mu are not allowed.")
+  }
 
   if (!is.null(shift) && (any(!is.finite(shift)) || any(shift != 0)))
     stop("Non-zero shift is not implemented for QEL.")
@@ -1078,9 +1081,7 @@ QEL <- function(z, mu = NULL, ct = NULL, shift = NULL, lambda.init = NULL,
   if (length(lambda.init) != d) stop("The length of lambda.init must be the same as the dimension of z.")
   if (any(!is.finite(lambda.init))) stop("Non-finite starting lambdas are not allowed.")
 
-  weight.control0 <- list(allow.negative = FALSE, renormalise = FALSE, tolerance = NULL, truncate.to = 0)
-  weight.control <- utils::modifyList(weight.control0, weight.control, keep.null = TRUE)
-  wghts <- do.call(processWeights, c(list(ct = ct, n = n, verbose = verbose), weight.control))
+  wghts <- gelSolverWeights(ct, n, verbose, weight.control)
   ct <- wghts$ct
   nonz <- wghts$nonz
   if (length(nonz) == 0) stop("Processed weights ct must have at least one weight.")
@@ -1120,7 +1121,6 @@ QEL <- function(z, mu = NULL, ct = NULL, shift = NULL, lambda.init = NULL,
 #' @param gamma Finite numeric power. Exact powers \code{-1}, \code{-0.5},
 #'   \code{0}, and \code{1} use [EL()], [HD()], [ET()], and [EuL()],
 #'   respectively.
-#' @param chull.fail Convex-hull adjustment passed to [EL()] at \code{gamma = -1}.
 #' @param ... Additional arguments passed to the selected solver. For example,
 #'   \code{type = "EL1"} selects the multivariate EL solver for a scalar
 #'   moment, and \code{vt} overrides the variance weights of [EuL()]. For
@@ -1147,70 +1147,65 @@ QEL <- function(z, mu = NULL, ct = NULL, shift = NULL, lambda.init = NULL,
 #'   convention. Directional derivatives are unavailable along rays that
 #'   cross a hull face. If requested, the second directional derivative can be
 #'   \code{NA} at a clipping threshold or with a singular Hessian.
-#' @seealso [EL()], [smoothEmplik()]
+#' @seealso [EL()], \code{\link[=GEL]{GEL()}}, [smoothEmplik()]
 #' @export
-CR <- function(z, mu = NULL, ct = NULL, gamma = -1, return.weights = FALSE, verbose = FALSE,
-               ..., chull.fail = "none") {
-  if (!is.numeric(gamma) || is.complex(gamma) || length(gamma) != 1L || !is.finite(gamma))
-    stop("gamma must be a finite numeric scalar.")
+CR <- function(z, mu = NULL, ct = NULL, gamma = -1, return.weights = FALSE, verbose = FALSE, ...) {
+  validateCRGamma(gamma)
 
   # Let each special case retain its own defaults and method-specific arguments.
-  if (gamma == -1)
-    return(EL(z = z, mu = mu, ct = ct, return.weights = return.weights, verbose = verbose,
-              chull.fail = chull.fail, ...))
-  if (!identical(chull.fail, "none"))
-    stop("Convex-hull adjustments for CR are implemented only for gamma = -1.", call. = FALSE)
-  if (gamma == -0.5)
-    return(HD(z = z, mu = mu, ct = ct, return.weights = return.weights, verbose = verbose, ...))
-  if (gamma == 0)
-    return(ET(z = z, mu = mu, ct = ct, return.weights = return.weights, verbose = verbose, ...))
+  if (gamma == -1) return(EL(z = z, mu = mu, ct = ct, return.weights = return.weights, verbose = verbose, ...))
+  if (gamma == -0.5) return(HD(z = z, mu = mu, ct = ct, return.weights = return.weights, verbose = verbose, ...))
+  if (gamma == 0) return(ET(z = z, mu = mu, ct = ct, return.weights = return.weights, verbose = verbose, ...))
   if (gamma == 1) {
     args <- list(...)
     if (!"vt" %in% names(args)) args$vt <- ct
     return(do.call(EuL, c(list(z = z, mu = mu, ct = ct, return.weights = return.weights, verbose = verbose), args)))
   }
 
-  fitCR(z = z, mu = mu, ct = ct, gamma = gamma, return.weights = return.weights, verbose = verbose, ...)
-}
-
-
-fitCR <- function(z, mu, ct, gamma, return.weights, verbose, lambda.init = NULL, deriv = FALSE,
-                  weight.control = list(), thresh = 1e-30, itermax = 100L,
-                  alpha = 0.3, beta = 0.8, backeps = 0, gradtol = 1e-12, steptol = 0, ftol = 0, stallmax = 5) {
-  if (is.null(dim(z)) || is.data.frame(z)) z <- as.matrix(z)
-  if (!is.matrix(z) || !is.numeric(z)) stop("z must be a numeric vector or matrix.")
+  # The remaining powers use one common numerical interface.
+  defaults <- list(lambda.init = NULL, deriv = FALSE, weight.control = list(), thresh = 1e-30, itermax = 100L,
+                   alpha = 0.3, beta = 0.8, backeps = 0, gradtol = 1e-12, steptol = 0, ftol = 0, stallmax = 5)
+  args <- gelArguments(...)
+  unknown <- setdiff(names(args), names(defaults))
+  if (length(unknown)) stop("Unused CR arguments: ", paste(unknown, collapse = ", "), ".", call. = FALSE)
+  # Assign list elements without recursing into weight.control or discarding explicit NULL.
+  defaults[names(args)] <- args
+  control <- defaults
+  if (!identical(control$weight.control, gelPreparedCounts)) {
+    data <- gelData(z, mu)
+    z <- data$z
+    mu <- data$mu
+  }
   n <- nrow(z)
   d <- ncol(z)
-  if (length(mu) == 0L) mu <- rep(0, d)
-  if (length(mu) != d) stop("The length of mu must be the same as the dimension of z.")
+  lambda.init <- control$lambda.init
   if (length(lambda.init) == 0L) lambda.init <- rep(0, d)
   if (length(lambda.init) != d) stop("The length of lambda.init must be the same as the dimension of z.")
 
-  # Work on the support of the processed counts and keep the original row order for the output.
-  weights <- do.call(processWeights, c(list(ct = ct, n = n, verbose = verbose), weight.control))
+  weights <- gelSolverWeights(ct, n, verbose, control$weight.control)
   nonz <- weights$nonz
   counts <- weights$ct[nonz]
   active <- z[nonz, , drop = FALSE]
   if (all(is.finite(lambda.init)) && outsideMomentBox(active, mu, counts))
-    return(momentBoxFailure(n, d, rownames(z), return.weights, deriv, verbose))
+    return(momentBoxFailure(n, d, rownames(z), return.weights, control$deriv, verbose))
 
-  # Negative powers require a positive tilt throughout the retained support. Positive
-  # powers can fit a face by assigning zero mass to some of those observations.
-  if (gamma < 0 && all(is.finite(lambda.init)) && all(is.finite(mu)) && all(is.finite(active)) && all(counts > 0)) {
+  # Negative powers require a positive tilt on the entire retained support.
+  # Positive powers can fit a face by assigning zero mass to some observations.
+  if (gamma < 0 && all(is.finite(lambda.init)) && all(is.finite(active)) && all(counts > 0)) {
     on.face <- any(vapply(seq_len(d), function(j) {
       bounds <- range(active[, j])
       bounds[1L] < bounds[2L] && mu[j] %in% bounds
     }, logical(1L)))
     if (on.face) {
       if (verbose) warning("The target is on a boundary of the positive-weight support.", call. = FALSE)
-      return(momentBoxFailure(n, d, rownames(z), return.weights, deriv, verbose = FALSE))
+      return(momentBoxFailure(n, d, rownames(z), return.weights, control$deriv, verbose = FALSE))
     }
   }
 
   ret <- CRCPP(z = active, ct = counts, mu = mu, gamma = gamma, lambda_init = lambda.init,
-               return_weights = return.weights, deriv = deriv, thresh = thresh, itermax = itermax,
-               verbose = verbose, alpha = alpha, beta = beta, backeps = backeps, grad_tol = gradtol,
-               step_tol = steptol, f_tol = ftol, stallmax = stallmax)
+               return_weights = return.weights, deriv = control$deriv, thresh = control$thresh, itermax = control$itermax,
+               verbose = verbose, alpha = control$alpha, beta = control$beta, backeps = control$backeps,
+               grad_tol = control$gradtol, step_tol = control$steptol, f_tol = control$ftol, stallmax = control$stallmax)
   if (return.weights && !is.null(ret$wts)) {
     wts <- numeric(n)
     names(wts) <- rownames(z)
@@ -1221,206 +1216,224 @@ fitCR <- function(z, mu, ct, gamma, return.weights, verbose, lambda.init = NULL,
 }
 
 
-#' Unified empirical likelihood wrapper
+#' Empirical likelihood with automatic dimension selection
 #'
-#' @description
-#' Call [EL0()], [EL1()], [EuL()], [ET()], [HD()], or \code{\link[=CR]{CR()}} through a single interface.
-#' If extrapolation is requested, switch to dedicated functions.
-#' Anything method-specific goes into \code{EL.args}.
+#' Calls [EL0()] for a scalar moment and [EL1()] for vector moments.
+#' Use \code{\link[=GEL]{GEL()}} to select other estimators or augment the sample.
 #'
-#' @param type Character: one of \code{c("auto", "EL1", "EL0", "EuL", "ET", "HD", "CR")}. If \code{"auto"},
-#'   uses \code{"EL1"} for multi-variate data and \code{"EL0"} for uni-variate.
 #' @inheritParams EL1
-#' @param chull.fail Character: \code{"none"} calls the original EL (which may return
-#'   \code{-Inf} in case of a convex-hull violation), \code{"taylor"} calls [ExEL1()],
-#'   \code{"wald"} calls [ExEL2()], \code{"adjusted"} adds one pseudo-observation as in
-#'   \insertCite{chen2008adjusted}{smoothemplik}, \code{"adjusted2"} adds one (in 1D) or
-#'   two (2D+) pseudo-observations with improved coverage rate according to
-#'   \insertCite{liu2010adjusted}{smoothemplik}, and \code{"balanced"} adds two
-#'   pseudo-observations according to \insertCite{emerson2009calibration}{smoothemplik}.
-#' @param ... Named extra arguments passed to the selected back-end (e.g. \code{order},
-#'   \code{itermax}, \code{lambda.init}, \code{vt}, \code{truncate.to}, or \code{boundary.tolerance}).
-#'   For \code{type = "CR"}, supply the power as \code{gamma}.
-#'
-#' @return A list with either the return value of the selected back-end  or (for extrapolation
-#'   methods) at least the \code{logelr} list value and extrapolation attributes.
-#'
-#' @references
-#' \insertAllCited{}
-#'
+#' @param type Solver selection. The default \code{"auto"} uses the number of
+#'   columns of \code{z}. Supply \code{"EL1"} to use the multivariate solver
+#'   for a scalar moment.
+#' @param ... Additional arguments passed to the selected solver.
+#' @return The selected solver's result, with its name in the \code{"method"} attribute.
+#' @seealso \code{\link[=GEL]{GEL()}}, [EL0()], [EL1()]
 #' @examples
-#' # EL0 with extras:
-#' EL(type = "EL0", z = 1:9, mu = 4, boundary.tolerance = 1e-8)
-#' # EL1 with a custom order and iteration cap:
-#' set.seed(1)
-#' x <- cbind(rnorm(30), runif(30)-0.5)
-#' EL(type = "EL1", z = x, mu = c(0, 0), log.control = list(order = 4),
-#'    itermax = 50, return.weights = TRUE)
-#' # EuL with vt and truncation:
-#' set.seed(1)
-#' EL(type = "EuL", z = x, vt = runif(NROW(x)),
-#'    weight.control = list(tolerance = 0.1, truncate.to = 0.1))
-#'
-#' EL(type = "ET", z = 1:9, mu = 4, return.weights = TRUE)
-#'
-#' # Extrapolated variants
-#' set.seed(1)
-#' EL(type = "EL0", z = 1:9, mu = 12, chull.fail = "taylor", exel.control = list(xlim = c(2, 8)))
-#' EL(type = "EL1", z = 1:9, mu = 12, chull.fail = "wald", exel.control = list(fmax = 10))
-#' x <- matrix(runif(20), ncol = 2)
-#' EL(x, mu = c(0, 0), chull.fail = "adjusted")
-#' EL(x, mu = c(0, 0), chull.fail = "adjusted2")
-#' EL(x, mu = c(0, 0), chull.fail = "balanced")
-#'
+#' EL(-4:5, mu = 0)
+#' EL(-4:5, mu = 0, type = "EL1")
 #' @export
 EL <- function(z, ct = NULL, mu = NULL, shift = NULL,
-               type = c("auto", "EL1", "EL0", "EuL", "ET", "HD", "CR"),
-               chull.fail = c("none", "taylor", "wald", "adjusted", "adjusted2", "balanced"),
-               return.weights = FALSE, verbose = FALSE, ...) {
-
+               type = c("auto", "EL1", "EL0"), return.weights = FALSE, verbose = FALSE, ...) {
   type <- match.arg(type)
-  if (type == "auto") type <- if (NCOL(z) == 1) "EL0" else "EL1"
-  chull.fail <-  match.arg(chull.fail)
-  chull.fail <- tolower(chull.fail)  # Preventing Wald and Taylor
-
-  # Extrapolated EL requires a default mu -- providing 0
-  if (chull.fail %in% c("taylor", "wald") && is.null(mu)) mu <- rep(0, NCOL(z))
-
-  # Common args shared by all back-ends, without the NULLs
-  base_args <- list(z = z, ct = ct, mu = mu, shift = shift,
-    return.weights = return.weights, verbose = verbose)
-  base_args <- base_args[!vapply(base_args, is.null, logical(1))]
-
-  # Collect method-specific extra arguments from the ellipsis
-  dots <- list(...)
-  if (length(dots) > 0) {
-    if (is.null(names(dots)) || anyNA(names(dots)) || any(names(dots) == ""))
-      stop("All extra arguments in `...` must be named.")
-    if (anyDuplicated(names(dots)))
-      stop("Duplicated arguments in `...`.")
-  }
-  call.args <- c(base_args, dots)
-
-  # CR dispatches to EL for gamma = -1, including its convex-hull adjustments.
-  if (type == "CR") {
-    res <- do.call(CR, c(call.args, list(chull.fail = chull.fail)))
-    attr(res, "method") <- type
-    return(res)
-  }
-
-  if (type %in% c("EuL", "ET", "HD") && chull.fail != "none")
-    stop("The selected convex-hull adjustment is not implemented for ", type, ".")
-
-  if (chull.fail %in% c("adjusted", "adjusted2", "balanced")) {
-    if (is.null(dim(z)) || is.data.frame(z)) z <- as.matrix(z)
-    n <- nrow(z)
-    d <- ncol(z)
-    if (is.null(mu)) mu <- rep(0, d)
-    if (length(mu) != d) stop("The length of mu must match the number of columns in z.")
-    if (!is.null(shift) && any(shift != 0)) stop("Non-zero shift is not implemented for adjusted EL.")
-
-    call.args$shift <- NULL
-    call.args$mu <- mu
-
-    wc0 <- list(allow.negative = FALSE, renormalise = FALSE, tolerance = NULL, truncate.to = 0)
-    wc <- if (is.null(call.args$weight.control)) wc0 else utils::modifyList(wc0, call.args$weight.control, keep.null = TRUE)
-    wc.pre <- wc
-    wc.pre$renormalise <- FALSE
-    wc.pre$allow.negative <- FALSE
-
-    wghts <- do.call(processWeights, c(list(ct = ct, n = n, verbose = verbose), wc.pre))
-    ct <- wghts$ct
-    nonz <- wghts$nonz
-
-    g <- sweep(z[nonz, , drop = FALSE], 2, mu, "-")
-    cpos <- ct[nonz]
-    zm <- drop(crossprod(g, cpos)) / sum(cpos)
-
-    wc$tolerance <- 0
-    wc$allow.negative <- FALSE
-    call.args$weight.control <- wc
-  }
-
-  backend <- switch(type, EL0 = EL0, EL1 = EL1, EuL = EuL, ET = ET, HD = HD)
-
-  # The selected solver processes the weights for an ordinary fit.
-  if (chull.fail == "none") {
-    res <- do.call(backend, call.args)
-  } else if (chull.fail == "taylor") {
-    call.args$type <- type
-    res <- switch(
-      type,
-      EL1 = do.call(ExEL1, call.args),
-      EL0 = do.call(ExEL1, call.args),
-      EuL = stop("Euclidean likelihood needs no extrapolation. Call it without the 'chull.fail' argument."),
-      ET  = stop("Exponential tilting needs no extrapolation. Call it without the 'chull.fail' argument.")
-    )
-    res <- list(logelr = res)
-  } else if (chull.fail == "wald") {
-    call.args$type <- type
-    res <- switch(
-      type,
-      EL1 = do.call(ExEL2, call.args),
-      EL0 = do.call(ExEL2, call.args),
-      EuL = stop("Euclidean likelihood needs no extrapolation. Call it without the 'chull.fail' argument."),
-      ET  = stop("Exponential tilting needs no extrapolation. Call it without the 'chull.fail' argument.")
-    )
-    res <- list(logelr = res)
-  } else if (chull.fail == "adjusted") {
-    an <- max(1, log(sum(ct))/2)
-    point1 <- mu - zm * an
-    call.args$z <- rbind(z, point1)
-    # If cpos are kernel weights, add another reasonable weight, otherwise one extra observation
-    new.weight <- if (max(cpos) < 1) mean(cpos) else 1
-    call.args$ct <- c(ct, new.weight)
-    res <- do.call(backend, call.args)
-    attr(res, "point1") <- point1
-  } else if (chull.fail == "adjusted2") {
-    b <- bartlettFactor(g, weights = cpos, bias.adj = FALSE)
-    b1 <- attr(b, "components")[1]
-    b2 <- attr(b, "components")[2]
-    if (NCOL(z) == 1L) {
-      point1 <- mu - zm*b/2
-      point2 <- NULL
-    } else {
-      point1 <- mu - zm*b1/2
-      point2 <- mu + zm*b2/2
-    }
-    points <- rbind(point1, point2)
-    call.args$z <- rbind(z, points)
-    # Same safeguard
-    new.weight <- if (max(cpos) < 1) mean(cpos) else 1
-    call.args$ct <- c(ct, rep(new.weight, nrow(points)))
-    res <- do.call(backend, call.args)
-    attr(res, "point1") <- point1
-    attr(res, "point2") <- point2
-  } else if (chull.fail == "balanced") {
-    zl <- sqrt(sum(zm^2))
-
-    if (zl == 0) {
-      res <- do.call(backend, call.args)
-    } else {
-      denom <- if (max(cpos) < 1) sum(cpos) else sum(cpos) - 1  # Protection against kernel weights
-      V <- crossprod(sqrt(cpos)*sweep(g, 2, zm))/denom
-      u <- zm / zl
-      cu <- 1 / sqrt(sum(u * solve(V, u)))
-      s <- 1.6  # Interpolate linearly between 1.6 for dimension 2 to 2.5 for dimension 30 (Emerson & Owen 2009)
-      delta <- s*cu / zl
-
-      point1 <- mu - zm * delta
-      point2 <- mu + (2 + delta)*zm
-
-      call.args$z <- rbind(z, point1, point2)
-      call.args$ct <- c(ct, rep(mean(cpos), 2))
-
-      res <- do.call(backend, call.args)
-      attr(res, "point1") <- point1
-      attr(res, "point2") <- point2
-    }
-  }
-
-
+  if (type == "auto") type <- if (NCOL(z) == 1L) "EL0" else "EL1"
+  backend <- if (type == "EL0") EL0 else EL1
+  res <- backend(z = z, ct = ct, mu = mu, shift = shift, return.weights = return.weights, verbose = verbose, ...)
   attr(res, "method") <- type
   res
 }
 
+
+#' Generalised empirical likelihood
+#'
+#' Selects a mean estimator from the GEL family and optionally extrapolates
+#' the score or augments the sample to address a convex-hull failure.
+#'
+#' @inheritParams EL1
+#' @param type Estimator. \code{"auto"} chooses [EL0()] for a scalar moment
+#'   and [EL1()] for vector moments. The other choices select a named estimator.
+#' @param chull.fail Convex-hull treatment. \code{"none"} uses the original
+#'   score. \code{"taylor"} and \code{"wald"} continue it with
+#'   \code{\link[=ExGEL1]{ExGEL1()}} and \code{\link[=ExGEL2]{ExGEL2()}}, respectively.
+#'   \code{"adjusted"} adds one point following
+#'   \insertCite{chen2008adjusted}{smoothemplik}. \code{"adjusted2"} adds one
+#'   point for a scalar moment or two for vector moments following
+#'   \insertCite{liu2010adjusted}{smoothemplik}. \code{"balanced"} follows
+#'   \insertCite{emerson2009calibration}{smoothemplik} and adds two points when
+#'   the target differs from the weighted sample mean.
+#' @param exgel.control Splice controls passed to \code{\link[=ExGEL1]{ExGEL1()}}
+#'   or \code{\link[=ExGEL2]{ExGEL2()}} when extrapolation is selected.
+#' @param ... Named arguments passed to the selected estimator. Supply
+#'   \code{gamma} for \code{type = "CR"}. For extrapolation, estimator names
+#'   \code{"EL"}, \code{"ET"}, and \code{"HD"} also stand for their powers.
+#' @details
+#' Euclidean likelihood, including \code{type = "CR", gamma = 1}, does
+#' not accept convex-hull adjustments or extrapolation.
+#'
+#' The Bartlett calibration in \code{"adjusted2"} is derived for ordinary
+#' empirical likelihood. For other estimators the pseudo-points provide a
+#' convex-hull adjustment. The balanced adjustment uses \eqn{s=1.6}. For
+#' integer frequency counts, each pseudo-point has count one.
+#' @return The selected estimator's result, with its name in the \code{"method"}
+#'   attribute and any pseudo-observations in the \code{"point1"} and
+#'   \code{"point2"} attributes. Returned probabilities include the added rows.
+#'   The \code{"total.count"} attribute records the processed count used to
+#'   scale the score. With Taylor or Wald extrapolation, the result gives
+#'   the continued score in \code{logelr}; fitted probabilities, multipliers,
+#'   and optimiser diagnostics are unavailable for this mode.
+#' @references
+#' \insertAllCited{}
+#' @seealso [EL()], \code{\link[=CR]{CR()}}, \code{\link[=ExGEL1]{ExGEL1()}}, \code{\link[=ExGEL2]{ExGEL2()}}
+#' @examples
+#' GEL(1:9, mu = 12, chull.fail = "adjusted")
+#' GEL(1:9, mu = 12, type = "HD", chull.fail = "balanced")
+#' GEL(1:9, mu = 4, type = "CR", gamma = 0.5)
+#' GEL(1:9, mu = 12, type = "CR", gamma = 0.5, chull.fail = "taylor",
+#'     exgel.control = list(xlim = c(2, 8)))
+#' @export
+GEL <- function(z, ct = NULL, mu = NULL, shift = NULL, type = c("auto", "EL1", "EL0", "EuL", "ET", "HD", "CR", "QEL"),
+                chull.fail = c("none", "taylor", "wald", "adjusted", "adjusted2", "balanced"),
+                return.weights = FALSE, verbose = FALSE, ..., weight.control = list(), exgel.control = list()) {
+  type <- match.arg(type)
+  chull.fail <- match.arg(chull.fail)
+  extrapolate <- chull.fail %in% c("taylor", "wald")
+  args <- gelArguments(...)
+  if (type == "CR") {
+    gamma <- if ("gamma" %in% names(args)) args$gamma else -1
+    if (extrapolate) gamma <- exgelGamma(gamma) else validateCRGamma(gamma)
+  }
+  euclidean <- type == "EuL" || (type == "CR" && gamma == 1)
+  checkGELAdjustment(chull.fail, euclidean)
+
+  # EuL prepares the data, count weights, and variance weights together so
+  # the counts are processed on the variance support.
+  points <- NULL
+  total <- NULL
+  if (!euclidean) {
+    data <- gelData(z, mu)
+    z <- data$z
+    mu <- data$mu
+    n <- nrow(z)
+    if (type == "auto") type <- if (ncol(z) == 1L) "EL0" else "EL1"
+    if (type == "EL0" && ncol(z) > 1L) stop("Only one-dimensional vectors or matrices are supported.")
+
+    renormalise <- weight.control$renormalise
+    prepare <- weight.control
+    prepare$renormalise <- FALSE
+    if (chull.fail != "none") prepare$allow.negative <- FALSE
+    weights <- gelSolverWeights(ct, n, verbose, prepare)
+    ct <- weights$ct
+    observed <- z[weights$nonz, , drop = FALSE]
+    if (any(!is.finite(observed))) stop("Non-finite observations (NA, NaN, Inf) are not welcome.")
+
+    if (chull.fail %in% c("adjusted", "adjusted2", "balanced")) {
+      if (!is.null(shift) && (any(!is.finite(shift)) || any(shift != 0)))
+        stop("Non-zero shift is not implemented for adjusted GEL.")
+      shift <- NULL
+
+      # Construct pseudo-observations in centred coordinates, then translate
+      # back to the data scale. Use unnormalised counts for their placement.
+      cpos <- ct[weights$nonz]
+      g <- sweep(observed, 2, mu, "-")
+      N <- sum(cpos)
+      m <- drop(crossprod(g, cpos)) / N
+      new.weight <- if (max(cpos) < 1) mean(cpos) else 1
+
+      if (chull.fail == "adjusted") {
+        points <- rbind(mu - max(1, log(N) / 2) * m)
+      } else if (chull.fail == "adjusted2") {
+        b <- bartlettFactor(g, weights = cpos, bias.adj = FALSE)
+        if (ncol(z) == 1L) {
+          points <- rbind(mu - b * m / 2)
+        } else {
+          components <- attr(b, "components")
+          points <- rbind(mu - components[1L] * m / 2, mu + components[2L] * m / 2)
+        }
+      } else if (any(m != 0)) {
+        denom <- if (max(cpos) < 1) N else N - 1
+        V <- crossprod(sqrt(cpos) * sweep(g, 2, m)) / denom
+        distance <- sqrt(drop(crossprod(m, solve(V, m))))
+        offset <- 1.6 * m / distance
+        points <- rbind(mu - offset, mu + 2 * m + offset)
+        # One copy of each artificial point reproduces integer replication.
+        if (any(cpos != floor(cpos))) new.weight <- mean(cpos)
+      }
+
+      if (!is.null(points)) {
+        z <- rbind(z, unname(points))
+        ct <- c(ct, rep(new.weight, nrow(points)))
+      }
+    }
+
+    # Apply count scaling after augmentation and pass the prepared counts on.
+    total <- sum(ct)
+    if (!is.finite(total) || total <= 0) stop("The total processed weight must be finite and positive.")
+    if (!is.null(renormalise) && renormalise) {
+      ct <- ct / total
+      total <- sum(ct)
+    }
+    weight.control <- gelPreparedCounts
+  }
+
+  # A zero shift is equivalent to leaving it out for the solvers without a shift.
+  if (!is.null(shift)) {
+    has.shift <- type %in% c("EL0", "EL1", "EuL", "QEL") || (type == "CR" && gamma %in% c(-1, 1))
+    if (has.shift) {
+      args$shift <- shift
+    } else if (any(!is.finite(shift)) || any(shift != 0)) {
+      stop("The selected GEL estimator does not support a non-zero shift.", call. = FALSE)
+    }
+  }
+  if (extrapolate) {
+    # Use the same prepared count scale for the exact score, splice, and Wald tail.
+    backend <- if (chull.fail == "taylor") ExGEL1 else ExGEL2
+    el.type <- if (type %in% c("EL0", "EL1")) type else "auto"
+    power <- switch(type, CR = gamma, ET = 0, HD = -0.5, -1)
+    args$gamma <- NULL
+    score <- do.call(backend, c(list(z = z, ct = ct, mu = mu, gamma = power, type = el.type, verbose = verbose,
+                                     exgel.control = exgel.control, weight.control = weight.control, .quartic = type == "QEL"), args))
+    # A continuation is a value of the criterion, with no associated fitted probabilities.
+    res <- list(logelr = as.numeric(score), wts = NULL, lam = rep(NA_real_, ncol(z)),
+                gradnorm = NA_real_, exitcode = NA_integer_)
+  } else {
+    backend <- switch(type, EL0 = EL0, EL1 = EL1, EuL = EuL, ET = ET, HD = HD, CR = CR, QEL = QEL)
+    res <- do.call(backend, c(list(z = z, ct = ct, mu = mu, return.weights = return.weights,
+                                  verbose = verbose, weight.control = weight.control), args))
+  }
+  if (!is.null(points)) {
+    attr(res, "point1") <- drop(points[1L, ])
+    if (nrow(points) == 2L) attr(res, "point2") <- drop(points[2L, ])
+  }
+  attr(res, "method") <- type
+  if (!is.null(total)) attr(res, "total.count") <- total
+  res
+}
+
+
+gelData <- function(z, mu) {
+  if (is.null(dim(z)) || is.data.frame(z)) z <- as.matrix(z)
+  if (!is.matrix(z) || !is.numeric(z) || is.complex(z)) stop("z must be a numeric vector or matrix.")
+  if (nrow(z) == 0L || ncol(z) == 0L) stop("z must not be empty.")
+  d <- ncol(z)
+  if (length(mu) == 0L) mu <- rep(0, d)
+  if (length(mu) != d) stop("The length of mu must be the same as the dimension of z.")
+  if (!is.numeric(mu) || is.complex(mu) || any(!is.finite(mu))) stop("mu must be finite and numeric.")
+  list(z = z, mu = mu)
+}
+
+gelArguments <- function(...) {
+  args <- list(...)
+  if (length(args) && (is.null(names(args)) || anyNA(names(args)) || any(names(args) == "")))
+    stop("All extra arguments must be named.")
+  if (anyDuplicated(names(args))) stop("Duplicated extra arguments.")
+  args
+}
+
+validateCRGamma <- function(gamma) {
+  if (!is.numeric(gamma) || is.complex(gamma) || length(gamma) != 1L || !is.finite(gamma))
+    stop("gamma must be a finite numeric scalar.")
+}
+
+checkGELAdjustment <- function(chull.fail, euclidean) {
+  if (euclidean && chull.fail != "none")
+    stop("Convex-hull adjustments are unavailable for Euclidean likelihood.", call. = FALSE)
+}

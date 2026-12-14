@@ -2,15 +2,14 @@
 % Please edit documentation in R/elfunctions.R
 \name{EL}
 \alias{EL}
-\title{Unified empirical likelihood wrapper}
+\title{Empirical likelihood with automatic dimension selection}
 \usage{
 EL(
   z,
   ct = NULL,
   mu = NULL,
   shift = NULL,
-  type = c("auto", "EL1", "EL0", "EuL", "ET", "HD", "CR"),
-  chull.fail = c("none", "taylor", "wald", "adjusted", "adjusted2", "balanced"),
+  type = c("auto", "EL1", "EL0"),
   return.weights = FALSE,
   verbose = FALSE,
   ...
@@ -26,60 +25,28 @@ EL(
 \item{shift}{The value to add in the denominator (useful in case there are extra
 Lagrange multipliers): \eqn{1 + \lambda'Z + shift}{1 + lambda'Z + shift}.}
 
-\item{type}{Character: one of \code{c("auto", "EL1", "EL0", "EuL", "ET", "HD", "CR")}. If \code{"auto"},
-uses \code{"EL1"} for multi-variate data and \code{"EL0"} for uni-variate.}
-
-\item{chull.fail}{Character: \code{"none"} calls the original EL (which may return
-\code{-Inf} in case of a convex-hull violation), \code{"taylor"} calls \code{\link[=ExEL1]{ExEL1()}},
-\code{"wald"} calls \code{\link[=ExEL2]{ExEL2()}}, \code{"adjusted"} adds one pseudo-observation as in
-\insertCite{chen2008adjusted}{smoothemplik}, \code{"adjusted2"} adds one (in 1D) or
-two (2D+) pseudo-observations with improved coverage rate according to
-\insertCite{liu2010adjusted}{smoothemplik}, and \code{"balanced"} adds two
-pseudo-observations according to \insertCite{emerson2009calibration}{smoothemplik}.}
+\item{type}{Solver selection. The default \code{"auto"} uses the number of
+columns of \code{z}. Supply \code{"EL1"} to use the multivariate solver
+for a scalar moment.}
 
 \item{return.weights}{Logical: if \code{TRUE}, returns the empirical probabilities.
 Default is memory-saving (\code{FALSE}).}
 
 \item{verbose}{Logical: print output diagnostics?}
 
-\item{...}{Named extra arguments passed to the selected back-end (e.g. \code{order},
-\code{itermax}, \code{lambda.init}, \code{vt}, \code{truncate.to}, or \code{boundary.tolerance}).
-For \code{type = "CR"}, supply the power as \code{gamma}.}
+\item{...}{Additional arguments passed to the selected solver.}
 }
 \value{
-A list with either the return value of the selected back-end  or (for extrapolation
-methods) at least the \code{logelr} list value and extrapolation attributes.
+The selected solver's result, with its name in the \code{"method"} attribute.
 }
 \description{
-Call \code{\link[=EL0]{EL0()}}, \code{\link[=EL1]{EL1()}}, \code{\link[=EuL]{EuL()}}, \code{\link[=ET]{ET()}}, \code{\link[=HD]{HD()}}, or \code{\link[=CR]{CR()}} through a single interface.
-If extrapolation is requested, switch to dedicated functions.
-Anything method-specific goes into \code{EL.args}.
+Calls \code{\link[=EL0]{EL0()}} for a scalar moment and \code{\link[=EL1]{EL1()}} for vector moments.
+Use \code{\link[=GEL]{GEL()}} to select other estimators or augment the sample.
 }
 \examples{
-# EL0 with extras:
-EL(type = "EL0", z = 1:9, mu = 4, boundary.tolerance = 1e-8)
-# EL1 with a custom order and iteration cap:
-set.seed(1)
-x <- cbind(rnorm(30), runif(30)-0.5)
-EL(type = "EL1", z = x, mu = c(0, 0), log.control = list(order = 4),
-   itermax = 50, return.weights = TRUE)
-# EuL with vt and truncation:
-set.seed(1)
-EL(type = "EuL", z = x, vt = runif(NROW(x)),
-   weight.control = list(tolerance = 0.1, truncate.to = 0.1))
-
-EL(type = "ET", z = 1:9, mu = 4, return.weights = TRUE)
-
-# Extrapolated variants
-set.seed(1)
-EL(type = "EL0", z = 1:9, mu = 12, chull.fail = "taylor", exel.control = list(xlim = c(2, 8)))
-EL(type = "EL1", z = 1:9, mu = 12, chull.fail = "wald", exel.control = list(fmax = 10))
-x <- matrix(runif(20), ncol = 2)
-EL(x, mu = c(0, 0), chull.fail = "adjusted")
-EL(x, mu = c(0, 0), chull.fail = "adjusted2")
-EL(x, mu = c(0, 0), chull.fail = "balanced")
-
+EL(-4:5, mu = 0)
+EL(-4:5, mu = 0, type = "EL1")
 }
-\references{
-\insertAllCited{}
+\seealso{
+\code{\link[=GEL]{GEL()}}, \code{\link[=EL0]{EL0()}}, \code{\link[=EL1]{EL1()}}
 }

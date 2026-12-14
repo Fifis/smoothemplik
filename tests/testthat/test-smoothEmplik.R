@@ -85,6 +85,65 @@ test_that("Chunking of weight matrices works", {
                "must be a function, a list")
 })
 
+test_that("SEL profiles weighted CR tails with Taylor and Wald controls", {
+  z <- c(-2, -1, 0, 1, 3)
+  rows <- rbind(c(2, 1, 3, 5, 2), c(3, 2, 1, 2, 1))
+  w <- rows[c(1, 2, 1, 2, 1), , drop = FALSE]
+  rho <- function(theta, data, offset) data - theta + offset
+  mu <- 3.1
+  offset <- 0.25
+  limits <- c(-1.7, 2.4)
+  methods <- list(taylor = ExGEL1, wald = ExGEL2)
+
+  for (splice in names(methods)) {
+    # Match the local count scaling, and put the same splices on the data and residual scales.
+    renormalise <- splice == "wald"
+    counts <- if (renormalise) w / rowSums(w) else w
+    expected <- apply(counts, 1, function(ct) {
+      as.numeric(methods[[splice]](z, mu, gamma = 0.6, ct = ct, exgel.control = list(xlim = limits)))
+    })
+    fit <- SEL(rho, theta = mu + offset, data = z, type = "CR", gamma = 0.6,
+               sel.weights = w, chull.fail = splice, exgel.control = list(xlim = limits - mu),
+               offset = offset, weight.control = list(renormalise = renormalise, tolerance = 0),
+               attach.attributes = "ELRs")
+    expect_equal(list(total = as.numeric(fit), rows = attr(fit, "ELRs")),
+                 list(total = sum(expected), rows = expected), tolerance = 1e-10)
+  }
+})
+
+test_that("SEL continues the local GEL score itself beyond the HD discrepancy range", {
+  z <- c(-2, -1, 0, 1, 3)
+  rows <- rbind(c(2, 1, 3, 5, 2), c(3, 2, 1, 2, 1))
+  w <- rows[c(1, 2, 1, 2, 1), , drop = FALSE]
+  rho <- function(theta, data) data - theta
+  limits <- c(-1.7, 2.4)
+  targets <- c(8, 10)
+
+  # For HD, a fitted exact log score L has centred GEL score H(L) = L + L^2/(8N).
+  # Differentiate at the known interior splice and continue that quadratic along the ray.
+  expected <- t(apply(w, 1, function(ct) {
+    at <- HD(z, mu = limits[2L], ct = ct, deriv = TRUE)
+    N <- sum(ct)
+    L <- at$logelr
+    d <- targets - limits[2L]
+    slope <- 1 + L / (4 * N)
+    L + L^2 / (8 * N) + d * slope * at$deriv[1L] +
+      d^2 / 2 * (slope * at$deriv[2L] + at$deriv[1L]^2 / (4 * N))
+  }))
+  evaluate <- function(mu, splice, criterion = "gel") {
+    SEL(rho, theta = mu, data = z, type = "CR", gamma = -0.5, sel.weights = w,
+        chull.fail = splice, criterion = criterion, exgel.control = list(xlim = limits - mu),
+        weight.control = list(renormalise = FALSE, tolerance = 0), attach.attributes = "ELRs")
+  }
+  exact.tail <- attr(evaluate(targets[1L], "taylor", criterion = "discrepancy"), "ELRs")
+  expect_true(all(exact.tail < -4 * rowSums(w)))
+  taylor <- vapply(targets, function(mu) attr(evaluate(mu, "taylor"), "ELRs"), numeric(nrow(w)))
+  expect_equal(taylor, expected, tolerance = 1e-10)
+  wald <- vapply(targets, function(mu) attr(evaluate(mu, "wald"), "ELRs"), numeric(nrow(w)))
+  expect_true(all(is.finite(wald) & wald < -2 * rowSums(w)))
+  expect_true(all(wald[, 2L] < wald[, 1L]))
+})
+
 test_that("The parabola calculator is working", {
   expect_equal(getParabola3(c(-1, 0, 2), c(-5, -4, 10)), c(2, 3, -4), tolerance = 1e-12)
   expect_equal(getParabola(3, 23, 15, 4), c(2, 3, -4), tolerance = 1e-12)

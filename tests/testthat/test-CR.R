@@ -20,21 +20,22 @@ test_that("CR matches the analytical two-point fit through both KL limits", {
   r <- p / w
   dp <- c(1, -1) / diff(z)  # The ray from the weighted mean towards mu points left.
 
-  for (gamma in c(-2.2, -1 - 1e-10, -1 + 1e-10, -0.7, -1e-10, 1e-10, 0.6, 2.4)) {
+  powers <- c(-2.2, -1 - 1e-10, -1 + 1e-10, -0.7, -1e-10, 1e-10, 0.6, 2.4)
+  cases <- lapply(powers, function(gamma) {
     # The primal constraints determine p. Its derivative and Hessian give the score derivatives.
     h.first <- expm1(gamma * log(r)) / gamma
     h.second <- r^(gamma - 1)
     B <- sum(p * r^gamma)
     lambda <- diff(h.first) / (B * diff(z))
-    expected.deriv <- -sum(ct) * c(sum(h.first * dp), sum(h.second * dp^2 / w))
-
     fit <- CR(z, mu = mu, ct = ct, gamma = gamma, return.weights = TRUE, deriv = TRUE)
-    expect_identical(fit$exitcode, 0L)
-    expect_equal(fit$wts, p, tolerance = 1e-9)
-    expect_equal(fit$lam, lambda, tolerance = 1e-9)
-    expect_equal(fit$logelr, cr_test_score(p, ct, gamma), tolerance = 1e-9)
-    expect_equal(fit$deriv, expected.deriv, tolerance = 1e-8)
-  }
+    expected <- list(wts = p, lam = lambda, logelr = cr_test_score(p, ct, gamma))
+    expected.deriv <- -sum(ct) * c(sum(h.first * dp), sum(h.second * dp^2 / w))
+    list(exitcode = fit$exitcode, fit = fit[names(expected)], expected = expected,
+         deriv = fit$deriv, expected.deriv = expected.deriv)
+  })
+  expect_identical(vapply(cases, `[[`, 0L, "exitcode"), rep(0L, length(powers)))
+  expect_equal(lapply(cases, `[[`, "fit"), lapply(cases, `[[`, "expected"), tolerance = 1e-9)
+  expect_equal(lapply(cases, `[[`, "deriv"), lapply(cases, `[[`, "expected.deriv"), tolerance = 1e-8)
 })
 
 
@@ -52,70 +53,86 @@ test_that("CR agrees with a three-point primal fit and handles zero masses", {
   p <- primal.p(uniroot(primal.deriv, c(mu / 2 + 1e-10, (1 + mu) / 3 - 1e-10), tol = 1e-14)$root)
   z <- setNames(c(-1, 0, 2, 99), letters[1:4])
   fit <- CR(z, mu = mu, ct = c(ct, 0), gamma = gamma, return.weights = TRUE)
-  expect_identical(fit$exitcode, 0L)
-  expect_equal(fit$wts, setNames(c(p, 0), names(z)), tolerance = 1e-9)
-  expect_equal(sum(fit$wts * z), mu, tolerance = 1e-9)
-  expect_equal(fit$logelr, cr_test_score(p, ct, gamma), tolerance = 1e-9)
+  expect_equal(c(fit[c("exitcode", "wts", "logelr")], list(achieved.mean = sum(fit$wts * z))),
+               list(exitcode = 0L, wts = setNames(c(p, 0), names(z)), logelr = cr_test_score(p, ct, gamma),
+                    achieved.mean = mu), tolerance = 1e-9)
 
   # At gamma > 0 the derivative into the feasible simplex can be positive at p[3] = 0.
   z <- c(-1, 1, 10)
   ct <- c(1, 3, 6)
   p <- c(0.5, 0.5, 0)
-  for (gamma in c(0.5, 2)) {
+  clipped <- lapply(c(0.5, 2), function(gamma) {
     h.first <- ((p * sum(ct) / ct)^gamma - 1) / gamma
-    expect_gt(sum(c(4.5, -5.5, 1) * h.first), 0)
     fit <- CR(z, ct = ct, gamma = gamma, return.weights = TRUE)
-    expect_identical(fit$exitcode, 0L)
-    expect_equal(fit$wts, p, tolerance = 1e-9)
-    expect_equal(fit$wts[3], 0, tolerance = 0)
-    expect_equal(fit$logelr, cr_test_score(p, ct, gamma), tolerance = 1e-9)
-  }
+    expected <- list(exitcode = 0L, wts = p, logelr = cr_test_score(p, ct, gamma))
+    list(fit = fit[names(expected)], expected = expected, boundary.deriv = sum(c(4.5, -5.5, 1) * h.first))
+  })
+  expect_true(all(vapply(clipped, `[[`, 0, "boundary.deriv") > 0))
+  expect_equal(lapply(clipped, `[[`, "fit"), lapply(clipped, `[[`, "expected"), tolerance = 1e-9)
 
   # On a coordinate hull face, feasibility confines every fitted mass to the face.
   gamma <- 0.6
   fit <- CR(c(0, 1, 2), gamma = gamma, return.weights = TRUE)
-  expect_identical(fit$exitcode, 0L)
-  expect_equal(fit$wts, c(1, 0, 0), tolerance = 0)
-  expect_lte(max(1 + gamma * fit$lam * c(1, 2)), 0)
-  expect_equal(fit$logelr, cr_test_score(c(1, 0, 0), rep(1, 3), gamma), tolerance = 1e-9)
+  expect_identical(c(vapply(clipped, function(x) x$fit$wts[3], 0), fit$wts[2:3]), rep(0, 4))
+  expect_equal(c(fit[c("exitcode", "wts", "logelr")], list(clipped = all(1 + gamma * fit$lam * c(1, 2) <= 0))),
+               list(exitcode = 0L, wts = c(1, 0, 0), logelr = cr_test_score(c(1, 0, 0), rep(1, 3), gamma),
+                    clipped = TRUE), tolerance = 1e-9)
 
   # A ray crossing an oblique hull face has no two-sided derivative.
   z <- rbind(c(0, -1), c(0, 1), c(1, -1), c(1, 1))
   rotation <- matrix(c(1, -1, 1, 1), 2)
   fit <- CR(z %*% rotation, mu = drop(c(0, 0.2) %*% rotation), gamma = gamma,
             return.weights = TRUE, deriv = TRUE)
-  expect_identical(fit$exitcode, 0L)
-  expect_equal(fit$wts, c(0.4, 0.6, 0, 0), tolerance = 1e-9)
-  expect_equal(fit$deriv, rep(NA_real_, 2))
+  expect_equal(fit[c("exitcode", "wts", "deriv")],
+               list(exitcode = 0L, wts = c(0.4, 0.6, 0, 0), deriv = rep(NA_real_, 2)), tolerance = 1e-9)
 })
 
 
 test_that("CR delegates the special powers to the established estimators", {
   z <- c(-1, 1, 10)
   ct <- c(1, 3, 6)
-  expect_equal(CR(z, ct = ct, return.weights = TRUE),
-               EL(z, ct = ct, return.weights = TRUE))
-  expect_equal(CR(z, ct = ct, gamma = -1, type = "EL1", itermax = 80, return.weights = TRUE),
-               EL(z, ct = ct, type = "EL1", itermax = 80, return.weights = TRUE))
-  expect_equal(CR(z, ct = ct, gamma = -0.5, return.weights = TRUE),
-               HD(z, ct = ct, return.weights = TRUE))
-  expect_equal(CR(z, ct = ct, gamma = 0, return.weights = TRUE),
-               ET(z, ct = ct, return.weights = TRUE))
-  direct.hd <- HD(z, ct = ct, return.weights = TRUE)
-  routed.hd <- EL(z, ct = ct, type = "HD", return.weights = TRUE)
-  expect_equal(routed.hd[names(direct.hd)], direct.hd)
-  expect_identical(attr(routed.hd, "method"), "HD")
-  direct.adjusted <- EL(z, ct = ct, chull.fail = "adjusted")
-  routed.adjusted <- EL(z, ct = ct, type = "CR", gamma = -1, chull.fail = "adjusted")
-  expect_equal(routed.adjusted[names(direct.adjusted)], direct.adjusted[names(direct.adjusted)])
-  expect_equal(attr(routed.adjusted, "point1"), attr(direct.adjusted, "point1"))
+  hd <- HD(z, ct = ct, return.weights = TRUE)
+  expect_equal(list(default = CR(z, ct = ct, return.weights = TRUE),
+                    EL1 = CR(z, ct = ct, gamma = -1, type = "EL1", itermax = 80, return.weights = TRUE),
+                    HD = CR(z, ct = ct, gamma = -0.5, return.weights = TRUE),
+                    ET = CR(z, ct = ct, gamma = 0, return.weights = TRUE)),
+               list(default = EL(z, ct = ct, return.weights = TRUE),
+                    EL1 = EL(z, ct = ct, type = "EL1", itermax = 80, return.weights = TRUE),
+                    HD = hd, ET = ET(z, ct = ct, return.weights = TRUE)))
 
   # The quadratic delegation retains signed probabilities and honours explicit variance weights.
   quadratic <- CR(z, ct = ct, gamma = 1, return.weights = TRUE)
-  expect_equal(quadratic, EuL(z, ct = ct, vt = ct, return.weights = TRUE))
-  expect_lt(quadratic$wts[3], 0)
-  expect_equal(CR(z, ct = ct, gamma = 1, vt = NULL, return.weights = TRUE),
-               EuL(z, ct = ct, return.weights = TRUE))
+  expect_equal(list(default = quadratic, signed = unname(quadratic$wts[3] < 0),
+                    explicit = CR(z, ct = ct, gamma = 1, vt = NULL, return.weights = TRUE)),
+               list(default = EuL(z, ct = ct, vt = ct, return.weights = TRUE), signed = TRUE,
+                    explicit = EuL(z, ct = ct, return.weights = TRUE)))
+
+  # The family dispatcher preserves the selected method alongside the backend result.
+  global <- CR(z, ct = ct, gamma = 0.6, return.weights = TRUE)
+  routed.hd <- GEL(z, ct = ct, type = "HD", return.weights = TRUE)
+  routed.cr <- GEL(z, ct = ct, type = "CR", gamma = 0.6, return.weights = TRUE)
+  expect_equal(list(HD = routed.hd[names(hd)], CR = routed.cr[names(global)],
+                    methods = c(attr(routed.hd, "method"), attr(routed.cr, "method"))),
+               list(HD = hd, CR = global, methods = c("HD", "CR")))
+})
+
+
+test_that("GEL applies the adjustment before routing a CR fit", {
+  z <- c(-1, 1, 10)
+  ct <- c(1, 3, 6)
+  direct <- GEL(z, ct = ct, chull.fail = "adjusted", return.weights = TRUE)
+  special <- GEL(z, ct = ct, type = "CR", gamma = -1, chull.fail = "adjusted", return.weights = TRUE)
+  expect_equal(list(fit = special[names(direct)], point = attr(special, "point1"), method = attr(special, "method")),
+               list(fit = direct[names(direct)], point = attr(direct, "point1"), method = "CR"))
+  expect_error(CR(z, ct = ct, gamma = 0.6, chull.fail = "adjusted"), "Unused CR arguments")
+
+  # The extra observation enters the fit even when the original target lies outside the hull.
+  mu <- 12
+  point <- mu - max(1, log(sum(ct)) / 2) * (sum(ct * z) / sum(ct) - mu)
+  manual <- CR(c(z, point), mu = mu, ct = c(ct, 1), gamma = 0.6, return.weights = TRUE)
+  routed <- GEL(z, mu = mu, ct = ct, type = "CR", gamma = 0.6, chull.fail = "adjusted", return.weights = TRUE)
+  expect_equal(list(fit = routed[names(manual)], point = attr(routed, "point1"), total = attr(routed, "total.count")),
+               list(fit = manual, point = point, total = sum(ct) + 1))
 })
 
 
@@ -142,10 +159,15 @@ test_that("conditional CR profiles compact multivariate moment rows", {
                sel.weights = compact, offset = offset,
                attach.attributes = c("ELRs", "exitcode", "probabilities"))
   fit <- do.call(smoothEmplik, args)
-  expect_equal(attr(fit, "exitcode"), rep(0L, nrow(w)))
-  expect_equal(attr(fit, "ELRs"), vapply(fits, function(x) x$logelr, 0))
-  expect_equal(attr(fit, "probabilities"), lapply(fits, function(x) x$wts))
-  expect_equal(do.call(SEL, args), fit)
+  exact.rows <- vapply(fits, `[[`, 0, "logelr")
+  expect_equal(list(total = as.numeric(fit), rows = attr(fit, "ELRs"), probabilities = attr(fit, "probabilities"),
+                    exitcode = attr(fit, "exitcode")),
+               list(total = sum(exact.rows), rows = exact.rows, probabilities = lapply(fits, `[[`, "wts"),
+                    exitcode = rep(0L, nrow(w))))
+  dense.args <- args
+  dense.args$sel.weights <- w
+  expect_equal(list(alias = do.call(SEL, args), dense = attr(do.call(smoothEmplik, dense.args), "ELRs")),
+               list(alias = fit, dense = exact.rows))
 
   # Smith's local GEL criterion uses the centred dual objective evaluated in each row.
   manual.gel <- vapply(seq_along(compact), function(i) {
@@ -156,26 +178,21 @@ test_that("conditional CR profiles compact multivariate moment rows", {
   args$criterion <- "gel"
   args$weight.control <- list(renormalise = FALSE, tolerance = 0, truncate.to = 0)
   gel <- do.call(smoothEmplik, args)
-  expect_equal(attr(gel, "ELRs"), manual.gel, tolerance = 1e-9)
-  expect_equal(as.numeric(gel), sum(manual.gel), tolerance = 1e-9)
-  expect_equal(attr(gel, "probabilities"), attr(fit, "probabilities"), tolerance = 1e-9)
+  expect_equal(list(rows = attr(gel, "ELRs"), total = as.numeric(gel), probabilities = attr(gel, "probabilities")),
+               list(rows = manual.gel, total = sum(manual.gel), probabilities = attr(fit, "probabilities")),
+               tolerance = 1e-9)
 
   # EL has coincident criteria. For ET the centred dual is expm1 of the per-unit log score.
-  for (power in c(-1, 0)) {
+  limits <- lapply(c(-1, 0), function(power) {
     args$gamma <- power
     args$criterion <- "discrepancy"
     local.d <- attr(do.call(smoothEmplik, args), "ELRs")
     args$criterion <- "gel"
     local.g <- attr(do.call(smoothEmplik, args), "ELRs")
     totals <- rowSums(w)
-    expect_equal(local.g, if (power == -1) local.d else totals * expm1(local.d / totals),
-                 tolerance = 1e-9)
-  }
-
-  global <- CR(g, ct = w[2, ], gamma = gamma, return.weights = TRUE)
-  routed <- EL(g, ct = w[2, ], type = "CR", gamma = gamma, return.weights = TRUE)
-  expect_equal(routed[names(global)], global)
-  expect_identical(attr(routed, "method"), "CR")
+    list(observed = local.g, expected = if (power == -1) local.d else totals * expm1(local.d / totals))
+  })
+  expect_equal(lapply(limits, `[[`, "observed"), lapply(limits, `[[`, "expected"), tolerance = 1e-9)
 })
 
 

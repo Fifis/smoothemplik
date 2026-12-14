@@ -11,8 +11,7 @@ CR(
   gamma = -1,
   return.weights = FALSE,
   verbose = FALSE,
-  ...,
-  chull.fail = "none"
+  ...
 )
 }
 \arguments{
@@ -36,8 +35,6 @@ Default is memory-saving (\code{FALSE}).}
 \code{type = "EL1"} selects the multivariate EL solver for a scalar
 moment, and \code{vt} overrides the variance weights of \code{\link[=EuL]{EuL()}}. For
 other powers, the numerical controls are those documented in \code{\link[=HD]{HD()}}.}
-
-\item{chull.fail}{Convex-hull adjustment passed to \code{\link[=EL]{EL()}} at \code{gamma = -1}.}
 }
 \value{
 A list in the format of the selected solver. General powers use
@@ -67,5 +64,5 @@ of weights agree for the one-weight Cressie--Read problem. An explicit
 \code{vt} is passed through to \code{\link[=EuL]{EuL()}}.
 }
 \seealso{
-\code{\link[=EL]{EL()}}, \code{\link[=smoothEmplik]{smoothEmplik()}}
+\code{\link[=EL]{EL()}}, \code{\link[=GEL]{GEL()}}, \code{\link[=smoothEmplik]{smoothEmplik()}}
 }

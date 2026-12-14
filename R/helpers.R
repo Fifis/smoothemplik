@@ -338,6 +338,15 @@ processWeights <- function(ct, n, verbose = FALSE, renormalise = FALSE,
   return(list(ct = ct, nonz = nonz))
 }
 
+# GEL dispatches with counts already prepared. Direct solver calls validate and process
+# their own counts. This private token keeps the public weight controls unchanged.
+gelPreparedCounts <- new.env(parent = emptyenv())
+
+gelSolverWeights <- function(ct, n, verbose, control) {
+  if (identical(control, gelPreparedCounts)) return(list(ct = ct, nonz = which(ct != 0)))
+  do.call(processWeights, c(list(ct = ct, n = n, verbose = verbose), control))
+}
+
 # Check only strict separations in the retained support. Equality can be a valid moment
 # restriction on a lower-dimensional affine hull, so leave it to the original solver.
 outsideMomentBox <- function(z, mu, ct) {

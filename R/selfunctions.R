@@ -12,16 +12,18 @@
 #'   it searches for the Lagrange multiplier directly and has nice fail-safe options
 #'   for convex hull failure. Use \code{"ET"}, \code{"HD"}, or \code{"CR"} for
 #'   exponential tilting, Hellinger distance, or general Cressie--Read likelihood.
-#' @param gamma Power passed to \code{\link[=CR]{CR()}} when \code{type = "CR"}. For other types,
-#'   an explicitly supplied \code{gamma} is passed to the moment function.
+#' @param gamma Power passed to \code{\link[=CR]{CR()}} when \code{type = "CR"}.
+#'   With extrapolation, \code{"EL"}, \code{"ET"}, and \code{"HD"} also stand for
+#'   their powers. For other types, an explicitly supplied \code{gamma} is passed to the moment function.
 #' @param criterion Score to aggregate for \code{type = "CR"}. The default
 #'   \code{"discrepancy"} uses the exact local Cressie--Read discrepancy.
 #'   \code{"gel"} uses the centred local GEL criterion. For other types,
 #'   an explicitly supplied \code{criterion} is passed to the moment function.
 #' @param sel.weights Either a matrix with valid kernel smoothing weights with rows adding up to 1,
 #'   or a function that computes the kernel weights based on the \code{data} argument passed to \code{...}.
-#' @param weight.control Passed to [EL()].
-#' @param chull.fail Passed to [EL()].
+#' @param weight.control Passed to \code{\link[=GEL]{GEL()}}.
+#' @param chull.fail Passed to \code{\link[=GEL]{GEL()}}.
+#' @param exgel.control Splice controls passed to \code{\link[=GEL]{GEL()}} for Taylor or Wald extrapolation.
 #' @param kernel.args A list of arguments passed to \code{kernelWeights()} if
 #'   \code{sel.weights} is a function.
 #' @param minus If TRUE, returns SEL times -1 (for optimisation via minimisation).
@@ -56,7 +58,9 @@
 #' when the scores are summed. The function returns \eqn{-\sum_i N_iD_i}
 #' by default or \eqn{-\sum_i N_iQ_i} with \code{criterion = "gel"}, where
 #' \eqn{N_i} is the total processed count for the row (one by default).
-#' \code{SEL()} is an alias for \code{smoothEmplik()}.
+#' Taylor and Wald extrapolation continue the selected criterion before the
+#' row scores are summed. In this mode, fitted probabilities and optimiser
+#' diagnostics are unavailable. \code{SEL()} is an alias for \code{smoothEmplik()}.
 #'
 #' @references
 #' Smith, R. J. (2007a). Efficient information theoretic inference for conditional
@@ -107,8 +111,6 @@
 #' # unmodified EL ratio for the test of equality to 0 is -Inf
 #' if (FALSE) {
 #' SEL(c(0, 0))
-#' SEL(c(0, 0), chull.fail = "taylor")
-#' SEL(c(0, 0), chull.fail = "wald")
 #' SEL(c(0, 0), chull.fail = "adjusted")
 #' SEL(c(0, 0), chull.fail = "adjusted2")
 #' SEL(c(0, 0), chull.fail = "balanced")
@@ -119,10 +121,7 @@
 #' # It yields an appalling estimator
 #' w <- kernelWeights(x, PIT = TRUE, bw = 0.15, kernel = "epanechnikov")
 #' w <- w / rowSums(w)
-#' # The first option is faster but it may sometimes fails
-#' b.SELt <- optim(c(0, 0), SEL, chull.fail = "taylor",
-#'                 method = "BFGS", control = ctl)
-#' b.SELw <- optim(c(0, 0), SEL, chull.fail = "wald",
+#' b.SELa <- optim(c(0, 0), SEL, chull.fail = "adjusted",
 #'                 method = "BFGS", control = ctl)
 #' }
 #' w <- kernelWeights(x, PIT = TRUE, bw = 0.15, kernel = "epanechnikov")
@@ -133,7 +132,7 @@
 #' b1grid <- seq(-1.5, 4.5, length.out = 51)
 #' bgrid <- as.matrix(expand.grid(b0grid, b1grid))
 #' fi <- function(i) smoothEmplik(rho, bgrid[i, ], sel.weights = w, type = "EL0",
-#'                   EL.args = list(chull.fail = "taylor"))
+#'                   chull.fail = "adjusted")
 #' ncores <- max(floor(parallel::detectCores()/2 - 1), 1)
 #' chk <- Sys.getenv("_R_CHECK_LIMIT_CORES_", "")  # Limit to 2 cores for CRAN checks
 #' if (nzchar(chk) && chk == "TRUE") ncores <- min(ncores, 2L)
@@ -167,7 +166,7 @@
 #' par(oldpar)
 #' }
 smoothEmplik <- function(rho, theta, data, sel.weights = NULL,
-                         type = c("auto", "EL0", "EL1", "EuL", "ET", "HD", "CR"),
+                         type = c("auto", "EL0", "EL1", "EuL", "ET", "HD", "CR", "QEL"),
                          chull.fail = c("none", "taylor", "wald", "adjusted", "adjusted2", "balanced"),
                          kernel.args = list(bw = NULL, kernel = "epanechnikov", order = 2, PIT = TRUE, sparse = TRUE),
                          weight.control = list(renormalise = TRUE, tolerance = 0, truncate.to = 0),
@@ -175,14 +174,17 @@ smoothEmplik <- function(rho, theta, data, sel.weights = NULL,
                          cores = 1, chunks = NULL, sparse = FALSE, verbose = FALSE,
                          bad.value = -Inf,
                          attach.attributes = c("none", "all", "ELRs", "residuals", "lam", "nabla", "exitcode", "probabilities"),
-                         ..., gamma = -1, criterion = c("discrepancy", "gel")
+                         ..., gamma = -1, criterion = c("discrepancy", "gel"), exgel.control = list()
 ) {
   type       <- match.arg(type)
   chull.fail <- match.arg(chull.fail)
+  extrapolate <- chull.fail %in% c("taylor", "wald")
+  if (type == "CR") {
+    if (extrapolate) gamma <- exgelGamma(gamma) else validateCRGamma(gamma)
+  }
+  checkGELAdjustment(chull.fail, type == "EuL" || (type == "CR" && gamma == 1))
   # Reserve the new controls for CR while preserving existing moment-function arguments.
   if (type == "CR") {
-    if (!is.numeric(gamma) || is.complex(gamma) || length(gamma) != 1L || !is.finite(gamma))
-      stop("gamma must be a finite numeric scalar.")
     criterion <- match.arg(criterion)
     rho.series <- rho(theta, data, ...)
   } else {
@@ -242,6 +244,14 @@ smoothEmplik <- function(rho, theta, data, sel.weights = NULL,
   # Use the same inner arguments for dense and indexed weight rows.
   inner.args <- list(type = type, chull.fail = chull.fail, weight.control = weight.control, return.weights = attach.probs)
   if (type == "CR") inner.args$gamma <- gamma
+  if (extrapolate) {
+    inner.args$exgel.control <- exgel.control
+    # Transform the exact profile before the splice is chosen. A continued
+    # discrepancy can leave the domain of the local GEL transformation.
+    if (criterion == "gel" && gamma != -1) {
+      inner.args$.score.transform <- function(fit, total) crLocalGELFit(fit, gamma, total)
+    }
+  }
 
   eval_one <- function(wrow) {
     # Subset whole observations for compact rows, retaining all moment columns.
@@ -256,16 +266,13 @@ smoothEmplik <- function(rho, theta, data, sel.weights = NULL,
 
     if (criterion == "gel" && any(counts < 0, na.rm = TRUE))
       stop("Local GEL requires non-negative reference weights.", call. = FALSE)
-    res <- do.call(EL, c(list(z = zi, ct = counts), inner.args))
+    res <- do.call(GEL, c(list(z = zi, ct = counts), inner.args))
 
     # Convert the fitted row before summing it. Smith's GEL score and the exact
     # discrepancy share a row optimiser, but their nonlinear transformation
     # does not commute with the outer sum.
-    if (criterion == "gel" && gamma != -1 && is.finite(res$logelr)) {
-      total <- if (isTRUE(weight.control$renormalise)) 1 else {
-        processed <- do.call(processWeights, c(list(ct = counts, n = length(counts)), weight.control))
-        sum(processed$ct)
-      }
+    if (!extrapolate && criterion == "gel" && gamma != -1 && is.finite(res$logelr)) {
+      total <- attr(res, "total.count", exact = TRUE)
       res$logelr <- crLocalGELScore(res$logelr, gamma, total)
     }
     res
@@ -360,6 +367,31 @@ crLocalGELScore <- function(logelr, gamma, total) {
     -log1p(max(-1, delta)) / gamma
   }
   total * (expm1(log.mass) / power)
+}
+
+
+crLocalGELFit <- function(fit, gamma, total) {
+  score <- fit$logelr
+  if (!is.finite(score)) return(fit)
+  discrepancy <- max(0, -score / total)
+  power <- gamma + 1
+  delta <- (gamma * discrepancy) * power
+  if (delta <= -1) {
+    fit$logelr <- -Inf
+    return(fit)
+  }
+  fit$logelr <- crLocalGELScore(score, gamma, total)
+
+  # Differentiate the local criterion with respect to the exact log-ratio,
+  # then apply the chain rule along the extrapolation ray.
+  if (length(fit$deriv) == 2L) {
+    log.base <- if (is.infinite(delta)) log(abs(gamma)) + log(abs(power)) + log(discrepancy) else log1p(delta)
+    log.slope <- if (delta == 0) -power^2 * discrepancy else -(power / gamma) * log.base
+    first <- exp(log.slope)
+    second <- exp(log.slope - log.base) * power^2 / total
+    fit$deriv <- c(first * fit$deriv[1L], first * fit$deriv[2L] + second * fit$deriv[1L]^2)
+  }
+  fit
 }
 
 

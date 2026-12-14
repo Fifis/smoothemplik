@@ -10,7 +10,7 @@ smoothEmplik(
   theta,
   data,
   sel.weights = NULL,
-  type = c("auto", "EL0", "EL1", "EuL", "ET", "HD", "CR"),
+  type = c("auto", "EL0", "EL1", "EuL", "ET", "HD", "CR", "QEL"),
   chull.fail = c("none", "taylor", "wald", "adjusted", "adjusted2", "balanced"),
   kernel.args = list(bw = NULL, kernel = "epanechnikov", order = 2, PIT = TRUE, sparse =
     TRUE),
@@ -25,7 +25,8 @@ smoothEmplik(
     "probabilities"),
   ...,
   gamma = -1,
-  criterion = c("discrepancy", "gel")
+  criterion = c("discrepancy", "gel"),
+  exgel.control = list()
 )
 
 SEL(
@@ -33,7 +34,7 @@ SEL(
   theta,
   data,
   sel.weights = NULL,
-  type = c("auto", "EL0", "EL1", "EuL", "ET", "HD", "CR"),
+  type = c("auto", "EL0", "EL1", "EuL", "ET", "HD", "CR", "QEL"),
   chull.fail = c("none", "taylor", "wald", "adjusted", "adjusted2", "balanced"),
   kernel.args = list(bw = NULL, kernel = "epanechnikov", order = 2, PIT = TRUE, sparse =
     TRUE),
@@ -48,7 +49,8 @@ SEL(
     "probabilities"),
   ...,
   gamma = -1,
-  criterion = c("discrepancy", "gel")
+  criterion = c("discrepancy", "gel"),
+  exgel.control = list()
 )
 }
 \arguments{
@@ -69,12 +71,12 @@ it searches for the Lagrange multiplier directly and has nice fail-safe options
 for convex hull failure. Use \code{"ET"}, \code{"HD"}, or \code{"CR"} for
 exponential tilting, Hellinger distance, or general Cressie--Read likelihood.}
 
-\item{chull.fail}{Passed to \code{\link[=EL]{EL()}}.}
+\item{chull.fail}{Passed to \code{\link[=GEL]{GEL()}}.}
 
 \item{kernel.args}{A list of arguments passed to \code{kernelWeights()} if
 \code{sel.weights} is a function.}
 
-\item{weight.control}{Passed to \code{\link[=EL]{EL()}}.}
+\item{weight.control}{Passed to \code{\link[=GEL]{GEL()}}.}
 
 \item{minus}{If TRUE, returns SEL times -1 (for optimisation via minimisation).}
 
@@ -104,13 +106,16 @@ otherwise, attaches certain attributes for diagnostics:
 
 \item{...}{Passed to \code{rho}.}
 
-\item{gamma}{Power passed to \code{\link[=CR]{CR()}} when \code{type = "CR"}. For other types,
-an explicitly supplied \code{gamma} is passed to the moment function.}
+\item{gamma}{Power passed to \code{\link[=CR]{CR()}} when \code{type = "CR"}.
+With extrapolation, \code{"EL"}, \code{"ET"}, and \code{"HD"} also stand for
+their powers. For other types, an explicitly supplied \code{gamma} is passed to the moment function.}
 
 \item{criterion}{Score to aggregate for \code{type = "CR"}. The default
 \code{"discrepancy"} uses the exact local Cressie--Read discrepancy.
 \code{"gel"} uses the centred local GEL criterion. For other types,
 an explicitly supplied \code{criterion} is passed to the moment function.}
+
+\item{exgel.control}{Splice controls passed to \code{\link[=GEL]{GEL()}} for Taylor or Wald extrapolation.}
 }
 \value{
 A scalar with the SEL value and, if requested, attributes containing the diagnostic information attached to it.
@@ -129,7 +134,9 @@ probabilities. Their nonlinear relation can change the outer estimate
 when the scores are summed. The function returns \eqn{-\sum_i N_iD_i}
 by default or \eqn{-\sum_i N_iQ_i} with \code{criterion = "gel"}, where
 \eqn{N_i} is the total processed count for the row (one by default).
-\code{SEL()} is an alias for \code{smoothEmplik()}.
+Taylor and Wald extrapolation continue the selected criterion before the
+row scores are summed. In this mode, fitted probabilities and optimiser
+diagnostics are unavailable. \code{SEL()} is an alias for \code{smoothEmplik()}.
 }
 \examples{
 set.seed(1)
@@ -168,8 +175,6 @@ cbind(SEL = b.SEL$par, SEuL = b.SEuL$par)
 # unmodified EL ratio for the test of equality to 0 is -Inf
 if (FALSE) {
 SEL(c(0, 0))
-SEL(c(0, 0), chull.fail = "taylor")
-SEL(c(0, 0), chull.fail = "wald")
 SEL(c(0, 0), chull.fail = "adjusted")
 SEL(c(0, 0), chull.fail = "adjusted2")
 SEL(c(0, 0), chull.fail = "balanced")
@@ -180,10 +185,7 @@ SEL(c(0, 0), chull.fail = "balanced")
 # It yields an appalling estimator
 w <- kernelWeights(x, PIT = TRUE, bw = 0.15, kernel = "epanechnikov")
 w <- w / rowSums(w)
-# The first option is faster but it may sometimes fails
-b.SELt <- optim(c(0, 0), SEL, chull.fail = "taylor",
-                method = "BFGS", control = ctl)
-b.SELw <- optim(c(0, 0), SEL, chull.fail = "wald",
+b.SELa <- optim(c(0, 0), SEL, chull.fail = "adjusted",
                 method = "BFGS", control = ctl)
 }
 w <- kernelWeights(x, PIT = TRUE, bw = 0.15, kernel = "epanechnikov")
@@ -194,7 +196,7 @@ b0grid <- seq(-1.5, 7, length.out = 51)
 b1grid <- seq(-1.5, 4.5, length.out = 51)
 bgrid <- as.matrix(expand.grid(b0grid, b1grid))
 fi <- function(i) smoothEmplik(rho, bgrid[i, ], sel.weights = w, type = "EL0",
-                  EL.args = list(chull.fail = "taylor"))
+                  chull.fail = "adjusted")
 ncores <- max(floor(parallel::detectCores()/2 - 1), 1)
 chk <- Sys.getenv("_R_CHECK_LIMIT_CORES_", "")  # Limit to 2 cores for CRAN checks
 if (nzchar(chk) && chk == "TRUE") ncores <- min(ncores, 2L)
