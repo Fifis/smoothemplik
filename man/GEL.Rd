@@ -23,13 +23,14 @@ GEL(
 
 \item{ct}{Numeric count variable with non-negative values that indicates the multiplicity of observations.}
 
-\item{mu}{Hypothesised mean, default \code{(0 ... 0)} in \eqn{R^{\mathrm{ncol}(z)}}{R^ncol(z)}.}
+\item{mu}{Hypothesised mean, default \verb{(0 ... 0)} in \eqn{R^{\mathrm{ncol}(z)}}{R^ncol(z)}.}
 
 \item{shift}{The value to add in the denominator (useful in case there are extra
 Lagrange multipliers): \eqn{1 + \lambda'Z + shift}{1 + lambda'Z + shift}.}
 
 \item{type}{Estimator. \code{"auto"} chooses \code{\link[=EL0]{EL0()}} for a scalar moment
-and \code{\link[=EL1]{EL1()}} for vector moments. The other choices select a named estimator.}
+and \code{\link[=EL1]{EL1()}} for vector moments. The other choices select a named estimator:
+\code{"EL0"}, \code{"EL1"}, \code{"EuL"}, \code{"ET"}, \code{"HD"}, \code{"CR"}, or \code{"QEL"}.}
 
 \item{chull.fail}{Convex-hull treatment. \code{"none"} uses the original
 score. \code{"taylor"} and \code{"wald"} continue it with
@@ -46,9 +47,9 @@ Default is memory-saving (\code{FALSE}).}
 
 \item{verbose}{Logical: print output diagnostics?}
 
-\item{...}{Named arguments passed to the selected estimator. Supply
-\code{gamma} for \code{type = "CR"}. For extrapolation, estimator names
-\code{"EL"}, \code{"ET"}, and \code{"HD"} also stand for their powers.}
+\item{...}{Named arguments passed to the selected estimator.
+For \code{type = "CR"}, supply the power as \code{gamma}. With extrapolation,
+\code{gamma} also accepts \code{"EL"}, \code{"ET"}, and \code{"HD"} as aliases for their usual powers.}
 
 \item{weight.control}{List of arguments passed to \code{\link[=processWeights]{processWeights()}}.}
 
@@ -69,8 +70,8 @@ Selects a mean estimator from the GEL family and optionally extrapolates
 the score or augments the sample to address a convex-hull failure.
 }
 \details{
-Euclidean likelihood, including \code{type = "CR", gamma = 1}, does
-not accept convex-hull adjustments or extrapolation.
+Euclidean likelihood, including \verb{type = "CR", gamma = 1}, does
+not accept convex-hull adjustments or extrapolation because they are unnecessary.
 
 The Bartlett calibration in \code{"adjusted2"} is derived for ordinary
 empirical likelihood. For other estimators the pseudo-points provide a

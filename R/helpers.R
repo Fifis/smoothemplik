@@ -6,14 +6,14 @@ dlog <- function(x, d = 0L) dlogCPP(x, d)
 #' @param x Numeric: a vector of points for which the logarithm is to be evaluated
 #' @param a Scalar: the point at which the polynomial approximation is computed
 #' @param k Non-negative integer: maximum polynomial order in the Taylor expansion
-#'   of the original function. \code{k = 0} returns a constant.
+#'   of the original function. `k = 0` returns a constant.
 #' @param d Non-negative integer: derivative order
 #'
 #' Note that this function returns the d-th derivative of the k-th-order Taylor expansion, not the
 #' k-th-order approximation of the d-th derivative. Therefore, the degree of the resulting polynomial
 #' is \eqn{d-k}{d-k}.
 #'
-#' @return The approximating Taylor polynomial around \code{a} of the order \code{d-k} evaluated at \code{x}.
+#' @return The approximating Taylor polynomial around `a` of the order `d-k` evaluated at `x`.
 #' @export
 #'
 #' @examples
@@ -42,14 +42,14 @@ tlog <- function(x, a = as.numeric(c(1.0)), k = 4L, d = 0L) tlogCPP(x, a, k, d)
 #' @param abs.tol Absolute zero tolerance for generalised inverse via SVD.
 #'
 #' Newton steps for many empirical likelihoods are of least-squares type.
-#' Denote \eqn{x^+} to be the generalised inverse of \code{x}.
+#' Denote \eqn{x^+} to be the generalised inverse of `x`.
 #' If SVD algorithm failures are encountered, it sometimes helps to try
-#' \code{svd(t(x))} and translate back. First check to ensure that
-#' \code{x} does not contain \code{NaN}, or \code{Inf}, or \code{-Inf}.
+#' `svd(t(x))` and translate back. First check to ensure that
+#' `x` does not contain `NaN`, or `Inf`, or `-Inf`.
 #'
 #' The tolerances are used to check the closeness of singular values to zero. The values of the
-#' singular-value vector \code{d} that are less than
-#' \code{max(rel.tol * max(d), abs.tol)} are set to zero.
+#' singular-value vector `d` that are less than
+#' `max(rel.tol * max(d), abs.tol)` are set to zero.
 #'
 #' @return A vector of coefficients.
 #' @export
@@ -67,18 +67,18 @@ svdlm <- function(x, y, rel.tol = 1e-9, abs.tol = 1e-100) {
 #' Modified logarithm with derivatives
 #'
 #' @param x Numeric vector for which approximated logarithm is to be computed.
-#' @param order Positive integer: Taylor approximation order. If \code{NA}, returns \code{log(x)} or its derivative.
-#' @param lower Lower threshold below which approximation starts; can be a scalar of a vector of the same length as \code{x}.
-#' @param upper Upper threshold above which approximation starts; can be a scalar of a vector of the same length as \code{x}.
+#' @param order Positive integer: Taylor approximation order. If `NA`, returns `log(x)` or its derivative.
+#' @param lower Lower threshold below which approximation starts; can be a scalar of a vector of the same length as `x`.
+#' @param upper Upper threshold above which approximation starts; can be a scalar of a vector of the same length as `x`.
 #' @param der Non-negative integer: 0 yields the function, 1 and higher yields derivatives
 #'
 #' @details
 #' Provides a family of alternatives to -log() and derivative thereof in order to attain self-concordance and
 #' computes the modified negative logarithm and its first derivatives.
-#' For lower <= x <= upper, returns just the logarithm. For x < lower and x > upper, returns the Taylor approximation of the given \code{order}.
+#' For lower <= x <= upper, returns just the logarithm. For x < lower and x > upper, returns the Taylor approximation of the given `order`.
 #' 4th order is the lowest that gives self concordance.
 #'
-#' @return A numeric matrix with \code{(order+1)} columns containing the values of the modified log and its derivatives.
+#' @return A numeric matrix with `(order+1)` columns containing the values of the modified log and its derivatives.
 #' @export
 #'
 #' @examples
@@ -131,10 +131,10 @@ getParabola <- function(x, f, fp, fpp) getParabolaCPP(x, f, fp, fpp)
 #'
 #' @param fn A function that returns a list: f, f', f''.
 #' If the function takes vector arguments, the dimensions of the list components must
-#' be 1, \code{dim X}, \code{(dim X) x (dim X)}. The function must be (must be twice continuously
+#' be 1, `dim X`, `(dim X) x (dim X)`. The function must be (must be twice continuously
 #' differentiable at x)
 #' @param par Numeric vector: starting point.
-#' @param thresh A small scalar: stop when Newton decrement squared falls belowe \code{thresh}.
+#' @param thresh A small scalar: stop when Newton decrement squared falls belowe `thresh`.
 #' @param itermax Maximum iterations. Consider optimisation failed if the maximum is reached.
 #' @param alpha Back-tracking parameter strictly between 0 and 0.5: acceptance of a decrease in function value by alpha*f of the prediction.
 #' @param beta Back-tracking parameter strictly between 0 and 1: reduction of the step size until
@@ -185,27 +185,26 @@ dampedNewton <- function(fn, par, thresh  = 1e-30, itermax = 100,
 #' @param w Numeric vector of non-negative weights of the same length as `x`.
 #'   If `NULL` (default), equal weights are used.
 #' @param na.rm Logical: should `NA` values in `x` or `w` be removed?
-#' @param ... Further arguments passed to [`weighted.mean()`] (for compatibility).
+#' @param ... Further arguments passed to [`weighted.mean()`][stats::weighted.mean()] (for compatibility).
 #'
 #' @details
 #' The algorithm follows these steps:
-#' \enumerate{
-#'   \item Sort the data by `x` and accumulate the corresponding weights.
-#'   \item Identify the lower and upper cut-points that mark the central
-#'         share of the total weight.
-#'   \item Drop observations whose cumulative weight lies entirely
-#'         outside the cut-points and proportionally down-weight the two (at most)
-#'         remaining outermost observations.
-#'   \item Return the weighted mean of the retained mass.  If `trim == 0.5`,
-#'         only the 50% quantile remains, so the function returns the weighted median.
-#' }
+#'
+#' 1. Sort the data by `x` and accumulate the corresponding weights.
+#' 2. Identify the lower and upper cut-points that mark the central
+#'    share of the total weight.
+#' 3. Drop observations whose cumulative weight lies entirely
+#'    outside the cut-points and proportionally down-weight the two (at most)
+#'    remaining outermost observations.
+#' 4. Return the weighted mean of the retained mass.  If `trim == 0.5`,
+#'    only the 50% quantile remains, so the function returns the weighted median.
 #'
 #' @return A single numeric value: the trimmed weighted mean of `x`. Returns `NA_real_`
 #' if no non-`NA` observations remain after optional `na.rm` handling.
 #' @export
 #'
 #' @seealso
-#' [`mean()`] for the unweighted trimmed mean, [`weighted.mean()`] for the untrimmed weighted mean.
+#' [`mean()`][base::mean()] for the unweighted trimmed mean, [`weighted.mean()`][stats::weighted.mean()] for the untrimmed weighted mean.
 #'
 #' @examples
 #' set.seed(1)
@@ -269,14 +268,14 @@ trimmed.weighted.mean <- function(x, trim = 0, w = NULL, na.rm = FALSE, ...) {
 #'   become valid probabilities?
 #' @param allow.negative Logical: skip non-negativity check for weights?
 #' @param tolerance Weight tolerance for counts to improve numerical stability
-#'   (defaults to \code{sqrt(.Machine$double.eps)} times the maximum weight).
-#' @param truncate.to Counts under \code{tolerance} will be set to this value.
-#'   In most cases, setting this to \code{0} (default) or \code{tolerance}
+#'   (defaults to `sqrt(.Machine$double.eps)` times the maximum weight).
+#' @param truncate.to Counts under `tolerance` will be set to this value.
+#'   In most cases, setting this to `0` (default) or `tolerance`
 #'   is a viable solution for the near-zero-denominator problem. Important:
 #'   zero weights are not re-truncated to a non-zero floor!
 #'
 #' @details
-#' If `renormalise` is \code{FALSE}, then use the total sum of counts as the number of observations,
+#' If `renormalise` is `FALSE`, then use the total sum of counts as the number of observations,
 #'   like in vanilla empirical likelihood with observation multiplicity,
 #'   due to formula (2.9) in \insertCite{owen2001empirical}{smoothemplik},
 #'   otherwise re-normalises the counts to add up to 1 according to
@@ -285,6 +284,9 @@ trimmed.weighted.mean <- function(x, trim = 0, w = NULL, na.rm = FALSE, ...) {
 #'
 #' @return A list with two elements: `ct` contains the processed weights, and `nonz`
 #' the indices of non-zero weights.
+#'
+#' @references
+#' \insertAllCited{}
 #'
 #' @examples
 #' set.seed(1)

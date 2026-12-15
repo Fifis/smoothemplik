@@ -29,14 +29,14 @@ QEL(
 \arguments{
 \item{z}{A numeric vector or a matrix with one data vector per column.}
 
-\item{mu}{Hypothesised mean, default \code{(0 ... 0)} in \eqn{R^{\mathrm{ncol}(z)}}{R^ncol(z)}.}
+\item{mu}{Hypothesised mean, default \verb{(0 ... 0)} in \eqn{R^{\mathrm{ncol}(z)}}{R^ncol(z)}.}
 
 \item{ct}{Numeric count variable with non-negative values that indicates the multiplicity of observations.}
 
 \item{shift}{Not implemented; must be \code{NULL} or zero. (The additional multiplier
 \code{eta} returned by this function plays the role of the shift.)}
 
-\item{lambda.init}{Starting lambda, default \code{(0 ... 0)}. Improves speed and accuracy
+\item{lambda.init}{Starting lambda, default \verb{(0 ... 0)}. Improves speed and accuracy
 in sequential problems if supplied from the previous iteration.}
 
 \item{return.weights}{Logical: if \code{TRUE}, returns the empirical probabilities.
@@ -58,16 +58,16 @@ the hypothesised value.}
 \item{alpha}{Backtracking line search Armijo parameter: acceptance of a decrease in function value
 by \eqn{\alpha f}{ALPHA*f} of the prediction based on the linear extrapolation. Smaller makes acceptance easier.}
 
-\item{beta}{Backtracking step shrinkage factor in \code{[0, 1]}. 0.1 corresponds to a very crude search,
+\item{beta}{Backtracking step shrinkage factor in \verb{[0, 1]}. 0.1 corresponds to a very crude search,
 0.8 corresponds to a less crude search.}
 
 \item{backeps}{Backtrack threshold, a small slack added to Armijo RHS: the search can miss by this much.
 Accept if \eqn{f(x+tp) \le f(x)+\alpha t g'p + \mathrm{backeps}}{f(x+tp) <= f(x) + alpha\*t\*g'p + backeps}.
 Consider setting it to \code{1e-10} if backtracking seems to be failing due to round-off.}
 
-\item{gradtol}{Gradient tolerance: stop if \code{||g|| <= gradtol}.}
+\item{gradtol}{Gradient tolerance: stop if \verb{||g|| <= gradtol}.}
 
-\item{steptol}{Step tolerance: stop if the relative size is tiny: \code{||x2-x1||/max(1, ||x2||) < steptol}.}
+\item{steptol}{Step tolerance: stop if the relative size is tiny: \verb{||x2-x1||/max(1, ||x2||) < steptol}.}
 
 \item{ftol}{Function change tolerance: stop if the relative function-value change is less than \code{ftol}.}
 
@@ -75,21 +75,21 @@ Consider setting it to \code{1e-10} if backtracking seems to be failing due to r
 }
 \value{
 A list with the following values:
-\describe{
-\item{logelr}{Log of the quartic empirical likelihood ratio (equal to 0 if the hypothesised
-mean is equal to the count-weighted sample mean).}
-\item{lam}{Vector of Lagrange multipliers.}
-\item{eta}{Lagrange multiplier of the normalisation constraint (zero at the sample mean).}
-\item{wts}{Observation probabilities, possibly negative (vector of length n), if
-\code{return.weights = TRUE}; otherwise \code{NULL}.}
-\item{deriv}{Length-2 vector: directional first and second derivatives along the ray
-towards \code{mu} (if \code{deriv = TRUE}).}
-\item{exitcode}{Integer termination code: 0 indicates success,
+\itemize{
+\item \code{logelr} Log of the quartic empirical likelihood ratio (equal to 0 if the hypothesised
+mean is equal to the count-weighted sample mean).
+\item \code{lam} Vector of Lagrange multipliers.
+\item \code{eta} Lagrange multiplier of the normalisation constraint (zero at the sample mean).
+\item \code{wts} Observation probabilities, possibly negative (vector of length n), if
+\code{return.weights = TRUE}; otherwise \code{NULL}.
+\item \code{deriv} Length-2 vector: directional first and second derivatives along the ray
+towards \code{mu} (if \code{deriv = TRUE}).
+\item \code{exitcode} Integer termination code: 0 indicates success,
 1 indicates that the maximum number of iterations has been reached,
-and 3 indicates an inaccurate or non-finite numerical solution.}
-\item{iter}{Number of iterations taken.}
-\item{ndec}{Newton decrement.}
-\item{gradnorm}{Euclidean norm of the constraint residuals at the returned multipliers.}
+and 3 indicates an inaccurate or non-finite numerical solution.
+\item \code{iter} Number of iterations taken.
+\item \code{ndec} Newton decrement.
+\item \code{gradnorm} Euclidean norm of the constraint residuals at the returned multipliers.
 }
 
 In case of unsuccessful optimisation, \code{logelr} is set to \code{-Inf}.

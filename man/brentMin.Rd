@@ -35,11 +35,11 @@ and final results, and \code{trace = 2} provides detailed iteration-level output
 }
 \value{
 A list with the following elements:
-\describe{
-\item{root}{Location of the minimum.}
-\item{f.root}{Function value at the minimuim location.}
-\item{iter}{Total iteration count used.}
-\item{estim.prec}{Estimate of the final bracket size.}
+\itemize{
+\item \code{root} Location of the minimum.
+\item \code{f.root} Function value at the minimuim location.
+\item \code{iter} Total iteration count used.
+\item \code{estim.prec} Estimate of the final bracket size.
 }
 }
 \description{
@@ -52,7 +52,7 @@ This is an adaptation of the implementation by John Burkardt (currently availabl
 This function is similar to \code{local_min} or \code{R_zeroin2}-style logic, but with the
 following additions: the number of iterations is tracked, and the algorithm stops when the
 standard Brent criterion is met or if the maximum iteration count is reached.
-The code stores the approximate final bracket width in \code{estim.prec}, like in \code{\link[=uniroot]{uniroot()}}.
+The code stores the approximate final bracket width in \code{estim.prec}, like in \code{\link[stats:uniroot]{uniroot()}}.
 If the minimiser is pinned to an end point, \code{estim.prec = NA}.
 
 There are no preliminary iterations, unlike \code{\link[=brentZero]{brentZero()}}.

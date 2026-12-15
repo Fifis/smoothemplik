@@ -2,37 +2,36 @@
 #'
 #' @param f A function to be minimised on an interval.
 #' @param interval A length-2 vector containing the end-points of the search interval.
-#' @param lower Scalar: the lower end point of the search interval. Not necessary if \code{interval} is provided.
-#' @param upper Scalar: the upper end point of the search interval. Not necessary if \code{interval} is provided.
+#' @param lower Scalar: the lower end point of the search interval. Not necessary if `interval` is provided.
+#' @param upper Scalar: the upper end point of the search interval. Not necessary if `interval` is provided.
 #' @param tol Small positive scalar: stopping criterion. The search stops when the
 #'   distance between the current candidate and the midpoint of the bracket is smaller than
-#'   the dynamic threshold \code{2 * (sqrt(DBL_EPSILON) * abs(x) + tol)}
+#'   the dynamic threshold `2 * (sqrt(DBL_EPSILON) * abs(x) + tol)`
 #' @param maxiter Positive integer: the maximum number of iterations.
 #' @param trace Integer: 0, 1, or 2. Amount of tracing information on the optimisation progress
-#'   printed. \code{trace = 0} produces no output, \code{trace = 1} reports the starting
-#'   and final results, and \code{trace = 2} provides detailed iteration-level output.
+#'   printed. `trace = 0` produces no output, `trace = 1` reports the starting
+#'   and final results, and `trace = 2` provides detailed iteration-level output.
 #'
 #' @details
 #' This is an adaptation of the implementation by John Burkardt (currently available at
 #' [https://people.math.sc.edu/Burkardt/m_src/brent/brent.html](https://people.math.sc.edu/Burkardt/m_src/brent/brent.html)).
 #'
-#' This function is similar to \code{local_min} or \code{R_zeroin2}-style logic, but with the
+#' This function is similar to `local_min` or `R_zeroin2`-style logic, but with the
 #' following additions: the number of iterations is tracked, and the algorithm stops when the
 #' standard Brent criterion is met or if the maximum iteration count is reached.
-#' The code stores the approximate final bracket width in \code{estim.prec}, like in [uniroot()].
-#' If the minimiser is pinned to an end point, \code{estim.prec = NA}.
+#' The code stores the approximate final bracket width in `estim.prec`, like in [`uniroot()`][stats::uniroot()].
+#' If the minimiser is pinned to an end point, `estim.prec = NA`.
 #'
 #' There are no preliminary iterations, unlike [brentZero()].
 #'
 #' TODO: add preliminary iterations.
 #'
 #' @returns A list with the following elements:
-#' \describe{
-#'   \item{root}{Location of the minimum.}
-#'   \item{f.root}{Function value at the minimuim location.}
-#'   \item{iter}{Total iteration count used.}
-#'   \item{estim.prec}{Estimate of the final bracket size.}
-#' }
+#'
+#' - `root` Location of the minimum.
+#' - `f.root` Function value at the minimuim location.
+#' - `iter` Total iteration count used.
+#' - `estim.prec` Estimate of the final bracket size.
 #'
 #' @export
 #'
@@ -51,37 +50,35 @@ brentMin <- function(f, interval, lower = NA_real_, upper = NA_real_, tol = 1e-8
 #'
 #' @param f The function for which the root is sought.
 #' @param interval A length-2 vector containing the end-points of the search interval
-#' @param lower Scalar: the lower end point of the search interval. Not necessary if \code{interval} is provided.
-#' @param upper Scalar: the upper end point of the search interval. Not necessary if \code{interval} is provided.
-#' @param f_lower Scalar: same as f(upper). Passing this value saves time if f(lower) is slow to compute and is known.
-#' @param f_upper Scalar: same as f(lower).
-#' @param extendInt Character:
-#'   \describe{
-#'     \item{\code{"no"}}{Do not extend the interval (default).}
-#'     \item{\code{"yes"}}{Attempt to extend both ends until a sign change is found.}
-#'     \item{\code{"upX"}}{Assumes the function is increasing around the root and extends upward if needed.}
-#'     \item{\code{"downX"}}{Assumes the function is decreasing around the root and extends downward if needed.}
-#'     \item{\code{"right"}}{Attempt to extend the upper (right) end until a sign change is found.}
-#'     \item{\code{"left"}}{Attempt to extend the lower (left) end until a sign change is found.}
-#'   }
-#'   This behavior mirrors that of [uniroot()].
+#' @param lower Scalar: the lower end point of the search interval. Not necessary if `interval` is provided.
+#' @param upper Scalar: the upper end point of the search interval. Not necessary if `interval` is provided.
+#' @param f_lower Scalar. The value of `f(lower)`, if already known.
+#' @param f_upper Scalar. The value of `f(upper)`, if already known.
+#' @param extendInt Character. Controls interval extension, as in [`uniroot()`][stats::uniroot()].
+#'
+#' - `"no"` Do not extend the interval (default).
+#' - `"yes"` Attempt to extend both ends until a sign change is found.
+#' - `"upX"` Assumes the function is increasing around the root and extends upward if needed.
+#' - `"downX"` Assumes the function is decreasing around the root and extends downward if needed.
+#' - `"right"` Attempt to extend the upper (right) end until a sign change is found.
+#' - `"left"` Attempt to extend the lower (left) end until a sign change is found.
 #' @param tol Small positive scalar: convergence tolerance. The search stops when the bracket size is smaller than
-#'   \code{2 * .Machine$double.eps * abs(x) + tol}, or if the function evaluates to zero at the candidate root.
+#'   `2 * .Machine$double.eps * abs(x) + tol`, or if the function evaluates to zero at the candidate root.
 #' @param maxiter Positive integer: the maximum number of iterations before stopping.
 #' @param trace Integer: 0, 1, or 2. Controls the verbosity of the output.
-#'   \code{trace = 0} produces no output, \code{trace = 1} reports the starting and final results,
-#'   and \code{trace = 2} provides detailed iteration-level output.
+#'   `trace = 0` produces no output, `trace = 1` reports the starting and final results,
+#'   and `trace = 2` provides detailed iteration-level output.
 #'
 #'
 #' @returns A list with the following elements:
-#' \describe{
-#'   \item{root}{Location of the root.}
-#'   \item{f.root}{Function value at the root.}
-#'   \item{iter}{Total iteration count used.}
-#'   \item{init.it}{Number of initial \code{extendInt} iterations if there were any; NA otherwise.}
-#'   \item{estim.prec}{Estimate of the final bracket size.}
-#'   \item{exitcode}{0 for success, 1 for maximum initial iteration limit, 2 for maximum main iteration limit.}
-#' }
+#'
+#' - `root` Location of the root.
+#' - `f.root` Function value at the root.
+#' - `iter` Total iteration count used.
+#' - `init.it` Number of initial `extendInt` iterations if there were any; NA otherwise.
+#' - `estim.prec` Estimate of the final bracket size.
+#' - `exitcode` 0 for success, 1 for maximum initial iteration limit, 2 for maximum main iteration limit.
+#'
 #' @export
 #'
 #' @examples

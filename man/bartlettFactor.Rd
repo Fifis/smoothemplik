@@ -50,7 +50,7 @@ b = \frac{1}{q}\Bigl\{
 \Bigr\},
 }
 where \eqn{q} is the dimension of \eqn{g}. The first double sum is over all
-pairs \code{(r, s)}, and the triple sum is over all triples \code{(r, s, t)}.
+pairs \verb{(r, s)}, and the triple sum is over all triples \verb{(r, s, t)}.
 
 For adjusted-EL applications, the implementation also uses the equivalent
 decomposition \code{b = b_1 - b_2}.

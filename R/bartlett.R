@@ -17,9 +17,9 @@
 #'   moment estimators. When \eqn{n \le 4}, the adjustment is disabled automatically.
 #'
 #' @returns Numeric scalar: the estimated Bartlett correction factor \eqn{b}.
-#'   For multivariate inputs, the value has an attribute \code{"components"} equal to
-#'   \code{c(b1, b2)} where \code{b = b_1 - b_2}. If \code{bias.adj = TRUE}, attributes
-#'   \code{"unadjusted"} and \code{"unadjusted.components"} store the corresponding
+#'   For multivariate inputs, the value has an attribute `"components"` equal to
+#'   `c(b1, b2)` where `b = b_1 - b_2`. If `bias.adj = TRUE`, attributes
+#'   `"unadjusted"` and `"unadjusted.components"` store the corresponding
 #'   unadjusted estimates.
 #'
 #' @details
@@ -38,18 +38,18 @@
 #' \Bigr\},
 #' }
 #' where \eqn{q} is the dimension of \eqn{g}. The first double sum is over all
-#' pairs \code{(r, s)}, and the triple sum is over all triples \code{(r, s, t)}.
+#' pairs `(r, s)`, and the triple sum is over all triples `(r, s, t)`.
 #'
 #' For adjusted-EL applications, the implementation also uses the equivalent
-#' decomposition \code{b = b_1 - b_2}.
+#' decomposition `b = b_1 - b_2`.
 #'
-#' When \code{bias.adj = TRUE}, all moments are replaced by the
+#' When `bias.adj = TRUE`, all moments are replaced by the
 #' bias-reduced estimators given in Eq. (10) and the table beneath it in
-#' \insertCite{liu2010adjusted}{smoothemplik}. A negative bias-adjusted \code{b_2} (in one
+#' \insertCite{liu2010adjusted}{smoothemplik}. A negative bias-adjusted `b_2` (in one
 #' dimension, the term with the squared third moment), which estimates a non-negative quantity
 #' equal to zero for symmetric distributions, is set to zero, and the attribute
-#' \code{"b2.truncated"} is \code{TRUE}. If the bias-adjusted factor (one dimension) or
-#' \code{b_1} (several dimensions) is below its minimum 1/2 or is not finite, the unadjusted
+#' `"b2.truncated"` is `TRUE`. If the bias-adjusted factor (one dimension) or
+#' `b_1` (several dimensions) is below its minimum 1/2 or is not finite, the unadjusted
 #' estimates are used instead.
 #'
 #' @references

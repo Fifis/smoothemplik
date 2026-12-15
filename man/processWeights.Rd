@@ -57,3 +57,6 @@ wghts2 <- processWeights(c(1e-8, 1e-2, 1e2), 3)
 wghts2  # The first weight is zeroed out
 
 }
+\references{
+\insertAllCited{}
+}

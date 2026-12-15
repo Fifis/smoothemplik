@@ -20,7 +20,7 @@ EL(
 
 \item{ct}{Numeric count variable with non-negative values that indicates the multiplicity of observations.}
 
-\item{mu}{Hypothesised mean, default \code{(0 ... 0)} in \eqn{R^{\mathrm{ncol}(z)}}{R^ncol(z)}.}
+\item{mu}{Hypothesised mean, default \verb{(0 ... 0)} in \eqn{R^{\mathrm{ncol}(z)}}{R^ncol(z)}.}
 
 \item{shift}{The value to add in the denominator (useful in case there are extra
 Lagrange multipliers): \eqn{1 + \lambda'Z + shift}{1 + lambda'Z + shift}.}

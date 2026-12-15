@@ -1,32 +1,32 @@
 #' Uni-variate empirical likelihood via direct lambda search
 #'
 #' Empirical likelihood with counts to solve one-dimensional problems efficiently with Brent's root search algorithm.
-#' Conducts an empirical likelihood ratio test of the hypothesis that the mean of \code{z} is \code{mu}.
+#' Conducts an empirical likelihood ratio test of the hypothesis that the mean of `z` is `mu`.
 #' The names of the elements in the returned list are consistent with the original R code
 #' in \insertCite{owen2017weighted}{smoothemplik}.
 #'
 #' @param z A numeric vector containing the observations.
-#' @param mu Hypothesised mean of \code{z} in the moment condition.
+#' @param mu Hypothesised mean of `z` in the moment condition.
 #' @param ct Numeric count variable with non-negative values that indicates the multiplicity of observations.
 #'   Can be fractional. See [processWeights()] for weight truncation and normalisation.
 #' @param shift The value to add in the denominator (useful in case there are extra Lagrange multipliers):
 #'   \eqn{1 + \lambda'Z + shift}{1 + lambda'Z + shift.}.
-#' @param return.weights Logical: if \code{TRUE}, returns the empirical probabilities.
-#'   Default is memory-saving (\code{FALSE}).
+#' @param return.weights Logical: if `TRUE`, returns the empirical probabilities.
+#'   Default is memory-saving (`FALSE`).
 #' @param boundary.tolerance Relative tolerance for determining when lambda is not an interior
 #'   solution because it is too close to the boundary. Unit: fraction of the feasible bracket length.
-#' @param deriv Logical: if \code{TRUE}, computes and returns the first two derivatives of log-ELR w.r.t. \code{mu}.
+#' @param deriv Logical: if `TRUE`, computes and returns the first two derivatives of log-ELR w.r.t. `mu`.
 #' @param weight.control Named list of arguments passed to [processWeights()],
-#'   including \code{renormalise}, \code{tolerance}, and \code{truncate.to}.
+#'   including `renormalise`, `tolerance`, and `truncate.to`.
 #' @param log.control List of arguments passed to [logTaylor()].
-#' @param verbose Logical: if \code{TRUE}, prints warnings.
+#' @param verbose Logical: if `TRUE`, prints warnings.
 #'
 #' @details
 #' This function provides the core functionality for univariate empirical likelihood.
 #' The technical details is given in \insertCite{cosma2019inference}{smoothemplik},
 #' although the algorithm used in that paper is slower than the one provided by this function.
 #'
-#' If `weight.control$renormalise` is \code{FALSE}, then use the total sum of counts as the number
+#' If `weight.control$renormalise` is `FALSE`, then use the total sum of counts as the number
 #' of observations, like in vanilla empirical likelihood, due to formula (2.9) in
 #' \insertCite{owen2001empirical}{smoothemplik}; otherwise re-normalise the counts to 1
 #' according to \insertCite{cosma2019inference}{smoothemplik} (see p. 170, the topmost formula).
@@ -35,7 +35,7 @@
 #' can be determined in the spirit of formula (2.9) from \insertCite{owen2001empirical}{smoothemplik}. Let
 #' \eqn{z^*_i := z_i - \mu}{Z[i] := z[i] - mu} be the recentred observations.
 #' \deqn{p_i = c_i/N \cdot (1 + \lambda z^*_i + s)^{-1}}{p[i] = c[i]/N * 1/(1 + l*Z[i] + s)}
-#' The probabilities are bounded from above: \eqn{p_i<1}{p[i] < 1} for all \emph{i}, therefore,
+#' The probabilities are bounded from above: \eqn{p_i<1}{p[i] < 1} for all *i*, therefore,
 #' \deqn{c_i/N \cdot (1 + \lambda z^*_i + s)^{-1} < 1}{c[i]/N * 1/(1 + l*Z[i] + s) < 1}
 #' \deqn{c_i/N - 1 - s < \lambda z^*_i}{c[i]/N - 1 - s < l*Z[i]}
 #' Two cases: either \eqn{z^*_i<0}{Z[i] < 0}, or \eqn{z^*_i>0}{Z[i] > 0}
@@ -47,33 +47,31 @@
 #' \deqn{\lambda_{\max} := \min_{i: z^*_i<0} (c_i/N - 1 - s)/z^*_i}{l < min_{i: Z[i]<0} (c_i/N - 1 - s)/Z[i]}
 #' \deqn{\lambda_{\min} < \lambda < \lambda_{\max}}
 #'
-#' (This derivation contains \emph{s}, which is the extra shift that extends the
+#' (This derivation contains *s*, which is the extra shift that extends the
 #' function to allow mixed conditional and unconditional estimation;
 #' Owen's textbook formula corresponds to \eqn{s = 0}{s = 0}.)
 #'
-#' The actual tolerance of the lambda search in \code{brentZero} is
+#' The actual tolerance of the lambda search in `brentZero` is
 #' \eqn{2 |\lambda_{\max}| \epsilon_m + \mathrm{tol}/2}{2 * MachEps * l_max + tol/2},
-#' where \code{tol} is \code{.Machine$double.eps} and
-#' \eqn{\epsilon_m}{MachEps} is \code{.Machine$double.eps}.
+#' where `tol` is `.Machine$double.eps` and
+#' \eqn{\epsilon_m}{MachEps} is `.Machine$double.eps`.
 #'
-#' The sum of log-weights is maximised without Taylor expansion, forcing \code{mu} to be inside
-#' the convex hull of \code{z}. If a violation is happening, consider using
-#' \code{log.control = list(order = 4)} or switching to Euclidean likelihood via [EuL()].
+#' The sum of log-weights is maximised without Taylor expansion, forcing `mu` to be inside
+#' the convex hull of `z`. If a violation is happening, consider using
+#' `log.control = list(order = 4)` or switching to Euclidean likelihood via [EuL()].
 #'
 #' @return A list with the following elements:
 #'
-#' \describe{
-#'   \item{logelr}{Logarithm of the empirical likelihood ratio.}
-#'   \item{lam}{The Lagrange multiplier.}
-#'   \item{wts}{Observation weights/probabilities (of the same length as \code{z}).}
-#'   \item{iter}{The number of iterations used (from \code{brentZero}).}
-#'   \item{bracket}{The admissible interval for lambda (that is, yielding weights between 0 and 1).}
-#'   \item{estim.prec}{The approximate estimated precision of lambda (from \code{brentZero}).}
-#'   \item{f.root}{The value of the derivative of the objective function w.r.t. lambda at the root (from \code{brentZero}). Values \code{> sqrt(.Machine$double.eps)} indicate convergence problems.}
-#'   \item{deriv}{If requested, the first two derivatives of log-ELR w.r.t. \code{mu}}
-#'   \item{exitcode}{An integer indicating the reason of termination.}
-#'   \item{message}{Character string describing the optimisation termination status.}
-#' }
+#' - `logelr` Logarithm of the empirical likelihood ratio.
+#' - `lam` The Lagrange multiplier.
+#' - `wts` Observation weights/probabilities (of the same length as `z`).
+#' - `iter` The number of iterations used (from `brentZero`).
+#' - `bracket` The admissible interval for lambda (that is, yielding weights between 0 and 1).
+#' - `estim.prec` The approximate estimated precision of lambda (from `brentZero`).
+#' - `f.root` The value of the derivative of the objective function w.r.t. lambda at the root (from `brentZero`). Values `> sqrt(.Machine$double.eps)` indicate convergence problems.
+#' - `deriv` If requested, the first two derivatives of log-ELR w.r.t. `mu`
+#' - `exitcode` An integer indicating the reason of termination.
+#' - `message` Character string describing the optimisation termination status.
 #'
 #' @references
 #' \insertAllCited{}
@@ -319,41 +317,41 @@ EL0 <- function(z, mu = NULL, ct = NULL, shift = NULL, return.weights = FALSE,
 
 #' Self-concordant multi-variate empirical likelihood with counts
 #'
-#' Implements the empirical-likelihood-ratio test for the mean of the coordinates of \code{z}
-#' (with the hypothesised value \code{mu}). The counts need not be integer;
+#' Implements the empirical-likelihood-ratio test for the mean of the coordinates of `z`
+#' (with the hypothesised value `mu`). The counts need not be integer;
 #' in the context of local likelihoods, they can be kernel observation weights.
 #'
 #' @param z A numeric vector or a matrix with one data vector per column.
-#' @param mu Hypothesised mean, default \code{(0 ... 0)} in \eqn{R^{\mathrm{ncol}(z)}}{R^ncol(z)}.
+#' @param mu Hypothesised mean, default `(0 ... 0)` in \eqn{R^{\mathrm{ncol}(z)}}{R^ncol(z)}.
 #' @param ct Numeric count variable with non-negative values that indicates the multiplicity of observations.
 #' @param shift The value to add in the denominator (useful in case there are extra
 #'   Lagrange multipliers): \eqn{1 + \lambda'Z + shift}{1 + lambda'Z + shift}.
-#' @param lambda.init Starting lambda, default \code{(0 ... 0)}. Improves speed and accuracy
+#' @param lambda.init Starting lambda, default `(0 ... 0)`. Improves speed and accuracy
 #'   in sequential problems if supplied from the previous iteration.
-#' @param return.weights Logical: if \code{TRUE}, returns the empirical probabilities.
-#'   Default is memory-saving (\code{FALSE}).
+#' @param return.weights Logical: if `TRUE`, returns the empirical probabilities.
+#'   Default is memory-saving (`FALSE`).
 #' @param weight.control List of arguments passed to [processWeights()].
 #' @param log.control A named list containing the order of Taylor expansion of the logarithm
 #' (positive even integer such that the Taylor approximation of this order to
 #'   \eqn{\log x}{log(x)} is self-concordant; usually 4 or 2) and the
-#'   lower (default \code{1/NROW(z)}) and upper (default `Inf`) bounds beyond which it should occur
+#'   lower (default `1/NROW(z)`) and upper (default `Inf`) bounds beyond which it should occur
 #'   (all three are spassed to [logTaylor()]).
-#' @param deriv Logical: if \code{TRUE}, computes and returns the first two directional derivatives
-#'   of log-ELR w.r.t. \code{mu} in the direction of the hypothesised value.
-#' @param thresh Target tolerance on the squared Newton decrement: loop stops when \code{decr^2 <= thresh}.
-#'   (If \code{verbose} is \code{TRUE}, decrement itself is printed.)
+#' @param deriv Logical: if `TRUE`, computes and returns the first two directional derivatives
+#'   of log-ELR w.r.t. `mu` in the direction of the hypothesised value.
+#' @param thresh Target tolerance on the squared Newton decrement: loop stops when `decr^2 <= thresh`.
+#'   (If `verbose` is `TRUE`, decrement itself is printed.)
 #' @param itermax Maximum number of outer iterations of the damped Newton method (seems ample).
 #' @param alpha Backtracking line search Armijo parameter: acceptance of a decrease in function value
 #'   by \eqn{\alpha f}{ALPHA*f} of the prediction based on the linear extrapolation. Smaller makes acceptance easier.
-#' @param beta Backtracking step shrinkage factor in \code{[0, 1]}. 0.1 corresponds to a very crude search,
+#' @param beta Backtracking step shrinkage factor in `[0, 1]`. 0.1 corresponds to a very crude search,
 #'   0.8 corresponds to a less crude search.
 #' @param backeps Backtrack threshold, a small slack added to Armijo RHS: the search can miss by this much.
 #'   Accept if \eqn{f(x+tp) \le f(x)+\alpha t g'p + \mathrm{backeps}}{f(x+tp) <= f(x) + alpha\*t\*g'p + backeps}.
-#'   Consider setting it to \code{1e-10} if backtracking seems to be failing due to round-off.
-#' @param gradtol Gradient tolerance: stop if \code{||g|| <= gradtol}.
-#' @param steptol Step tolerance: stop if the relative size is tiny: \code{||x2-x1||/max(1, ||x2||) < steptol}.
-#' @param ftol Function change tolerance: stop if the relative function-value change is less than \code{ftol}.
-#' @param stallmax Stop if both \code{rel_step <= steptol} and \code{rel_f <= ftol} hold for this many consecutive iterations.
+#'   Consider setting it to `1e-10` if backtracking seems to be failing due to round-off.
+#' @param gradtol Gradient tolerance: stop if `||g|| <= gradtol`.
+#' @param steptol Step tolerance: stop if the relative size is tiny: `||x2-x1||/max(1, ||x2||) < steptol`.
+#' @param ftol Function change tolerance: stop if the relative function-value change is less than `ftol`.
+#' @param stallmax Stop if both `rel_step <= steptol` and `rel_f <= ftol` hold for this many consecutive iterations.
 #' @param verbose Logical: print output diagnostics?
 #'
 #'
@@ -369,32 +367,29 @@ EL0 <- function(z, mu = NULL, ct = NULL, shift = NULL, return.weights = FALSE,
 #' Implementation note: the EL solver also guarantees a descent direction; if the Newton step is non-descent or non-finite,
 #' it falls back to steepest descent (negative gradient), which keeps the line search well-behaved.
 #'
-#' Tweak \code{alpha} and \code{beta} with extreme caution. See \insertCite{boyd2004convex}{smoothemplik},
-#' pp. 464--466 for details. It is necessary that \code{0 < alpha < 1/2} and \code{0 < beta < 1}.
-#' \code{alpha = 0.3} seems better than 0.01 on some 2-dimensional test data (sometimes fewer iterations).
+#' Tweak `alpha` and `beta` with extreme caution. See \insertCite{boyd2004convex}{smoothemplik},
+#' pp. 464--466 for details. It is necessary that `0 < alpha < 1/2` and `0 < beta < 1`.
+#' `alpha = 0.3` seems better than 0.01 on some 2-dimensional test data (sometimes fewer iterations).
 #'
-#' The argument names, except for \code{lambda.init}, are matching the original names in Art B. Owen's implementation.
+#' The argument names, except for `lambda.init`, are matching the original names in Art B. Owen's implementation.
 #' The highly optimised one-dimensional counterpart, [EL0()], is designed to return a faster
 #' and a more accurate solution in the one-dimensional case.
 #'
 #' @source This original code was written for \insertCite{owen2013self}{smoothemplik}
 #' and [published online](https://artowen.su.domains/empirical/) by Art B. Owen
-#' (March 2015, February 2017). The present version was rewritten in \code{Rcpp} and
+#' (March 2015, February 2017). The present version was rewritten in `Rcpp` and
 #' slightly reworked to contain fewer inner functions and loops.
 #'
 #' @return A list with the following values:
-#' \describe{
-#'     \item{logelr}{Log of empirical likelihood ratio (equal to 0 if the hypothesised mean is equal to the sample mean)}
-#'     \item{lam}{Vector of Lagrange multipliers}
-#'     \item{wts}{Observation weights/probabilities (vector of length n)}
-#'     \item{deriv}{Length-2 vector: directional first and second derivatives along the ray toward mu (if \code{deriv = TRUE})}
-#'     \item{exitcode}{Integer termination code returned by the numerical optimiser. Zero = success.}
-#'     \item{iter}{Number of iterations taken.}
-#'     \item{ndec}{Newton decrement (see Boyd & Vandenberghe).}
-#'     \item{gradnorm}{Norm of the gradient of log empirical likelihood.}
-#' }
 #'
-#'
+#' - `logelr` Log of empirical likelihood ratio (equal to 0 if the hypothesised mean is equal to the sample mean)
+#' - `lam` Vector of Lagrange multipliers
+#' - `wts` Observation weights/probabilities (vector of length n)
+#' - `deriv` Length-2 vector: directional first and second derivatives along the ray toward mu (if `deriv = TRUE`)
+#' - `exitcode` Integer termination code returned by the numerical optimiser. Zero = success.
+#' - `iter` Number of iterations taken.
+#' - `ndec` Newton decrement (see Boyd & Vandenberghe).
+#' - `gradnorm` Norm of the gradient of log empirical likelihood.
 #'
 #' @references
 #' \insertAllCited{}
@@ -507,7 +502,7 @@ EL1 <- function(z, mu = NULL, ct = NULL, shift = NULL, lambda.init = NULL,
 #' @param ct Passed to [EL1()].
 #' @param mu0 Starting point of trajectory
 #' @param mu1 End point of trajectory
-#' @param N Number of segments into which the path is split (i. e. \code{N+1} steps are used).
+#' @param N Number of segments into which the path is split (i. e. `N+1` steps are used).
 #' @param verbose Logical: report iteration progress?
 #' @param ... Passed to [EL1()].
 #'
@@ -566,11 +561,11 @@ ctracelr <- function(z, ct = NULL, mu0, mu1, N = 5, verbose = FALSE, ...) {
 #'
 #' @param z Numeric vector or matrix with one data vector per column.
 #' @param vt Numeric vector: non-negative variance weights for estimating the conditional
-#'   variance of \code{z}. Probabilities are returned only for the observations where \code{vt > 0}.
+#'   variance of `z`. Probabilities are returned only for the observations where `vt > 0`.
 #' @inheritParams EL0
 #'
 #' @details
-#' The arguments \code{ct} and \code{vt} are responsible for smoothing of the moment function
+#' The arguments `ct` and `vt` are responsible for smoothing of the moment function
 #' and conditional variance, respectively. The objective function is
 #' \deqn{\min_{p_{ij}} \frac1n \sum_{i=1}^n \sum_{j=1}^n \mathbb{I}_{ij} \frac{(p_{ij} -
 #'   c_{ij})^2}{2v_{ij}}}{min_(p_ij) 1/n * sum_i sum_j I_ij (p_ij - c_ij)^2 / (2v_{ij})},
@@ -578,8 +573,8 @@ ctracelr <- function(z, ct = NULL, mu0, mu1, N = 5, verbose = FALSE, ...) {
 #'
 #' This estimator is numerically equivalent to the Sieve Minimum Distance estimator
 #' of \insertCite{ai2003efficient}{smoothemplik} with kernel sieves, but this interface
-#' provides more flexibility through the two sets of weights. If \code{ct} and
-#' \code{vt} are not provided, their default value is set to 1, and the resulting
+#' provides more flexibility through the two sets of weights. If `ct` and
+#' `vt` are not provided, their default value is set to 1, and the resulting
 #' estimator is the CUE-GMM estimator: a quadratic form in which the unconditional
 #' mean vector is weighted by the inverse of the unconditional variance.
 #'
@@ -600,11 +595,11 @@ ctracelr <- function(z, ct = NULL, mu0, mu1, N = 5, verbose = FALSE, ...) {
 #' so that \eqn{-2\log ELR}{-2 log ELR} is the Hotelling-type statistic of
 #' \insertCite{owen2001empirical}{smoothemplik} (Section 3.15), asymptotically \eqn{\chi^2_d}{chi^2_d}
 #' with the default unit counts, and on the same scale as [EL1()].
-#' If \code{weight.control$renormalise} is \code{TRUE}, the counts are normalised to sum to one,
-#' which divides \code{logelr} by \eqn{N}{N} and does not affect \code{lam} or the probabilities.
+#' If `weight.control$renormalise` is `TRUE`, the counts are normalised to sum to one,
+#' which divides `logelr` by \eqn{N}{N} and does not affect `lam` or the probabilities.
 #'
 #' @return A list with the same structure as that in [EL1()]. The
-#'   \code{"total.count"} attribute gives the processed count on the variance support.
+#'   `"total.count"` attribute gives the processed count on the variance support.
 #' @seealso [EL1()]
 #' @export
 #'
@@ -683,13 +678,13 @@ EuL <- function(z, mu = NULL, ct = NULL, vt = NULL, shift = NULL,
 #' Multi-variate exponential tilting with counts
 #'
 #' Implements the exponential-tilting-ratio criterion for the mean of the
-#' coordinates of \code{z} (with the hypothesised value \code{mu}).
+#' coordinates of `z` (with the hypothesised value `mu`).
 #' Counts may be fractional and may represent kernel observation weights
 #' in local likelihood problems.
 #'
 #' @inheritParams EL1
-#' @param deriv Logical: if \code{TRUE}, computes and returns the first two
-#'   directional derivatives of log-ETR w.r.t. \code{mu} along the ray from
+#' @param deriv Logical: if `TRUE`, computes and returns the first two
+#'   directional derivatives of log-ETR w.r.t. `mu` along the ray from
 #'   the count-weighted sample mean towards the hypothesised value.
 #'
 #' @details
@@ -728,10 +723,10 @@ EuL <- function(z, mu = NULL, ct = NULL, vt = NULL, shift = NULL,
 #'
 #' The log-partition function is evaluated using the log-sum-exp
 #' identity to avoid numerical overflow. Near zero, an alternative
-#' expression based on \code{expm1()} and \code{log1p()} is used to
+#' expression based on `expm1()` and `log1p()` is used to
 #' avoid loss of numerical precision.
 #'
-#' If \code{weight.control$renormalise} is \code{FALSE}, the total sum
+#' If `weight.control$renormalise` is `FALSE`, the total sum
 #' of the processed counts is used to scale the objective function.
 #' Otherwise, the counts are normalised to sum to one.
 #' The returned log-ETR is
@@ -743,39 +738,38 @@ EuL <- function(z, mu = NULL, ct = NULL, vt = NULL, shift = NULL,
 #' Unlike empirical likelihood, exponential tilting does not require
 #' Taylor approximation of the logarithm during optimisation.
 #' The reason it does not need Taylor approximation is, its objective function is defined and smooth for every finite multiplier.
-#' However, a finite solution for lambda exists only if \code{mu}
+#' However, a finite solution for lambda exists only if `mu`
 #' belongs to the relative interior of the convex hull of the
 #' observations with strictly positive processed counts.
 #'
 #' @return A list with the following values:
-#' \describe{
-#'     \item{logelr}{Logarithm of the exponential tilting ratio,
-#'       equal to zero if the hypothesised mean is equal to the
-#'       weighted sample mean.}
-#'     \item{lam}{Vector of Lagrange multipliers.}
-#'     \item{wts}{Observation probabilities, with one element per
-#'       original observation. Returned if \code{return.weights = TRUE};
-#'       otherwise \code{NULL}.}
-#'     \item{deriv}{Length-2 vector containing the first and second
-#'       directional derivatives along the ray towards \code{mu}
-#'       (if \code{deriv = TRUE}).}
-#'     \item{exitcode}{Integer termination code: 0 indicates success,
-#'       1 indicates that the maximum number of iterations has been reached,
-#'       and 3 indicates an inaccurate or non-finite numerical solution.}
-#'     \item{iter}{Number of iterations taken.}
-#'     \item{ndec}{Newton decrement.}
-#'     \item{gradnorm}{Euclidean norm of the probability-weighted
-#'       moment vector at the returned lambda.}
-#' }
 #'
-#' In case of unsuccessful optimisation, \code{logelr} is set to
-#' \code{-Inf}. If requested, the probabilities at the last valid
+#' - `logelr` Logarithm of the exponential tilting ratio,
+#'   equal to zero if the hypothesised mean is equal to the
+#'   weighted sample mean.
+#' - `lam` Vector of Lagrange multipliers.
+#' - `wts` Observation probabilities, with one element per
+#'   original observation. Returned if `return.weights = TRUE`;
+#'   otherwise `NULL`.
+#' - `deriv` Length-2 vector containing the first and second
+#'   directional derivatives along the ray towards `mu`
+#'   (if `deriv = TRUE`).
+#' - `exitcode` Integer termination code: 0 indicates success,
+#'   1 indicates that the maximum number of iterations has been reached,
+#'   and 3 indicates an inaccurate or non-finite numerical solution.
+#' - `iter` Number of iterations taken.
+#' - `ndec` Newton decrement.
+#' - `gradnorm` Euclidean norm of the probability-weighted
+#'   moment vector at the returned lambda.
+#'
+#' In case of unsuccessful optimisation, `logelr` is set to
+#' `-Inf`. If requested, the probabilities at the last valid
 #' iterate may still be returned, but they need not satisfy the
 #' moment restrictions.
 #'
 #' If the direction of the ray is zero, both directional derivatives
 #' are set to zero by convention. The second directional derivative
-#' may be \code{NA} if the tilted covariance matrix is singular.
+#' may be `NA` if the tilted covariance matrix is singular.
 #'
 #' @references
 #' \insertAllCited{}
@@ -854,7 +848,7 @@ ET <- function(z, mu = NULL, ct = NULL, lambda.init = NULL,
 
 #' Multivariate Hellinger distance with counts
 #'
-#' Fits implied probabilities with hypothesised mean \code{mu} by minimising
+#' Fits implied probabilities with hypothesised mean `mu` by minimising
 #' the Cressie--Read discrepancy with power \eqn{\gamma = -1/2}. Counts may be
 #' fractional and can represent kernel observation weights, as in the weighted
 #' EL implementation (see [EL1()]).
@@ -863,8 +857,8 @@ ET <- function(z, mu = NULL, ct = NULL, lambda.init = NULL,
 #' @param z Numeric vector or matrix with observations in rows and
 #'   coordinates in columns.
 #' @param deriv Logical. Return the first two directional derivatives of
-#'   \code{logelr} with respect to \code{mu} along the ray from the
-#'   count-weighted sample mean towards \code{mu}?
+#'   `logelr` with respect to `mu` along the ray from the
+#'   count-weighted sample mean towards `mu`?
 #' @param gradtol Tolerance of the damped Newton optimisear
 #'   on the norm of the fitted moment residual after
 #'   scaling each non-zero centred column by its largest absolute value.
@@ -875,8 +869,8 @@ ET <- function(z, mu = NULL, ct = NULL, lambda.init = NULL,
 #' \eqn{2\sum_i(\sqrt{p_i}-\sqrt{w_i})^2} subject to
 #' \eqn{\sum_i p_i=1} and \eqn{\sum_i p_i g_i=0} \insertCite{kitamura2013robustness}{smoothemplik}.
 #' The returned score
-#' \code{logelr} is minus \eqn{N} times this discrepancy. With
-#' \code{weight.control$renormalise = TRUE}, \eqn{N=1}.
+#' `logelr` is minus \eqn{N} times this discrepancy. With
+#' `weight.control$renormalise = TRUE`, \eqn{N=1}.
 #'
 #' The damped Newton solver minimises
 #' \eqn{\sum_i w_i\lambda^\top g_i/(1-\lambda^\top g_i/2)}
@@ -886,21 +880,21 @@ ET <- function(z, mu = NULL, ct = NULL, lambda.init = NULL,
 #'
 #' The fit requires non-negative counts. Zero counts are excluded from the
 #' optimisation and receive zero probability. A finite multiplier fit
-#' requires \code{mu} in the relative interior of the convex hull of the
+#' requires `mu` in the relative interior of the convex hull of the
 #' observations with strictly positive processed counts.
 #'
-#' @return A list with \code{logelr}, the fitted score, \code{lam}, the
-#' multiplier, and \code{wts}, the implied probabilities in the original row
-#' order if requested, or \code{NULL}. It also includes \code{exitcode},
-#' \code{iter}, \code{ndec} (Newton decrement), and \code{gradnorm} (norm of
+#' @return A list with `logelr`, the fitted score, `lam`, the
+#' multiplier, and `wts`, the implied probabilities in the original row
+#' order if requested, or `NULL`. It also includes `exitcode`,
+#' `iter`, `ndec` (Newton decrement), and `gradnorm` (norm of
 #' the fitted moment residual in the original units). Exit code 0 indicates
 #' success, 1 indicates that the iteration limit was reached, 3 indicates an inaccurate or
 #' non-finite result, and 5 indicates that the absence of a finite multiplier
 #' was detected before optimisation.
-#' A failed fit has \code{logelr = -Inf} and may return probabilities from
-#' the last valid iterate. If requested, \code{deriv} gives both directional
+#' A failed fit has `logelr = -Inf` and may return probabilities from
+#' the last valid iterate. If requested, `deriv` gives both directional
 #' derivatives. They are zero when the ray has zero length. The second may be
-#' \code{NA} when the Hessian is singular on a non-zero ray.
+#' `NA` when the Hessian is singular on a non-zero ray.
 #'
 #'
 #' @references
@@ -972,15 +966,15 @@ HD <- function(z, mu = NULL, ct = NULL, lambda.init = NULL,
 
 #' Multi-variate quartic empirical likelihood (QEL) with counts
 #'
-#' Implements the quartic-empirical-likelihood-ratio test for the mean of the coordinates of \code{z}
-#' (with the hypothesised value \code{mu}). The counts need not be integer;
+#' Implements the quartic-empirical-likelihood-ratio test for the mean of the coordinates of `z`
+#' (with the hypothesised value `mu`). The counts need not be integer;
 #' in the context of local likelihoods, they can be kernel observation weights.
 #'
 #' @inheritParams EL1
-#' @param shift Not implemented; must be \code{NULL} or zero. (The additional multiplier
-#'   \code{eta} returned by this function plays the role of the shift.)
-#' @param deriv Logical: if \code{TRUE}, computes and returns the first two directional derivatives
-#'   of log-QELR w.r.t. \code{mu} along the ray from the count-weighted sample mean towards
+#' @param shift Not implemented; must be `NULL` or zero. (The additional multiplier
+#'   `eta` returned by this function plays the role of the shift.)
+#' @param deriv Logical: if `TRUE`, computes and returns the first two directional derivatives
+#'   of log-QELR w.r.t. `mu` along the ray from the count-weighted sample mean towards
 #'   the hypothesised value.
 #'
 #' @details
@@ -993,7 +987,7 @@ HD <- function(z, mu = NULL, ct = NULL, lambda.init = NULL,
 #' subject to
 #' \deqn{\sum_i p_i = 1,\qquad \sum_i p_i z_i^* = 0.}
 #' Since \eqn{\varphi}{phi} is finite everywhere, the problem is feasible and has a unique
-#' solution whenever \code{mu} lies in the affine hull of the observations with positive counts,
+#' solution whenever `mu` lies in the affine hull of the observations with positive counts,
 #' in particular outside their convex hull \insertCite{owen2013self}{smoothemplik}.
 #' The implied probabilities may then be negative.
 #'
@@ -1002,40 +996,39 @@ HD <- function(z, mu = NULL, ct = NULL, lambda.init = NULL,
 #' (a cubic equation with a unique real root). For EL, \eqn{\varphi'(x) = -1/x}{phi'(x) = -1/x}
 #' gives \eqn{x_i = 1/u_i}{x[i] = 1/u[i]} and \eqn{\eta = 0}{eta = 0} at the optimum;
 #' for the quartic, the multiplier \eqn{\eta}{eta} cannot be eliminated
-#' \insertCite{owen2013self}{smoothemplik}, and it plays the role of \code{shift} in [EL1()].
+#' \insertCite{owen2013self}{smoothemplik}, and it plays the role of `shift` in [EL1()].
 #' The multipliers minimise the convex dual
 #' \deqn{F(\eta, \lambda) = N(1 + \eta) + \sum_i c_i \varphi^* (-u_i)}{F(eta, lambda) = N(1 + eta) + sum_i c[i] phi*(-u[i])}
-#' by the damped Newton method [dampedNewton()], and \code{logelr} is its minimum, which is non-positive
-#' and equal to zero if \code{mu} is the count-weighted sample mean, as in [EL1()].
+#' by the damped Newton method [dampedNewton()], and `logelr` is its minimum, which is non-positive
+#' and equal to zero if `mu` is the count-weighted sample mean, as in [EL1()].
 #' Internally, the observations are centred at the count-weighted sample mean and scaled column-wise,
-#' which keeps the Hessian well conditioned for distant \code{mu}.
+#' which keeps the Hessian well conditioned for distant `mu`.
 #'
 #' Quartic EL agrees with EL only to second order near the sample mean; it does not reproduce
 #' the EL statistic exactly anywhere else, inside or outside the convex hull.
 #'
-#' If \code{weight.control$renormalise} is \code{FALSE}, the total sum of the processed counts
+#' If `weight.control$renormalise` is `FALSE`, the total sum of the processed counts
 #' is used as the number of observations; otherwise, the counts are normalised to sum to one,
-#' which divides \code{logelr} by \eqn{N}{N} and does not affect \code{lam} or the probabilities.
+#' which divides `logelr` by \eqn{N}{N} and does not affect `lam` or the probabilities.
 #'
 #' @return A list with the following values:
-#' \describe{
-#'     \item{logelr}{Log of the quartic empirical likelihood ratio (equal to 0 if the hypothesised
-#'       mean is equal to the count-weighted sample mean).}
-#'     \item{lam}{Vector of Lagrange multipliers.}
-#'     \item{eta}{Lagrange multiplier of the normalisation constraint (zero at the sample mean).}
-#'     \item{wts}{Observation probabilities, possibly negative (vector of length n), if
-#'       \code{return.weights = TRUE}; otherwise \code{NULL}.}
-#'     \item{deriv}{Length-2 vector: directional first and second derivatives along the ray
-#'       towards \code{mu} (if \code{deriv = TRUE}).}
-#'     \item{exitcode}{Integer termination code: 0 indicates success,
-#'       1 indicates that the maximum number of iterations has been reached,
-#'       and 3 indicates an inaccurate or non-finite numerical solution.}
-#'     \item{iter}{Number of iterations taken.}
-#'     \item{ndec}{Newton decrement.}
-#'     \item{gradnorm}{Euclidean norm of the constraint residuals at the returned multipliers.}
-#' }
 #'
-#' In case of unsuccessful optimisation, \code{logelr} is set to \code{-Inf}.
+#' - `logelr` Log of the quartic empirical likelihood ratio (equal to 0 if the hypothesised
+#'   mean is equal to the count-weighted sample mean).
+#' - `lam` Vector of Lagrange multipliers.
+#' - `eta` Lagrange multiplier of the normalisation constraint (zero at the sample mean).
+#' - `wts` Observation probabilities, possibly negative (vector of length n), if
+#'   `return.weights = TRUE`; otherwise `NULL`.
+#' - `deriv` Length-2 vector: directional first and second derivatives along the ray
+#'   towards `mu` (if `deriv = TRUE`).
+#' - `exitcode` Integer termination code: 0 indicates success,
+#'   1 indicates that the maximum number of iterations has been reached,
+#'   and 3 indicates an inaccurate or non-finite numerical solution.
+#' - `iter` Number of iterations taken.
+#' - `ndec` Newton decrement.
+#' - `gradnorm` Euclidean norm of the constraint residuals at the returned multipliers.
+#'
+#' In case of unsuccessful optimisation, `logelr` is set to `-Inf`.
 #'
 #' @references
 #' \insertAllCited{}
@@ -1114,16 +1107,16 @@ QEL <- function(z, mu = NULL, ct = NULL, shift = NULL, lambda.init = NULL,
 
 #' Weighted empirical Cressie--Read likelihood
 #'
-#' Fits implied probabilities with hypothesised mean \code{mu} using the
-#' Cressie--Read discrepancy with power \code{gamma}.
+#' Fits implied probabilities with hypothesised mean `mu` using the
+#' Cressie--Read discrepancy with power `gamma`.
 #'
 #' @inheritParams HD
-#' @param gamma Finite numeric power. Exact powers \code{-1}, \code{-0.5},
-#'   \code{0}, and \code{1} use [EL()], [HD()], [ET()], and [EuL()],
+#' @param gamma Finite numeric power. Exact powers `-1`, `-0.5`,
+#'   `0`, and `1` use [EL()], [HD()], [ET()], and [EuL()],
 #'   respectively.
 #' @param ... Additional arguments passed to the selected solver. For example,
-#'   \code{type = "EL1"} selects the multivariate EL solver for a scalar
-#'   moment, and \code{vt} overrides the variance weights of [EuL()]. For
+#'   `type = "EL1"` selects the multivariate EL solver for a scalar
+#'   moment, and `vt` overrides the variance weights of [EuL()]. For
 #'   other powers, the numerical controls are those documented in [HD()].
 #'
 #' @details
@@ -1133,21 +1126,21 @@ QEL <- function(z, mu = NULL, ct = NULL, shift = NULL, lambda.init = NULL,
 #' Here \eqn{w_i} are the normalised processed counts, and
 #' \eqn{h_\gamma(r)=[r^{\gamma+1}-1-(\gamma+1)(r-1)]/[\gamma(\gamma+1)]}.
 #' The score is minus the exact fitted discrepancy times the total processed
-#' count. Non-negative implied probabilities can be zero when \code{gamma > 0}.
+#' count. Non-negative implied probabilities can be zero when `gamma > 0`.
 #' Large absolute powers or highly uneven counts can make the tilt near a
 #' cutoff difficult to resolve numerically; the solver checks the fitted moments.
 #'
-#' At \code{gamma = 1}, [EuL()] provides the signed quadratic fit. The
-#' variance weights default to \code{vt = ct} in this branch, so both sets
+#' At `gamma = 1`, [EuL()] provides the signed quadratic fit. The
+#' variance weights default to `vt = ct` in this branch, so both sets
 #' of weights agree for the one-weight Cressie--Read problem. An explicit
-#' \code{vt} is passed through to [EuL()].
+#' `vt` is passed through to [EuL()].
 #'
 #' @return A list in the format of the selected solver. General powers use
-#'   the fields documented in [HD()], with \code{lam} in the Newey--Smith
+#'   the fields documented in [HD()], with `lam` in the Newey--Smith
 #'   convention. Directional derivatives are unavailable along rays that
 #'   cross a hull face. If requested, the second directional derivative can be
-#'   \code{NA} at a clipping threshold or with a singular Hessian.
-#' @seealso [EL()], \code{\link[=GEL]{GEL()}}, [smoothEmplik()]
+#'   `NA` at a clipping threshold or with a singular Hessian.
+#' @seealso [EL()], [GEL()], [smoothEmplik()]
 #' @export
 CR <- function(z, mu = NULL, ct = NULL, gamma = -1, return.weights = FALSE, verbose = FALSE, ...) {
   validateCRGamma(gamma)
@@ -1219,15 +1212,15 @@ CR <- function(z, mu = NULL, ct = NULL, gamma = -1, return.weights = FALSE, verb
 #' Empirical likelihood with automatic dimension selection
 #'
 #' Calls [EL0()] for a scalar moment and [EL1()] for vector moments.
-#' Use \code{\link[=GEL]{GEL()}} to select other estimators or augment the sample.
+#' Use [GEL()] to select other estimators or augment the sample.
 #'
 #' @inheritParams EL1
-#' @param type Solver selection. The default \code{"auto"} uses the number of
-#'   columns of \code{z}. Supply \code{"EL1"} to use the multivariate solver
+#' @param type Solver selection. The default `"auto"` uses the number of
+#'   columns of `z`. Supply `"EL1"` to use the multivariate solver
 #'   for a scalar moment.
 #' @param ... Additional arguments passed to the selected solver.
-#' @return The selected solver's result, with its name in the \code{"method"} attribute.
-#' @seealso \code{\link[=GEL]{GEL()}}, [EL0()], [EL1()]
+#' @return The selected solver's result, with its name in the `"method"` attribute.
+#' @seealso [GEL()], [EL0()], [EL1()]
 #' @examples
 #' EL(-4:5, mu = 0)
 #' EL(-4:5, mu = 0, type = "EL1")
@@ -1249,40 +1242,41 @@ EL <- function(z, ct = NULL, mu = NULL, shift = NULL,
 #' the score or augments the sample to address a convex-hull failure.
 #'
 #' @inheritParams EL1
-#' @param type Estimator. \code{"auto"} chooses [EL0()] for a scalar moment
-#'   and [EL1()] for vector moments. The other choices select a named estimator.
-#' @param chull.fail Convex-hull treatment. \code{"none"} uses the original
-#'   score. \code{"taylor"} and \code{"wald"} continue it with
-#'   \code{\link[=ExGEL1]{ExGEL1()}} and \code{\link[=ExGEL2]{ExGEL2()}}, respectively.
-#'   \code{"adjusted"} adds one point following
-#'   \insertCite{chen2008adjusted}{smoothemplik}. \code{"adjusted2"} adds one
+#' @param type Estimator. `"auto"` chooses [EL0()] for a scalar moment
+#'   and [EL1()] for vector moments. The other choices select a named estimator:
+#'   `"EL0"`, `"EL1"`, `"EuL"`, `"ET"`, `"HD"`, `"CR"`, or `"QEL"`.
+#' @param chull.fail Convex-hull treatment. `"none"` uses the original
+#'   score. `"taylor"` and `"wald"` continue it with
+#'   [ExGEL1()] and [ExGEL2()], respectively.
+#'   `"adjusted"` adds one point following
+#'   \insertCite{chen2008adjusted}{smoothemplik}. `"adjusted2"` adds one
 #'   point for a scalar moment or two for vector moments following
-#'   \insertCite{liu2010adjusted}{smoothemplik}. \code{"balanced"} follows
+#'   \insertCite{liu2010adjusted}{smoothemplik}. `"balanced"` follows
 #'   \insertCite{emerson2009calibration}{smoothemplik} and adds two points when
 #'   the target differs from the weighted sample mean.
-#' @param exgel.control Splice controls passed to \code{\link[=ExGEL1]{ExGEL1()}}
-#'   or \code{\link[=ExGEL2]{ExGEL2()}} when extrapolation is selected.
-#' @param ... Named arguments passed to the selected estimator. Supply
-#'   \code{gamma} for \code{type = "CR"}. For extrapolation, estimator names
-#'   \code{"EL"}, \code{"ET"}, and \code{"HD"} also stand for their powers.
+#' @param exgel.control Splice controls passed to [ExGEL1()]
+#'   or [ExGEL2()] when extrapolation is selected.
+#' @param ... Named arguments passed to the selected estimator.
+#'   For `type = "CR"`, supply the power as `gamma`. With extrapolation,
+#'   `gamma` also accepts `"EL"`, `"ET"`, and `"HD"` as aliases for their usual powers.
 #' @details
-#' Euclidean likelihood, including \code{type = "CR", gamma = 1}, does
-#' not accept convex-hull adjustments or extrapolation.
+#' Euclidean likelihood, including `type = "CR", gamma = 1`, does
+#' not accept convex-hull adjustments or extrapolation because they are unnecessary.
 #'
-#' The Bartlett calibration in \code{"adjusted2"} is derived for ordinary
+#' The Bartlett calibration in `"adjusted2"` is derived for ordinary
 #' empirical likelihood. For other estimators the pseudo-points provide a
 #' convex-hull adjustment. The balanced adjustment uses \eqn{s=1.6}. For
 #' integer frequency counts, each pseudo-point has count one.
-#' @return The selected estimator's result, with its name in the \code{"method"}
-#'   attribute and any pseudo-observations in the \code{"point1"} and
-#'   \code{"point2"} attributes. Returned probabilities include the added rows.
-#'   The \code{"total.count"} attribute records the processed count used to
+#' @return The selected estimator's result, with its name in the `"method"`
+#'   attribute and any pseudo-observations in the `"point1"` and
+#'   `"point2"` attributes. Returned probabilities include the added rows.
+#'   The `"total.count"` attribute records the processed count used to
 #'   scale the score. With Taylor or Wald extrapolation, the result gives
-#'   the continued score in \code{logelr}; fitted probabilities, multipliers,
+#'   the continued score in `logelr`; fitted probabilities, multipliers,
 #'   and optimiser diagnostics are unavailable for this mode.
 #' @references
 #' \insertAllCited{}
-#' @seealso [EL()], \code{\link[=CR]{CR()}}, \code{\link[=ExGEL1]{ExGEL1()}}, \code{\link[=ExGEL2]{ExGEL2()}}
+#' @seealso [EL()], [CR()], [ExGEL1()], [ExGEL2()]
 #' @examples
 #' GEL(1:9, mu = 12, chull.fail = "adjusted")
 #' GEL(1:9, mu = 12, type = "HD", chull.fail = "balanced")

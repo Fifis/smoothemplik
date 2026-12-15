@@ -29,11 +29,11 @@ HD(
 \item{z}{Numeric vector or matrix with observations in rows and
 coordinates in columns.}
 
-\item{mu}{Hypothesised mean, default \code{(0 ... 0)} in \eqn{R^{\mathrm{ncol}(z)}}{R^ncol(z)}.}
+\item{mu}{Hypothesised mean, default \verb{(0 ... 0)} in \eqn{R^{\mathrm{ncol}(z)}}{R^ncol(z)}.}
 
 \item{ct}{Numeric count variable with non-negative values that indicates the multiplicity of observations.}
 
-\item{lambda.init}{Starting lambda, default \code{(0 ... 0)}. Improves speed and accuracy
+\item{lambda.init}{Starting lambda, default \verb{(0 ... 0)}. Improves speed and accuracy
 in sequential problems if supplied from the previous iteration.}
 
 \item{return.weights}{Logical: if \code{TRUE}, returns the empirical probabilities.
@@ -55,7 +55,7 @@ count-weighted sample mean towards \code{mu}?}
 \item{alpha}{Backtracking line search Armijo parameter: acceptance of a decrease in function value
 by \eqn{\alpha f}{ALPHA*f} of the prediction based on the linear extrapolation. Smaller makes acceptance easier.}
 
-\item{beta}{Backtracking step shrinkage factor in \code{[0, 1]}. 0.1 corresponds to a very crude search,
+\item{beta}{Backtracking step shrinkage factor in \verb{[0, 1]}. 0.1 corresponds to a very crude search,
 0.8 corresponds to a less crude search.}
 
 \item{backeps}{Backtrack threshold, a small slack added to Armijo RHS: the search can miss by this much.
@@ -66,7 +66,7 @@ Consider setting it to \code{1e-10} if backtracking seems to be failing due to r
 on the norm of the fitted moment residual after
 scaling each non-zero centred column by its largest absolute value.}
 
-\item{steptol}{Step tolerance: stop if the relative size is tiny: \code{||x2-x1||/max(1, ||x2||) < steptol}.}
+\item{steptol}{Step tolerance: stop if the relative size is tiny: \verb{||x2-x1||/max(1, ||x2||) < steptol}.}
 
 \item{ftol}{Function change tolerance: stop if the relative function-value change is less than \code{ftol}.}
 

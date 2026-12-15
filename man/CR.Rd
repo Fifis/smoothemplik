@@ -18,7 +18,7 @@ CR(
 \item{z}{Numeric vector or matrix with observations in rows and
 coordinates in columns.}
 
-\item{mu}{Hypothesised mean, default \code{(0 ... 0)} in \eqn{R^{\mathrm{ncol}(z)}}{R^ncol(z)}.}
+\item{mu}{Hypothesised mean, default \verb{(0 ... 0)} in \eqn{R^{\mathrm{ncol}(z)}}{R^ncol(z)}.}
 
 \item{ct}{Numeric count variable with non-negative values that indicates the multiplicity of observations.}
 

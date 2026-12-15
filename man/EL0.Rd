@@ -46,18 +46,17 @@ including \code{renormalise}, \code{tolerance}, and \code{truncate.to}.}
 }
 \value{
 A list with the following elements:
-
-\describe{
-\item{logelr}{Logarithm of the empirical likelihood ratio.}
-\item{lam}{The Lagrange multiplier.}
-\item{wts}{Observation weights/probabilities (of the same length as \code{z}).}
-\item{iter}{The number of iterations used (from \code{brentZero}).}
-\item{bracket}{The admissible interval for lambda (that is, yielding weights between 0 and 1).}
-\item{estim.prec}{The approximate estimated precision of lambda (from \code{brentZero}).}
-\item{f.root}{The value of the derivative of the objective function w.r.t. lambda at the root (from \code{brentZero}). Values \code{> sqrt(.Machine$double.eps)} indicate convergence problems.}
-\item{deriv}{If requested, the first two derivatives of log-ELR w.r.t. \code{mu}}
-\item{exitcode}{An integer indicating the reason of termination.}
-\item{message}{Character string describing the optimisation termination status.}
+\itemize{
+\item \code{logelr} Logarithm of the empirical likelihood ratio.
+\item \code{lam} The Lagrange multiplier.
+\item \code{wts} Observation weights/probabilities (of the same length as \code{z}).
+\item \code{iter} The number of iterations used (from \code{brentZero}).
+\item \code{bracket} The admissible interval for lambda (that is, yielding weights between 0 and 1).
+\item \code{estim.prec} The approximate estimated precision of lambda (from \code{brentZero}).
+\item \code{f.root} The value of the derivative of the objective function w.r.t. lambda at the root (from \code{brentZero}). Values \verb{> sqrt(.Machine$double.eps)} indicate convergence problems.
+\item \code{deriv} If requested, the first two derivatives of log-ELR w.r.t. \code{mu}
+\item \code{exitcode} An integer indicating the reason of termination.
+\item \code{message} Character string describing the optimisation termination status.
 }
 }
 \description{

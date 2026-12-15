@@ -6,46 +6,46 @@
 #'   Returns a numeric vector or a numeric matrix with one observation per row.
 #' @param theta A parameter at which the moment function is evaluated.
 #' @param data A data object on which the moment function is computed.
-#' @param type Character: \code{"auto"} for empirical likelihood, \code{"EuL"} for Euclidean likelihood,
-#'   \code{"EL0"} for one-dimensional empirical likelihood. \code{"EL0"} is *strongly*
+#' @param type Character: `"auto"` for empirical likelihood, `"EuL"` for Euclidean likelihood,
+#'   `"EL0"` for one-dimensional empirical likelihood. `"EL0"` is *strongly*
 #'   recommended for 1-dimensional moment functions because it is faster and more robust:
 #'   it searches for the Lagrange multiplier directly and has nice fail-safe options
-#'   for convex hull failure. Use \code{"ET"}, \code{"HD"}, or \code{"CR"} for
+#'   for convex hull failure. Use `"ET"`, `"HD"`, or `"CR"` for
 #'   exponential tilting, Hellinger distance, or general Cressie--Read likelihood.
-#' @param gamma Power passed to \code{\link[=CR]{CR()}} when \code{type = "CR"}.
-#'   With extrapolation, \code{"EL"}, \code{"ET"}, and \code{"HD"} also stand for
-#'   their powers. For other types, an explicitly supplied \code{gamma} is passed to the moment function.
-#' @param criterion Score to aggregate for \code{type = "CR"}. The default
-#'   \code{"discrepancy"} uses the exact local Cressie--Read discrepancy.
-#'   \code{"gel"} uses the centred local GEL criterion. For other types,
-#'   an explicitly supplied \code{criterion} is passed to the moment function.
+#' @param gamma Power passed to [CR()] when `type = "CR"`.
+#'   With extrapolation, `"EL"`, `"ET"`, and `"HD"` also stand for
+#'   their powers. For other types, an explicitly supplied `gamma` is passed to the moment function.
+#' @param criterion Score to aggregate for `type = "CR"`. The default
+#'   `"discrepancy"` uses the exact local Cressie--Read discrepancy.
+#'   `"gel"` uses the centred local GEL criterion. For other types,
+#'   an explicitly supplied `criterion` is passed to the moment function.
 #' @param sel.weights Either a matrix with valid kernel smoothing weights with rows adding up to 1,
-#'   or a function that computes the kernel weights based on the \code{data} argument passed to \code{...}.
-#' @param weight.control Passed to \code{\link[=GEL]{GEL()}}.
-#' @param chull.fail Passed to \code{\link[=GEL]{GEL()}}.
-#' @param exgel.control Splice controls passed to \code{\link[=GEL]{GEL()}} for Taylor or Wald extrapolation.
-#' @param kernel.args A list of arguments passed to \code{kernelWeights()} if
-#'   \code{sel.weights} is a function.
+#'   or a function that computes the kernel weights based on the `data` argument passed to `...`.
+#' @param weight.control Passed to [GEL()].
+#' @param chull.fail Passed to [GEL()].
+#' @param exgel.control Splice controls passed to [GEL()] for Taylor or Wald extrapolation.
+#' @param kernel.args A list of arguments passed to `kernelWeights()` if
+#'   `sel.weights` is a function.
 #' @param minus If TRUE, returns SEL times -1 (for optimisation via minimisation).
-#' @param cores The number of cores used by \code{parallel::mclapply} to speed up the computation.
+#' @param cores The number of cores used by `parallel::mclapply` to speed up the computation.
 #' @param chunks The number of chunks into which the weight matrix is split for memory saving.
 #' One chunk is good for sample sizes 2000 and below. If equal to the number of observations, then,
 #' the smoothed likelihoods are computed in series, which saves memory but computes kernel weights at
 #' every step of a loop, increasing CPU time.
-#' If \code{cores} is greater than 1, parallelisation occurs within each chunk.
+#' If `cores` is greater than 1, parallelisation occurs within each chunk.
 #' @param sparse Logical: convert the weight matrix to a sparse one?
-#' @param verbose If \code{TRUE}, a progress bar is made to display the evaluation progress in case partial or full memory saving is in place.
+#' @param verbose If `TRUE`, a progress bar is made to display the evaluation progress in case partial or full memory saving is in place.
 #' @param bad.value Replace non-finite individual SEL values with this value.
 #'   May be useful if the optimiser does not allow specific non-finite values (like L-BFGS-B).
-#' @param attach.attributes If \code{"none"}, returns just the sum of expected likelihoods;
+#' @param attach.attributes If `"none"`, returns just the sum of expected likelihoods;
 #' otherwise, attaches certain attributes for diagnostics:
-#' \code{"ELRs"} for expected likelihoods,
-#' \code{"residuals"} for the residuals (moment function values),
-#' \code{"lam"} for the Lagrange multipliers lambda in the EL problems,
-#' \code{"nabla"} for d/d(lambda)EL (should be close to zero because this must be true for any \code{theta}),
-#' \code{"exitcode"} for the \code{EL} exit codes (0 for success),
-#' \code{"probabilities"} for the matrix of weights (very large, not recommended for sample sizes larger than 2000).
-#' @param ... Passed to \code{rho}.
+#' `"ELRs"` for expected likelihoods,
+#' `"residuals"` for the residuals (moment function values),
+#' `"lam"` for the Lagrange multipliers lambda in the EL problems,
+#' `"nabla"` for d/d(lambda)EL (should be close to zero because this must be true for any `theta`),
+#' `"exitcode"` for the `EL` exit codes (0 for success),
+#' `"probabilities"` for the matrix of weights (very large, not recommended for sample sizes larger than 2000).
+#' @param ... Passed to `rho`.
 #'
 #' @details
 #' Each kernel row defines an empirical reference distribution for a local
@@ -56,20 +56,20 @@
 #' At a fixed parameter value the two profiles give the same fitted row
 #' probabilities. Their nonlinear relation can change the outer estimate
 #' when the scores are summed. The function returns \eqn{-\sum_i N_iD_i}
-#' by default or \eqn{-\sum_i N_iQ_i} with \code{criterion = "gel"}, where
+#' by default or \eqn{-\sum_i N_iQ_i} with `criterion = "gel"`, where
 #' \eqn{N_i} is the total processed count for the row (one by default).
 #' Taylor and Wald extrapolation continue the selected criterion before the
 #' row scores are summed. In this mode, fitted probabilities and optimiser
-#' diagnostics are unavailable. \code{SEL()} is an alias for \code{smoothEmplik()}.
+#' diagnostics are unavailable. `SEL()` is an alias for `smoothEmplik()`.
 #'
 #' @references
 #' Smith, R. J. (2007a). Efficient information theoretic inference for conditional
-#' moment restrictions. \emph{Journal of Econometrics}, 138(2), 430--460.
-#' \doi{10.1016/j.jeconom.2006.05.004}.
+#' moment restrictions. *Journal of Econometrics*, 138(2), 430--460.
+#' [doi:10.1016/j.jeconom.2006.05.004](https://doi.org/10.1016/j.jeconom.2006.05.004).
 #'
 #' Smith, R. J. (2007b). Local GEL methods for conditional moment restrictions.
-#' In \emph{The Refinement of Econometric Estimation and Test Procedures}, 100--122.
-#' \doi{10.1017/CBO9780511493157.007}.
+#' In *The Refinement of Econometric Estimation and Test Procedures*, 100--122.
+#' [doi:10.1017/CBO9780511493157.007](https://doi.org/10.1017/CBO9780511493157.007).
 #'
 #' @return A scalar with the SEL value and, if requested, attributes containing the diagnostic information attached to it.
 #' @export
@@ -116,14 +116,12 @@
 #' SEL(c(0, 0), chull.fail = "balanced")
 #'
 #' # The next example is very slow; approx. 1 minute
-#' \donttest{
 #' # Experiment: a small bandwidth so that the spanning condition should fail often
 #' # It yields an appalling estimator
 #' w <- kernelWeights(x, PIT = TRUE, bw = 0.15, kernel = "epanechnikov")
 #' w <- w / rowSums(w)
 #' b.SELa <- optim(c(0, 0), SEL, chull.fail = "adjusted",
 #'                 method = "BFGS", control = ctl)
-#' }
 #' w <- kernelWeights(x, PIT = TRUE, bw = 0.15, kernel = "epanechnikov")
 #' w <- w / rowSums(w)
 #' # In this sense, Euclidean likelihood is robust to convex hull violations
@@ -401,10 +399,10 @@ crLocalGELFit <- function(fit, gamma, total) {
 #' time-consuming subsetting operations and memory-consuming matrix multiplications. We do not want to rely on extra packages for
 #' sparse matrix manipulation since the EL smoothing weights are usually fixed at the beginning, and need not be recomputed dynamically,
 #' so we recommend applying this function to the rows of a matrix. In order to avoid numerical instability, the weights are trimmed
-#' at \code{0.01 / length(x)}. Using too much trimming may cause the spanning condition to fail (the moment function values can have the same sign in some neighbourhoods).
+#' at `0.01 / length(x)`. Using too much trimming may cause the spanning condition to fail (the moment function values can have the same sign in some neighbourhoods).
 #'
 #' @param x A numeric vector or matrix (with many close-to-zero elements).
-#' @param trim A trimming function that returns a threshold value below which the weights are ignored. In common applications, this function should tend to 0 as the length of \code{x} increases.
+#' @param trim A trimming function that returns a threshold value below which the weights are ignored. In common applications, this function should tend to 0 as the length of `x` increases.
 #' @param renormalise Logical: renormalise the sum of weights to one after trimming?
 #'
 #' @return A list with indices and values of non-zero elements.
@@ -435,9 +433,9 @@ sparseMatrixToList <- function(x, trim = NULL, renormalise = FALSE)
 #'
 #' @param x A numeric vector (with many close-to-zero elements).
 #' @param bw A numeric scalar or a vector passed to `kernelWeights`.
-#' @param trim A trimming function that returns a threshold value below which the weights are ignored. In common applications, this function should tend to 0 as the length of \code{x} increases.
+#' @param trim A trimming function that returns a threshold value below which the weights are ignored. In common applications, this function should tend to 0 as the length of `x` increases.
 #' @param renormalise Logical; passed to `sparseVectorToList`.
-#' @param ... Other arguments pased to \code{kernelWeights}.
+#' @param ... Other arguments pased to `kernelWeights`.
 #'
 #' @return A list with indices of large enough elements.
 #' @export

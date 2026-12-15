@@ -180,14 +180,12 @@ SEL(c(0, 0), chull.fail = "adjusted2")
 SEL(c(0, 0), chull.fail = "balanced")
 
 # The next example is very slow; approx. 1 minute
-\donttest{
 # Experiment: a small bandwidth so that the spanning condition should fail often
 # It yields an appalling estimator
 w <- kernelWeights(x, PIT = TRUE, bw = 0.15, kernel = "epanechnikov")
 w <- w / rowSums(w)
 b.SELa <- optim(c(0, 0), SEL, chull.fail = "adjusted",
                 method = "BFGS", control = ctl)
-}
 w <- kernelWeights(x, PIT = TRUE, bw = 0.15, kernel = "epanechnikov")
 w <- w / rowSums(w)
 # In this sense, Euclidean likelihood is robust to convex hull violations
@@ -233,9 +231,9 @@ par(oldpar)
 \references{
 Smith, R. J. (2007a). Efficient information theoretic inference for conditional
 moment restrictions. \emph{Journal of Econometrics}, 138(2), 430--460.
-\doi{10.1016/j.jeconom.2006.05.004}.
+\href{https://doi.org/10.1016/j.jeconom.2006.05.004}{doi:10.1016/j.jeconom.2006.05.004}.
 
 Smith, R. J. (2007b). Local GEL methods for conditional moment restrictions.
 In \emph{The Refinement of Econometric Estimation and Test Procedures}, 100--122.
-\doi{10.1017/CBO9780511493157.007}.
+\href{https://doi.org/10.1017/CBO9780511493157.007}{doi:10.1017/CBO9780511493157.007}.
 }

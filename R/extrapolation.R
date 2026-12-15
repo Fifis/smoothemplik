@@ -2,19 +2,19 @@
 #'
 #' @param z Numeric observations, one observation per row for multivariate data.
 #' @param mu Scalar targets for univariate data, or one row per target for multivariate data.
-#' @param gamma Finite Cressie--Read power or one of \code{"EL"}, \code{"ET"}, and \code{"HD"}.
-#'   Euclidean likelihood (\code{"EuL"} or \code{1}) requires no extrapolation.
+#' @param gamma Finite Cressie--Read power or one of `"EL"`, `"ET"`, and `"HD"`.
+#'   Euclidean likelihood (`"EuL"` or `1`) requires no extrapolation.
 #' @param type For empirical likelihood, choose [EL0()] or [EL1()]. The default selects by dimension.
-#' @param exgel.control A list controlling the splice. \code{xlim} is \code{"auto"} or a pair
-#'   of univariate splice points. \code{fmax} is the target value of minus twice the
+#' @param exgel.control A list controlling the splice. `xlim` is `"auto"` or a pair
+#'   of univariate splice points. `fmax` is the target value of minus twice the
 #'   log-ratio. For multivariate data it defaults to a chi-squared quantile with parameters
-#'   \code{p} and \code{df}, which default to \code{0.999} and the effective moment dimension.
-#' @param ... Additional arguments passed to the selected solver, including \code{ct} and
-#'   \code{weight.control}.
+#'   `p` and `df`, which default to `0.999` and the effective moment dimension.
+#' @param ... Additional arguments passed to the selected solver, including `ct` and
+#'   `weight.control`.
 #'
 #' @returns A numeric vector of extrapolated log-ratios in target order.
-#' @details \code{\link[=ExGEL1]{ExGEL1()}} continues the exact log-ratio using a second-order Taylor expansion.
-#' \code{\link[=ExGEL2]{ExGEL2()}} uses the Mahalanobis ray radius \eqn{s}, with Wald statistic \eqn{s^2}, and
+#' @details [ExGEL1()] continues the exact log-ratio using a second-order Taylor expansion.
+#' [ExGEL2()] uses the Mahalanobis ray radius \eqn{s}, with Wald statistic \eqn{s^2}, and
 #' joins the exact log-ratio to the Wald tail by a tangent line or a convex exponential bridge.
 #' If the bridge cannot be verified, it uses the Taylor continuation at the same splice.
 #' When the requested level cannot be reached at a usable interior point on a ray, both

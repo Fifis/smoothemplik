@@ -17,7 +17,7 @@ If \code{NULL} (default), equal weights are used.}
 
 \item{na.rm}{Logical: should \code{NA} values in \code{x} or \code{w} be removed?}
 
-\item{...}{Further arguments passed to \code{\link[=weighted.mean]{weighted.mean()}} (for compatibility).}
+\item{...}{Further arguments passed to \code{\link[stats:weighted.mean]{weighted.mean()}} (for compatibility).}
 }
 \value{
 A single numeric value: the trimmed weighted mean of \code{x}. Returns \code{NA_real_}
@@ -60,5 +60,5 @@ trimmed.weighted.mean(z, trim = 0.20, w = w)  # Weighted trimmed mean
 trimmed.weighted.mean(z, trim = 0.5,  w = w)  # Weighted median
 }
 \seealso{
-\code{\link[=mean]{mean()}} for the unweighted trimmed mean, \code{\link[=weighted.mean]{weighted.mean()}} for the untrimmed weighted mean.
+\code{\link[base:mean]{mean()}} for the unweighted trimmed mean, \code{\link[stats:weighted.mean]{weighted.mean()}} for the untrimmed weighted mean.
 }

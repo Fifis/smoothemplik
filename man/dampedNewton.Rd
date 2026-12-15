@@ -18,7 +18,7 @@ dampedNewton(
 \arguments{
 \item{fn}{A function that returns a list: f, f', f''.
 If the function takes vector arguments, the dimensions of the list components must
-be 1, \code{dim X}, \code{(dim X) x (dim X)}. The function must be (must be twice continuously
+be 1, \verb{dim X}, \verb{(dim X) x (dim X)}. The function must be (must be twice continuously
 differentiable at x)}
 
 \item{par}{Numeric vector: starting point.}
