@@ -858,7 +858,8 @@ ET <- function(z, mu = NULL, ct = NULL, lambda.init = NULL,
 #'   coordinates in columns.
 #' @param deriv Logical. Return the first two directional derivatives of
 #'   `logelr` with respect to `mu` along the ray from the
-#'   count-weighted sample mean towards `mu`?
+#'   count-weighted sample mean towards `mu`. When the target coincides with
+#'   the weighted mean to numerical precision, both derivatives are zero by convention.
 #' @param gradtol Tolerance of the damped Newton optimisear
 #'   on the norm of the fitted moment residual after
 #'   scaling each non-zero centred column by its largest absolute value.

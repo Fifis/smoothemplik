@@ -34,6 +34,21 @@ test_that("weighted HD agrees with the analytical two-observation fit", {
 })
 
 
+test_that("HD and CR distinguish a zero ray from a nearby target", {
+  z <- c(-3, 2)
+  ct <- c(2, 3)
+  # The exact weighted mean is zero, but scaling the moments before the dot product
+  # can produce a non-zero residual. A small, genuine shift must still have curvature.
+  mu <- sum(ct * z) / sum(ct)
+  nearby <- mu + 2^-42 * max(abs(z))
+  curvature <- -sum(ct) / weighted.mean((z - mu)^2, ct)
+  for (gamma in c(-0.5, 0.6)) {
+    expect_identical(CR(z, mu, ct, gamma = gamma, deriv = TRUE)$deriv, c(0, 0))
+    expect_equal(CR(z, nearby, ct, gamma = gamma, deriv = TRUE)$deriv[2L], curvature, tolerance = 1e-10)
+  }
+})
+
+
 test_that("multivariate HD recovers the primal projection and its directional derivatives", {
   z <- rbind(c(-1, -1), c(1, -1), c(-1, 1), c(1, 1), c(10, -10))
   rownames(z) <- letters[1:5]

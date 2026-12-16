@@ -41,7 +41,8 @@ Default is memory-saving (\code{FALSE}).}
 
 \item{deriv}{Logical. Return the first two directional derivatives of
 \code{logelr} with respect to \code{mu} along the ray from the
-count-weighted sample mean towards \code{mu}?}
+count-weighted sample mean towards \code{mu}. When the target coincides with
+the weighted mean to numerical precision, both derivatives are zero by convention.}
 
 \item{weight.control}{List of arguments passed to \code{\link[=processWeights]{processWeights()}}.}
 

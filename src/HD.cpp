@@ -200,7 +200,10 @@ List HDCPP(NumericMatrix z, NumericVector ct, NumericVector mu, NumericVector la
     if (exitcode == 0) {
       // Form the physical ray length, then divide its unit direction by the equilibration factors.
       arma::vec direction = -Z.t() * w;
-      const double length = arma::norm(direction % units, 2);
+      // Round-off in the scaled weighted sum can leave a residual at the mean.
+      constexpr double roundoff = 8.0 * std::numeric_limits<double>::epsilon();
+      const arma::vec magnitude = arma::abs(Z).t() * w;
+      const double length = arma::all(arma::abs(direction) <= roundoff * magnitude) ? 0.0 : arma::norm(direction % units, 2);
       if (length == 0.0) {
         first = second = 0.0;
       } else {
