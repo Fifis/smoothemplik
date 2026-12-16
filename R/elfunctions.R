@@ -1216,7 +1216,7 @@ CR <- function(z, mu = NULL, ct = NULL, gamma = -1, return.weights = FALSE, verb
 #' Use [GEL()] to select other estimators or augment the sample.
 #'
 #' @inheritParams EL1
-#' @param type Solver selection. The default `"auto"` uses the number of
+#' @param type Solver selection. The default `"EL"` uses the number of
 #'   columns of `z`. Supply `"EL1"` to use the multivariate solver
 #'   for a scalar moment.
 #' @param ... Additional arguments passed to the selected solver.
@@ -1227,9 +1227,9 @@ CR <- function(z, mu = NULL, ct = NULL, gamma = -1, return.weights = FALSE, verb
 #' EL(-4:5, mu = 0, type = "EL1")
 #' @export
 EL <- function(z, ct = NULL, mu = NULL, shift = NULL,
-               type = c("auto", "EL1", "EL0"), return.weights = FALSE, verbose = FALSE, ...) {
+               type = c("EL", "EL1", "EL0"), return.weights = FALSE, verbose = FALSE, ...) {
   type <- match.arg(type)
-  if (type == "auto") type <- if (NCOL(z) == 1L) "EL0" else "EL1"
+  if (type == "EL") type <- if (NCOL(z) == 1L) "EL0" else "EL1"
   backend <- if (type == "EL0") EL0 else EL1
   res <- backend(z = z, ct = ct, mu = mu, shift = shift, return.weights = return.weights, verbose = verbose, ...)
   attr(res, "method") <- type
@@ -1243,9 +1243,9 @@ EL <- function(z, ct = NULL, mu = NULL, shift = NULL,
 #' the score or augments the sample to address a convex-hull failure.
 #'
 #' @inheritParams EL1
-#' @param type Estimator. `"auto"` chooses [EL0()] for a scalar moment
-#'   and [EL1()] for vector moments. The other choices select a named estimator:
-#'   `"EL0"`, `"EL1"`, `"EuL"`, `"ET"`, `"HD"`, `"CR"`, or `"QEL"`.
+#' @param type Estimator. The default `"EL"` chooses [EL0()] for a scalar moment
+#'   and [EL1()] for vector moments. The other choices are `"EL0"`, `"EL1"`,
+#'   `"EuL"`, `"ET"`, `"HD"`, `"CR"`, and `"QEL"`.
 #' @param chull.fail Convex-hull treatment. `"none"` uses the original
 #'   score. `"taylor"` and `"wald"` continue it with
 #'   [ExGEL1()] and [ExGEL2()], respectively.
@@ -1285,7 +1285,7 @@ EL <- function(z, ct = NULL, mu = NULL, shift = NULL,
 #' GEL(1:9, mu = 12, type = "CR", gamma = 0.5, chull.fail = "taylor",
 #'     exgel.control = list(xlim = c(2, 8)))
 #' @export
-GEL <- function(z, ct = NULL, mu = NULL, shift = NULL, type = c("auto", "EL1", "EL0", "EuL", "ET", "HD", "CR", "QEL"),
+GEL <- function(z, ct = NULL, mu = NULL, shift = NULL, type = c("EL", "EL1", "EL0", "EuL", "ET", "HD", "CR", "QEL"),
                 chull.fail = c("none", "taylor", "wald", "adjusted", "adjusted2", "balanced"),
                 return.weights = FALSE, verbose = FALSE, ..., weight.control = list(), exgel.control = list()) {
   type <- match.arg(type)
@@ -1308,7 +1308,7 @@ GEL <- function(z, ct = NULL, mu = NULL, shift = NULL, type = c("auto", "EL1", "
     z <- data$z
     mu <- data$mu
     n <- nrow(z)
-    if (type == "auto") type <- if (ncol(z) == 1L) "EL0" else "EL1"
+    if (type == "EL") type <- if (ncol(z) == 1L) "EL0" else "EL1"
     if (type == "EL0" && ncol(z) > 1L) stop("Only one-dimensional vectors or matrices are supported.")
 
     renormalise <- weight.control$renormalise
@@ -1381,7 +1381,7 @@ GEL <- function(z, ct = NULL, mu = NULL, shift = NULL, type = c("auto", "EL1", "
   if (extrapolate) {
     # Use the same prepared count scale for the exact score, splice, and Wald tail.
     backend <- if (chull.fail == "taylor") ExGEL1 else ExGEL2
-    el.type <- if (type %in% c("EL0", "EL1")) type else "auto"
+    el.type <- if (type %in% c("EL0", "EL1")) type else "EL"
     power <- switch(type, CR = gamma, ET = 0, HD = -0.5, -1)
     args$gamma <- NULL
     score <- do.call(backend, c(list(z = z, ct = ct, mu = mu, gamma = power, type = el.type, verbose = verbose,

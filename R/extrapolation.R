@@ -4,7 +4,8 @@
 #' @param mu Scalar targets for univariate data, or one row per target for multivariate data.
 #' @param gamma Finite Cressie--Read power or one of `"EL"`, `"ET"`, and `"HD"`.
 #'   Euclidean likelihood (`"EuL"` or `1`) requires no extrapolation.
-#' @param type For empirical likelihood, choose [EL0()] or [EL1()]. The default selects by dimension.
+#' @param type For empirical likelihood, the default `"EL"` selects [EL0()] for scalar moments
+#'   and [EL1()] for vector moments. For scalar moments, `"EL0"` and `"EL1"` select the solver explicitly.
 #' @param exgel.control A list controlling the splice. `xlim` is `"auto"` or a pair
 #'   of univariate splice points. `fmax` is the target value of minus twice the
 #'   log-ratio. For multivariate data it defaults to a chi-squared quantile with parameters
@@ -84,7 +85,7 @@
 #' ct <- runif(30)
 #' -2*ExGEL1(X, mu = c(-1, -1),  ct = ct)  # Outside the hull
 #' -2*ExGEL2(X, mu = c(-1, -1),  ct = ct)
-ExGEL1 <- function(z, mu, gamma = -1, type = c("auto", "EL0", "EL1"),
+ExGEL1 <- function(z, mu, gamma = -1, type = c("EL", "EL0", "EL1"),
                    exgel.control = list(), ...) {
   setup <- exgelSample(z, gamma, match.arg(type), list(...))
   z <- setup$z
@@ -216,7 +217,7 @@ ExGEL1 <- function(z, mu, gamma = -1, type = c("auto", "EL0", "EL1"),
 
 #' @rdname ExGEL1
 #' @export
-ExGEL2 <- function(z, mu, gamma = -1, type = c("auto", "EL0", "EL1"),
+ExGEL2 <- function(z, mu, gamma = -1, type = c("EL", "EL0", "EL1"),
                    exgel.control = list(), ...) {
   setup <- exgelSample(z, gamma, match.arg(type), list(...))
   z <- setup$z
@@ -391,13 +392,13 @@ exgelSample <- function(z, gamma, type, args) {
   if (!is.numeric(z) || is.complex(z) || !nrow(z) || !ncol(z))
     stop("z must be a non-empty numeric vector or matrix.")
   if (quartic) {
-    type <- "auto"
+    type <- "EL"
     backend <- QEL
   } else if (gamma == -1) {
-    type <- if (ncol(z) > 1L) "EL1" else if (type == "auto") "EL0" else type
+    type <- if (ncol(z) > 1L) "EL1" else if (type == "EL") "EL0" else type
     backend <- if (type == "EL0") EL0 else EL1
   } else {
-    type <- "auto"
+    type <- "EL"
     backend <- if (gamma == 0) ET else if (gamma == -0.5) HD else function(...) CR(..., gamma = gamma)
   }
 

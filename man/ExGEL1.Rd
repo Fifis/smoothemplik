@@ -9,7 +9,7 @@ ExGEL1(
   z,
   mu,
   gamma = -1,
-  type = c("auto", "EL0", "EL1"),
+  type = c("EL", "EL0", "EL1"),
   exgel.control = list(),
   ...
 )
@@ -18,7 +18,7 @@ ExGEL2(
   z,
   mu,
   gamma = -1,
-  type = c("auto", "EL0", "EL1"),
+  type = c("EL", "EL0", "EL1"),
   exgel.control = list(),
   ...
 )
@@ -31,7 +31,8 @@ ExGEL2(
 \item{gamma}{Finite Cressie--Read power or one of \code{"EL"}, \code{"ET"}, and \code{"HD"}.
 Euclidean likelihood (\code{"EuL"} or \code{1}) requires no extrapolation.}
 
-\item{type}{For empirical likelihood, choose \code{\link[=EL0]{EL0()}} or \code{\link[=EL1]{EL1()}}. The default selects by dimension.}
+\item{type}{For empirical likelihood, the default \code{"EL"} selects \code{\link[=EL0]{EL0()}} for scalar moments
+and \code{\link[=EL1]{EL1()}} for vector moments. For scalar moments, \code{"EL0"} and \code{"EL1"} select the solver explicitly.}
 
 \item{exgel.control}{A list controlling the splice. \code{xlim} is \code{"auto"} or a pair
 of univariate splice points. \code{fmax} is the target value of minus twice the

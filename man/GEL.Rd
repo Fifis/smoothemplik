@@ -9,7 +9,7 @@ GEL(
   ct = NULL,
   mu = NULL,
   shift = NULL,
-  type = c("auto", "EL1", "EL0", "EuL", "ET", "HD", "CR", "QEL"),
+  type = c("EL", "EL1", "EL0", "EuL", "ET", "HD", "CR", "QEL"),
   chull.fail = c("none", "taylor", "wald", "adjusted", "adjusted2", "balanced"),
   return.weights = FALSE,
   verbose = FALSE,
@@ -28,9 +28,9 @@ GEL(
 \item{shift}{The value to add in the denominator (useful in case there are extra
 Lagrange multipliers): \eqn{1 + \lambda'Z + shift}{1 + lambda'Z + shift}.}
 
-\item{type}{Estimator. \code{"auto"} chooses \code{\link[=EL0]{EL0()}} for a scalar moment
-and \code{\link[=EL1]{EL1()}} for vector moments. The other choices select a named estimator:
-\code{"EL0"}, \code{"EL1"}, \code{"EuL"}, \code{"ET"}, \code{"HD"}, \code{"CR"}, or \code{"QEL"}.}
+\item{type}{Estimator. The default \code{"EL"} chooses \code{\link[=EL0]{EL0()}} for a scalar moment
+and \code{\link[=EL1]{EL1()}} for vector moments. The other choices are \code{"EL0"}, \code{"EL1"},
+\code{"EuL"}, \code{"ET"}, \code{"HD"}, \code{"CR"}, and \code{"QEL"}.}
 
 \item{chull.fail}{Convex-hull treatment. \code{"none"} uses the original
 score. \code{"taylor"} and \code{"wald"} continue it with

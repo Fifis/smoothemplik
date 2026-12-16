@@ -9,7 +9,7 @@ EL(
   ct = NULL,
   mu = NULL,
   shift = NULL,
-  type = c("auto", "EL1", "EL0"),
+  type = c("EL", "EL1", "EL0"),
   return.weights = FALSE,
   verbose = FALSE,
   ...
@@ -25,7 +25,7 @@ EL(
 \item{shift}{The value to add in the denominator (useful in case there are extra
 Lagrange multipliers): \eqn{1 + \lambda'Z + shift}{1 + lambda'Z + shift}.}
 
-\item{type}{Solver selection. The default \code{"auto"} uses the number of
+\item{type}{Solver selection. The default \code{"EL"} uses the number of
 columns of \code{z}. Supply \code{"EL1"} to use the multivariate solver
 for a scalar moment.}
 

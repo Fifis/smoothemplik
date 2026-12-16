@@ -10,7 +10,7 @@ smoothEmplik(
   theta,
   data,
   sel.weights = NULL,
-  type = c("auto", "EL0", "EL1", "EuL", "ET", "HD", "CR", "QEL"),
+  type = c("EL", "EL0", "EL1", "EuL", "ET", "HD", "CR", "QEL"),
   chull.fail = c("none", "taylor", "wald", "adjusted", "adjusted2", "balanced"),
   kernel.args = list(bw = NULL, kernel = "epanechnikov", order = 2, PIT = TRUE, sparse =
     TRUE),
@@ -34,7 +34,7 @@ SEL(
   theta,
   data,
   sel.weights = NULL,
-  type = c("auto", "EL0", "EL1", "EuL", "ET", "HD", "CR", "QEL"),
+  type = c("EL", "EL0", "EL1", "EuL", "ET", "HD", "CR", "QEL"),
   chull.fail = c("none", "taylor", "wald", "adjusted", "adjusted2", "balanced"),
   kernel.args = list(bw = NULL, kernel = "epanechnikov", order = 2, PIT = TRUE, sparse =
     TRUE),
@@ -64,8 +64,8 @@ Returns a numeric vector or a numeric matrix with one observation per row.}
 \item{sel.weights}{Either a matrix with valid kernel smoothing weights with rows adding up to 1,
 or a function that computes the kernel weights based on the \code{data} argument passed to \code{...}.}
 
-\item{type}{Character: \code{"auto"} for empirical likelihood, \code{"EuL"} for Euclidean likelihood,
-\code{"EL0"} for one-dimensional empirical likelihood. \code{"EL0"} is \emph{strongly}
+\item{type}{The default \code{"EL"} selects \code{"EL0"} for scalar moments and \code{"EL1"}
+for vector moments. Use \code{"EuL"} for Euclidean likelihood. \code{"EL0"} is \emph{strongly}
 recommended for 1-dimensional moment functions because it is faster and more robust:
 it searches for the Lagrange multiplier directly and has nice fail-safe options
 for convex hull failure. Use \code{"ET"}, \code{"HD"}, or \code{"CR"} for

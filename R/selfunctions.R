@@ -6,8 +6,8 @@
 #'   Returns a numeric vector or a numeric matrix with one observation per row.
 #' @param theta A parameter at which the moment function is evaluated.
 #' @param data A data object on which the moment function is computed.
-#' @param type Character: `"auto"` for empirical likelihood, `"EuL"` for Euclidean likelihood,
-#'   `"EL0"` for one-dimensional empirical likelihood. `"EL0"` is *strongly*
+#' @param type The default `"EL"` selects `"EL0"` for scalar moments and `"EL1"`
+#'   for vector moments. Use `"EuL"` for Euclidean likelihood. `"EL0"` is *strongly*
 #'   recommended for 1-dimensional moment functions because it is faster and more robust:
 #'   it searches for the Lagrange multiplier directly and has nice fail-safe options
 #'   for convex hull failure. Use `"ET"`, `"HD"`, or `"CR"` for
@@ -164,7 +164,7 @@
 #' par(oldpar)
 #' }
 smoothEmplik <- function(rho, theta, data, sel.weights = NULL,
-                         type = c("auto", "EL0", "EL1", "EuL", "ET", "HD", "CR", "QEL"),
+                         type = c("EL", "EL0", "EL1", "EuL", "ET", "HD", "CR", "QEL"),
                          chull.fail = c("none", "taylor", "wald", "adjusted", "adjusted2", "balanced"),
                          kernel.args = list(bw = NULL, kernel = "epanechnikov", order = 2, PIT = TRUE, sparse = TRUE),
                          weight.control = list(renormalise = TRUE, tolerance = 0, truncate.to = 0),
@@ -203,7 +203,7 @@ smoothEmplik <- function(rho, theta, data, sel.weights = NULL,
     if (!minus) return(bad.value) else return(-bad.value)
   }
 
-  if (type == "auto") type <- if (NCOL(rho.series) == 1) "EL0" else "EL1"
+  if (type == "EL") type <- if (NCOL(rho.series) == 1) "EL0" else "EL1"
   n <- NROW(rho.series)  # length or nrow
   if (is.null(chunks)) chunks <- ceiling(n / 2000)
   if (any("none" %in% attach.attributes)) attach.attributes <- "none"
