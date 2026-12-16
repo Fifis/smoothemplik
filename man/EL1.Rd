@@ -21,16 +21,7 @@ EL1(
   weight.control = list(allow.negative = FALSE, renormalise = FALSE, tolerance = NULL,
     truncate.to = 0),
   log.control = list(order = NULL, lower = NULL, upper = NULL),
-  thresh = 1e-30,
-  itermax = 100L,
-  verbose = FALSE,
-  alpha = 0.3,
-  beta = 0.8,
-  backeps = 0,
-  gradtol = 1e-12,
-  steptol = 1e-12,
-  ftol = 1e-14,
-  stallmax = 5
+  newton.control = list()
 )
 }
 \arguments{
@@ -60,30 +51,21 @@ of log-ELR w.r.t. \code{mu} in the direction of the hypothesised value.}
 lower (default \code{1/NROW(z)}) and upper (default \code{Inf}) bounds beyond which it should occur
 (all three are spassed to \code{\link[=logTaylor]{logTaylor()}}).}
 
-\item{thresh}{Target tolerance on the squared Newton decrement: loop stops when \code{decr^2 <= thresh}.
-(If \code{verbose} is \code{TRUE}, decrement itself is printed.)}
+\item{newton.control}{Named list of optional damped Newton settings.
+\itemize{
+\item \code{thresh} is the tolerance on the squared Newton decrement (default \code{1e-30}).
+\item \code{itermax} is the iteration limit (default \code{100L}).
+\item \code{verbose} enables iteration tracing and fit diagnostics (default \code{FALSE}).
+\item \code{alpha} is the Armijo sufficient-decrease factor (default \code{0.3}).
+\item \code{beta} is the backtracking step multiplier (default \code{0.8}).
+\item \code{backeps} is the slack in the Armijo condition (default \code{0}).
+\item \code{gradtol} is the gradient-norm tolerance (default \code{1e-12}).
+\item \code{steptol} is the relative step tolerance (default \code{1e-12}).
+\item \code{ftol} is the relative objective-change tolerance (default \code{1e-14}).
+\item \code{stallmax} is the number of consecutive iterations below both relative tolerances (default \code{5L}).
+}
 
-\item{itermax}{Maximum number of outer iterations of the damped Newton method (seems ample).}
-
-\item{verbose}{Logical: print output diagnostics?}
-
-\item{alpha}{Backtracking line search Armijo parameter: acceptance of a decrease in function value
-by \eqn{\alpha f}{ALPHA*f} of the prediction based on the linear extrapolation. Smaller makes acceptance easier.}
-
-\item{beta}{Backtracking step shrinkage factor in \verb{[0, 1]}. 0.1 corresponds to a very crude search,
-0.8 corresponds to a less crude search.}
-
-\item{backeps}{Backtrack threshold, a small slack added to Armijo RHS: the search can miss by this much.
-Accept if \eqn{f(x+tp) \le f(x)+\alpha t g'p + \mathrm{backeps}}{f(x+tp) <= f(x) + alpha\*t\*g'p + backeps}.
-Consider setting it to \code{1e-10} if backtracking seems to be failing due to round-off.}
-
-\item{gradtol}{Gradient tolerance: stop if \verb{||g|| <= gradtol}.}
-
-\item{steptol}{Step tolerance: stop if the relative size is tiny: \verb{||x2-x1||/max(1, ||x2||) < steptol}.}
-
-\item{ftol}{Function change tolerance: stop if the relative function-value change is less than \code{ftol}.}
-
-\item{stallmax}{Stop if both \code{rel_step <= steptol} and \code{rel_f <= ftol} hold for this many consecutive iterations.}
+For \code{\link[=HD]{HD()}} and general-power \code{\link[=CR]{CR()}}, \code{steptol} and \code{ftol} default to zero.}
 }
 \value{
 A list with the following values:
@@ -128,7 +110,7 @@ earth <- c(
   5.5, 5.61, 4.88, 5.07, 5.26, 5.55, 5.36, 5.29, 5.58, 5.65, 5.57, 5.53, 5.62, 5.29,
   5.44, 5.34, 5.79, 5.1, 5.27, 5.39, 5.42, 5.47, 5.63, 5.34, 5.46, 5.3, 5.75, 5.68, 5.85
 )
-EL1(earth, mu = 5.517, verbose = TRUE) # 5.517 is the modern accepted value
+EL1(earth, mu = 5.517, newton.control = list(verbose = TRUE)) # 5.517 is the modern accepted value
 
 # Linear regression through empirical likelihood
 coef.lm <- coef(lm(mpg ~ hp + am, data = mtcars))
@@ -138,14 +120,14 @@ foc.lm <- function(par, x, y) {  # The sample average of this
   resid <- y - drop(x \%*\% par)   # must be 0
   resid * x
 }
-minusEL <- function(par) -EL1(foc.lm(par, xmat, yvec), itermax = 10)$logelr
+minusEL <- function(par) -EL1(foc.lm(par, xmat, yvec), newton.control = list(itermax = 10L))$logelr
 coef.el <- optim(c(26, -0.06, 5.3), minusEL, control = list(maxit = 100))$par
 abs(coef.el - coef.lm) / coef.lm  # Relative difference
 
 # Likelihood ratio testing without any variance estimation
 # Define the profile empirical likelihood for the coefficient on am
 minusPEL <- function(par.free, par.am)
-  -EL1(foc.lm(c(par.free, par.am), xmat, yvec), itermax = 20)$logelr
+  -EL1(foc.lm(c(par.free, par.am), xmat, yvec), newton.control = list(itermax = 20L))$logelr
 # Constrained maximisation assuming that the coef on par.am is 3.14
 coef.el.constr <- optim(coef.el[1:2], minusPEL, par.am = 3.14)$par
 print(-2 * EL1(foc.lm(c(coef.el.constr, 3.14), xmat, yvec))$logelr)

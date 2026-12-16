@@ -100,7 +100,7 @@ test_that("QEL input validation and failure modes", {
                "length of lambda.init" = quote(QEL(z, lambda.init = c(0, 0))),
                "Non-finite starting lambdas" = quote(QEL(z, lambda.init = Inf)),
                "Non-finite centred observations" = quote(QEL(c(-1, NA))),
-               "Invalid iteration limit" = quote(QEL(z, itermax = 0)),
+               "Invalid iteration limit" = quote(QEL(z, newton.control = list(itermax = 0))),
                "strictly positive weights" = quote(QEL(z, ct = c(-1, 2, 3, 4), weight.control = list(allow.negative = TRUE))))
   for (msg in names(errs)) expect_error(eval(errs[[msg]]), msg)
 
@@ -109,9 +109,9 @@ test_that("QEL input validation and failure modes", {
   x <- rexp(30)
   off <- QEL(cbind(x, 2 * x), c(1, 3), shift = 0, deriv = TRUE)
   expect_equal(off[c("logelr", "exitcode", "deriv")], list(logelr = -Inf, exitcode = 3L, deriv = c(NA_real_, NA_real_)))
-  expect_warning(utils::capture.output(on <- QEL(cbind(x, 2 * x), c(1, 2), deriv = TRUE, verbose = TRUE)),
+  expect_warning(utils::capture.output(on <- QEL(cbind(x, 2 * x), c(1, 2), deriv = TRUE, newton.control = list(verbose = TRUE))),
                  "second directional derivative")
   expect_true(on$exitcode == 0L && is.finite(on$deriv[1]) && is.na(on$deriv[2]))
 
-  expect_equal(QEL(x, 2, itermax = 1)[c("logelr", "exitcode")], list(logelr = -Inf, exitcode = 1L))
+  expect_equal(QEL(x, 2, newton.control = list(itermax = 1))[c("logelr", "exitcode")], list(logelr = -Inf, exitcode = 1L))
 })

@@ -14,16 +14,7 @@ QEL(
   deriv = FALSE,
   weight.control = list(allow.negative = FALSE, renormalise = FALSE, tolerance = NULL,
     truncate.to = 0),
-  thresh = 1e-30,
-  itermax = 100L,
-  verbose = FALSE,
-  alpha = 0.3,
-  beta = 0.8,
-  backeps = 0,
-  gradtol = 1e-12,
-  steptol = 1e-12,
-  ftol = 1e-14,
-  stallmax = 5
+  newton.control = list()
 )
 }
 \arguments{
@@ -48,30 +39,21 @@ the hypothesised value.}
 
 \item{weight.control}{List of arguments passed to \code{\link[=processWeights]{processWeights()}}.}
 
-\item{thresh}{Target tolerance on the squared Newton decrement: loop stops when \code{decr^2 <= thresh}.
-(If \code{verbose} is \code{TRUE}, decrement itself is printed.)}
+\item{newton.control}{Named list of optional damped Newton settings.
+\itemize{
+\item \code{thresh} is the tolerance on the squared Newton decrement (default \code{1e-30}).
+\item \code{itermax} is the iteration limit (default \code{100L}).
+\item \code{verbose} enables iteration tracing and fit diagnostics (default \code{FALSE}).
+\item \code{alpha} is the Armijo sufficient-decrease factor (default \code{0.3}).
+\item \code{beta} is the backtracking step multiplier (default \code{0.8}).
+\item \code{backeps} is the slack in the Armijo condition (default \code{0}).
+\item \code{gradtol} is the gradient-norm tolerance (default \code{1e-12}).
+\item \code{steptol} is the relative step tolerance (default \code{1e-12}).
+\item \code{ftol} is the relative objective-change tolerance (default \code{1e-14}).
+\item \code{stallmax} is the number of consecutive iterations below both relative tolerances (default \code{5L}).
+}
 
-\item{itermax}{Maximum number of outer iterations of the damped Newton method (seems ample).}
-
-\item{verbose}{Logical: print output diagnostics?}
-
-\item{alpha}{Backtracking line search Armijo parameter: acceptance of a decrease in function value
-by \eqn{\alpha f}{ALPHA*f} of the prediction based on the linear extrapolation. Smaller makes acceptance easier.}
-
-\item{beta}{Backtracking step shrinkage factor in \verb{[0, 1]}. 0.1 corresponds to a very crude search,
-0.8 corresponds to a less crude search.}
-
-\item{backeps}{Backtrack threshold, a small slack added to Armijo RHS: the search can miss by this much.
-Accept if \eqn{f(x+tp) \le f(x)+\alpha t g'p + \mathrm{backeps}}{f(x+tp) <= f(x) + alpha\*t\*g'p + backeps}.
-Consider setting it to \code{1e-10} if backtracking seems to be failing due to round-off.}
-
-\item{gradtol}{Gradient tolerance: stop if \verb{||g|| <= gradtol}.}
-
-\item{steptol}{Step tolerance: stop if the relative size is tiny: \verb{||x2-x1||/max(1, ||x2||) < steptol}.}
-
-\item{ftol}{Function change tolerance: stop if the relative function-value change is less than \code{ftol}.}
-
-\item{stallmax}{Stop if both \code{rel_step <= steptol} and \code{rel_f <= ftol} hold for this many consecutive iterations.}
+For \code{\link[=HD]{HD()}} and general-power \code{\link[=CR]{CR()}}, \code{steptol} and \code{ftol} default to zero.}
 }
 \value{
 A list with the following values:

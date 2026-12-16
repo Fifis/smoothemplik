@@ -93,11 +93,11 @@ test_that("CR delegates the special powers to the established estimators", {
   ct <- c(1, 3, 6)
   hd <- HD(z, ct = ct, return.weights = TRUE)
   expect_equal(list(default = CR(z, ct = ct, return.weights = TRUE),
-                    EL1 = CR(z, ct = ct, gamma = -1, type = "EL1", itermax = 80, return.weights = TRUE),
+                    EL1 = CR(z, ct = ct, gamma = -1, type = "EL1", newton.control = list(itermax = 80), return.weights = TRUE),
                     HD = CR(z, ct = ct, gamma = -0.5, return.weights = TRUE),
                     ET = CR(z, ct = ct, gamma = 0, return.weights = TRUE)),
                list(default = EL(z, ct = ct, return.weights = TRUE),
-                    EL1 = EL(z, ct = ct, type = "EL1", itermax = 80, return.weights = TRUE),
+                    EL1 = EL(z, ct = ct, type = "EL1", newton.control = list(itermax = 80), return.weights = TRUE),
                     HD = hd, ET = ET(z, ct = ct, return.weights = TRUE)))
 
   # The quadratic delegation retains signed probabilities and honours explicit variance weights.

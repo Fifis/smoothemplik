@@ -7,7 +7,7 @@ test_that("input validation for ET", {
   expect_error(ET(z, ct = c(-1, 2, 3, 4)), "Negative weights")
   expect_error(ET(c(-1, NA)), "Non-finite centred observations")
   expect_error(ET(z, lambda.init = Inf), "Non-finite lambda_init")
-  expect_error(ET(z, itermax = 0), "Invalid iteration limit")
+  expect_error(ET(z, newton.control = list(itermax = 0)), "Invalid iteration limit")
 
   # Negative counts must not reach the optimiser even if allowed in R
   expect_error( ET(z, ct = c(-1, 2, 3, 4), weight.control = list(allow.negative = TRUE)), "strictly positive weights")
@@ -82,7 +82,7 @@ test_that("Multi-variate ET satisfies theoretical invariance properties", {
   ct <- c(ct0, 0, 1e-12)
 
   expect_warning(invisible(capture.output(
-      a <- ET(as.data.frame(z), ct = ct, return.weights = TRUE, deriv = TRUE, verbose = TRUE)
+      a <- ET(as.data.frame(z), ct = ct, return.weights = TRUE, deriv = TRUE, newton.control = list(verbose = TRUE))
     )), "[Cc]ounts closer to 0")
 
   expect_equal(a[c("exitcode", "lam", "wts", "logelr", "deriv")],
@@ -135,17 +135,17 @@ test_that("ET handles unsuccessful convergence and singular covariance matrices"
   mu <- 0.25
 
   # Insufficient iteration budget
-  a <- ET(z, mu = mu, ct = ct, itermax = 1L, deriv = TRUE)
+  a <- ET(z, mu = mu, ct = ct, newton.control = list(itermax = 1L), deriv = TRUE)
   expect_equal(a[c("exitcode", "iter", "logelr", "deriv")],
     list(exitcode = 1L, iter = 1L, logelr = -Inf, deriv = rep(NA_real_, 2)))
 
   # Optimiser declares convergence before satisfying the moments
-  a <- ET(z, mu = mu, ct = ct, ftol = 1, deriv = TRUE)
+  a <- ET(z, mu = mu, ct = ct, newton.control = list(ftol = 1), deriv = TRUE)
   expect_equal(a[c("exitcode", "logelr", "deriv")],
     list(exitcode = 3L, logelr = -Inf, deriv = rep(NA_real_, 2)))
 
   # Convex-hull violation
-  a <- ET(z, mu = 2, ct = ct, itermax = 10L)
+  a <- ET(z, mu = 2, ct = ct, newton.control = list(itermax = 10L))
   expect_true(a$exitcode > 0L && a$logelr == -Inf)
 
   # Redundant moment restriction: probabilities are still identified

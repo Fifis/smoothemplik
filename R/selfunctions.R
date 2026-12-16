@@ -24,6 +24,7 @@
 #' @param weight.control Passed to [GEL()].
 #' @param chull.fail Passed to [GEL()].
 #' @param exgel.control Splice controls passed to [GEL()] for Taylor or Wald extrapolation.
+#' @param newton.control Newton settings passed to [GEL()] for each local fit.
 #' @param scale Logical. Apply [GEL()]'s moment scaling separately to each local fit.
 #'   If `rho` also takes an argument named `scale`, supply it through the moment function itself.
 #' @param kernel.args A list of arguments passed to `kernelWeights()` if
@@ -174,7 +175,8 @@ smoothEmplik <- function(rho, theta, data, sel.weights = NULL,
                          cores = 1, chunks = NULL, sparse = FALSE, verbose = FALSE,
                          bad.value = -Inf,
                          attach.attributes = c("none", "all", "ELRs", "residuals", "lam", "nabla", "exitcode", "probabilities"),
-                         ..., gamma = -1, criterion = c("discrepancy", "gel"), exgel.control = list(), scale = TRUE
+                         ..., gamma = -1, criterion = c("discrepancy", "gel"), exgel.control = list(), scale = TRUE,
+                         newton.control = list()
 ) {
   type       <- match.arg(type)
   chull.fail <- match.arg(chull.fail)
@@ -263,7 +265,8 @@ smoothEmplik <- function(rho, theta, data, sel.weights = NULL,
     }
 
     res <- gelFit(zi, counts, moments$mu, options, inner.args, return.weights = attach.probs,
-                  weight.control = weight.control, exgel.control = exgel.control, checked.data = checked.data)
+                  weight.control = weight.control, exgel.control = exgel.control, checked.data = checked.data,
+                  newton.control = newton.control)
 
     # Convert the fitted row before summing it. Smith's GEL score and the exact
     # discrepancy share a row optimiser, but their nonlinear transformation

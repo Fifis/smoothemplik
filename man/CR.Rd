@@ -10,7 +10,7 @@ CR(
   ct = NULL,
   gamma = -1,
   return.weights = FALSE,
-  verbose = FALSE,
+  newton.control = list(),
   ...
 )
 }
@@ -29,7 +29,21 @@ respectively.}
 \item{return.weights}{Logical: if \code{TRUE}, returns the empirical probabilities.
 Default is memory-saving (\code{FALSE}).}
 
-\item{verbose}{Logical: print output diagnostics?}
+\item{newton.control}{Named list of optional damped Newton settings.
+\itemize{
+\item \code{thresh} is the tolerance on the squared Newton decrement (default \code{1e-30}).
+\item \code{itermax} is the iteration limit (default \code{100L}).
+\item \code{verbose} enables iteration tracing and fit diagnostics (default \code{FALSE}).
+\item \code{alpha} is the Armijo sufficient-decrease factor (default \code{0.3}).
+\item \code{beta} is the backtracking step multiplier (default \code{0.8}).
+\item \code{backeps} is the slack in the Armijo condition (default \code{0}).
+\item \code{gradtol} is the gradient-norm tolerance (default \code{1e-12}).
+\item \code{steptol} is the relative step tolerance (default \code{1e-12}).
+\item \code{ftol} is the relative objective-change tolerance (default \code{1e-14}).
+\item \code{stallmax} is the number of consecutive iterations below both relative tolerances (default \code{5L}).
+}
+
+For \code{\link[=HD]{HD()}} and general-power \code{\link[=CR]{CR()}}, \code{steptol} and \code{ftol} default to zero.}
 
 \item{...}{Additional arguments passed to the selected solver. For example,
 \code{type = "EL1"} selects the multivariate EL solver for a scalar
@@ -61,7 +75,8 @@ cutoff difficult to resolve numerically; the solver checks the fitted moments.
 At \code{gamma = 1}, \code{\link[=EuL]{EuL()}} provides the signed quadratic fit. The
 variance weights default to \code{vt = ct} in this branch, so both sets
 of weights agree for the one-weight Cressie--Read problem. An explicit
-\code{vt} is passed through to \code{\link[=EuL]{EuL()}}.
+\code{vt} is passed through to \code{\link[=EuL]{EuL()}}. In this branch only \code{verbose} is accepted
+in \code{newton.control} and controls the Euclidean fit diagnostics.
 }
 \seealso{
 \code{\link[=EL]{EL()}}, \code{\link[=GEL]{GEL()}}, \code{\link[=smoothEmplik]{smoothEmplik()}}

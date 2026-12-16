@@ -338,21 +338,19 @@ EL0 <- function(z, mu = NULL, ct = NULL, shift = NULL, return.weights = FALSE,
 #'   (all three are spassed to [logTaylor()]).
 #' @param deriv Logical: if `TRUE`, computes and returns the first two directional derivatives
 #'   of log-ELR w.r.t. `mu` in the direction of the hypothesised value.
-#' @param thresh Target tolerance on the squared Newton decrement: loop stops when `decr^2 <= thresh`.
-#'   (If `verbose` is `TRUE`, decrement itself is printed.)
-#' @param itermax Maximum number of outer iterations of the damped Newton method (seems ample).
-#' @param alpha Backtracking line search Armijo parameter: acceptance of a decrease in function value
-#'   by \eqn{\alpha f}{ALPHA*f} of the prediction based on the linear extrapolation. Smaller makes acceptance easier.
-#' @param beta Backtracking step shrinkage factor in `[0, 1]`. 0.1 corresponds to a very crude search,
-#'   0.8 corresponds to a less crude search.
-#' @param backeps Backtrack threshold, a small slack added to Armijo RHS: the search can miss by this much.
-#'   Accept if \eqn{f(x+tp) \le f(x)+\alpha t g'p + \mathrm{backeps}}{f(x+tp) <= f(x) + alpha\*t\*g'p + backeps}.
-#'   Consider setting it to `1e-10` if backtracking seems to be failing due to round-off.
-#' @param gradtol Gradient tolerance: stop if `||g|| <= gradtol`.
-#' @param steptol Step tolerance: stop if the relative size is tiny: `||x2-x1||/max(1, ||x2||) < steptol`.
-#' @param ftol Function change tolerance: stop if the relative function-value change is less than `ftol`.
-#' @param stallmax Stop if both `rel_step <= steptol` and `rel_f <= ftol` hold for this many consecutive iterations.
-#' @param verbose Logical: print output diagnostics?
+#' @param newton.control Named list of optional damped Newton settings.
+#'   - `thresh` is the tolerance on the squared Newton decrement (default `1e-30`).
+#'   - `itermax` is the iteration limit (default `100L`).
+#'   - `verbose` enables iteration tracing and fit diagnostics (default `FALSE`).
+#'   - `alpha` is the Armijo sufficient-decrease factor (default `0.3`).
+#'   - `beta` is the backtracking step multiplier (default `0.8`).
+#'   - `backeps` is the slack in the Armijo condition (default `0`).
+#'   - `gradtol` is the gradient-norm tolerance (default `1e-12`).
+#'   - `steptol` is the relative step tolerance (default `1e-12`).
+#'   - `ftol` is the relative objective-change tolerance (default `1e-14`).
+#'   - `stallmax` is the number of consecutive iterations below both relative tolerances (default `5L`).
+#'
+#'   For [HD()] and general-power [CR()], `steptol` and `ftol` default to zero.
 #'
 #'
 #' @details
@@ -401,7 +399,7 @@ EL0 <- function(z, mu = NULL, ct = NULL, shift = NULL, return.weights = FALSE,
 #'   5.5, 5.61, 4.88, 5.07, 5.26, 5.55, 5.36, 5.29, 5.58, 5.65, 5.57, 5.53, 5.62, 5.29,
 #'   5.44, 5.34, 5.79, 5.1, 5.27, 5.39, 5.42, 5.47, 5.63, 5.34, 5.46, 5.3, 5.75, 5.68, 5.85
 #' )
-#' EL1(earth, mu = 5.517, verbose = TRUE) # 5.517 is the modern accepted value
+#' EL1(earth, mu = 5.517, newton.control = list(verbose = TRUE)) # 5.517 is the modern accepted value
 #'
 #' # Linear regression through empirical likelihood
 #' coef.lm <- coef(lm(mpg ~ hp + am, data = mtcars))
@@ -411,14 +409,14 @@ EL0 <- function(z, mu = NULL, ct = NULL, shift = NULL, return.weights = FALSE,
 #'   resid <- y - drop(x %*% par)   # must be 0
 #'   resid * x
 #' }
-#' minusEL <- function(par) -EL1(foc.lm(par, xmat, yvec), itermax = 10)$logelr
+#' minusEL <- function(par) -EL1(foc.lm(par, xmat, yvec), newton.control = list(itermax = 10L))$logelr
 #' coef.el <- optim(c(26, -0.06, 5.3), minusEL, control = list(maxit = 100))$par
 #' abs(coef.el - coef.lm) / coef.lm  # Relative difference
 #'
 #' # Likelihood ratio testing without any variance estimation
 #' # Define the profile empirical likelihood for the coefficient on am
 #' minusPEL <- function(par.free, par.am)
-#'   -EL1(foc.lm(c(par.free, par.am), xmat, yvec), itermax = 20)$logelr
+#'   -EL1(foc.lm(c(par.free, par.am), xmat, yvec), newton.control = list(itermax = 20L))$logelr
 #' # Constrained maximisation assuming that the coef on par.am is 3.14
 #' coef.el.constr <- optim(coef.el[1:2], minusPEL, par.am = 3.14)$par
 #' print(-2 * EL1(foc.lm(c(coef.el.constr, 3.14), xmat, yvec))$logelr)
@@ -428,9 +426,7 @@ EL1 <- function(z, mu = NULL, ct = NULL, shift = NULL, lambda.init = NULL,
                 return.weights = FALSE,  deriv = FALSE,
                 weight.control = list(allow.negative = FALSE, renormalise = FALSE, tolerance = NULL, truncate.to = 0),
                 log.control = list(order = NULL, lower = NULL, upper = NULL),
-                thresh = 1e-30, itermax = 100L, verbose = FALSE,
-                alpha = 0.3, beta = 0.8, backeps = 0,
-                gradtol = 1e-12, steptol = 1e-12, ftol = 1e-14, stallmax = 5) {
+                newton.control = list()) {
   if (is.null(dim(z)) || is.data.frame(z)) z <- as.matrix(z)
   n <- nrow(z)
   d <- ncol(z)
@@ -459,6 +455,8 @@ EL1 <- function(z, mu = NULL, ct = NULL, shift = NULL, lambda.init = NULL,
   if (length(log.control$lower) != n) stop("The length of lower must be either 1 or n.")
   if (length(log.control$upper) != n) stop("The length of upper must be either 1 or n.")
 
+  newton <- newtonControls(newton.control)
+  verbose <- newton$verbose
   wghts <- gelSolverWeights(ct, n, verbose, weight.control)
   ct <- wghts$ct
   nonz <- wghts$nonz
@@ -475,13 +473,9 @@ EL1 <- function(z, mu = NULL, ct = NULL, shift = NULL, lambda.init = NULL,
   if (is.na(log.control$order) && shift == 0 && outsideMomentBox(z, mu, ct))
     return(momentBoxFailure(n, d, znames, return.weights, deriv, verbose))
 
-  ret <- ELCPP(z = z, ct = ct, mu = mu, shift = shift, lambda_init = lambda.init,
-               return_weights = return.weights,
-               order = log.control$order, lower = log.control$lower, upper = log.control$upper,
-               deriv = deriv,
-               thresh = thresh, itermax = itermax, verbose = verbose,
-               alpha = alpha, beta = beta, backeps = backeps, grad_tol = gradtol,
-               step_tol = steptol, f_tol = ftol, stallmax = stallmax)
+  ret <- do.call(ELCPP, c(list(z = z, ct = ct, mu = mu, shift = shift, lambda_init = lambda.init,
+                              return_weights = return.weights, order = log.control$order,
+                              lower = log.control$lower, upper = log.control$upper, deriv = deriv), newton))
 
   # Restore zero-weight observations
   if (return.weights && !is.null(ret$wts)) {
@@ -504,6 +498,7 @@ EL1 <- function(z, mu = NULL, ct = NULL, shift = NULL, lambda.init = NULL,
 #' @param mu1 End point of trajectory
 #' @param N Number of segments into which the path is split (i. e. `N+1` steps are used).
 #' @param verbose Logical: report iteration progress?
+#' @param newton.control Newton settings passed to [EL1()] at each point.
 #' @param ... Passed to [EL1()].
 #'
 #' This function does not accept the starting lambda because it is much faster (3--5 times)
@@ -521,7 +516,7 @@ EL1 <- function(z, mu = NULL, ct = NULL, shift = NULL, lambda.init = NULL,
 #'   5.5, 5.61, 4.88, 5.07, 5.26, 5.55, 5.36, 5.29, 5.58, 5.65, 5.57, 5.53, 5.62, 5.29,
 #'   5.44, 5.34, 5.79, 5.1, 5.27, 5.39, 5.42, 5.47, 5.63, 5.34, 5.46, 5.3, 5.75, 5.68, 5.85
 #' )
-#' EL1(earth, mu = 5.1,  verbose = TRUE)
+#' EL1(earth, mu = 5.1, newton.control = list(verbose = TRUE))
 #' logELR <- ctracelr(earth, mu0 = 5.1, mu1 = 5.65, N = 55, verbose = TRUE)
 #' hist(earth, breaks = seq(4.75, 6, 1/8))
 #' plot(logELR[, 1], exp(logELR[, 2]), bty = "n", type = "l",
@@ -531,7 +526,7 @@ EL1 <- function(z, mu = NULL, ct = NULL, shift = NULL, lambda.init = NULL,
 #' set.seed(1)
 #' xy <- matrix(rexp(200), ncol = 2)
 #' logELR2 <- ctracelr(xy, mu0 = c(0.5, 0.5), mu1 = c(1.5, 1.5), N = 100)
-ctracelr <- function(z, ct = NULL, mu0, mu1, N = 5, verbose = FALSE, ...) {
+ctracelr <- function(z, ct = NULL, mu0, mu1, N = 5, verbose = FALSE, ..., newton.control = list()) {
   if (is.vector(z)) z <- matrix(z, ncol = 1)
   d <- ncol(z)
 
@@ -541,7 +536,7 @@ ctracelr <- function(z, ct = NULL, mu0, mu1, N = 5, verbose = FALSE, ...) {
   for (i in 0:N) {
     mui <- (i*mu1 + (N-i)*mu0) / N
     if (i > 0) lam0 <- if (all(is.finite(x$lam))) drop(x$lam) else NULL
-    x <- EL1(z = z, ct = ct, mu = mui, lambda.init = lam0, ...)
+    x <- EL1(z = z, ct = ct, mu = mui, lambda.init = lam0, newton.control = newton.control, ...)
     m[i+1, ] <- mui
     l[i+1, ] <- x$lam
     elr[i+1] <- x$logelr
@@ -813,9 +808,7 @@ fitEuclidean <- function(z, mu, ct, vt, nonz, return.weights, verbose) {
 ET <- function(z, mu = NULL, ct = NULL, lambda.init = NULL,
                return.weights = FALSE, deriv = FALSE,
                weight.control = list(allow.negative = FALSE, renormalise = FALSE, tolerance = NULL, truncate.to = 0),
-               thresh = 1e-30, itermax = 100L, verbose = FALSE,
-               alpha = 0.3, beta = 0.8, backeps = 0,
-               gradtol = 1e-12, steptol = 1e-12, ftol = 1e-14, stallmax = 5) {
+               newton.control = list()) {
   if (is.null(dim(z)) || is.data.frame(z)) z <- as.matrix(z)
   n <- nrow(z)
   d <- ncol(z)
@@ -827,6 +820,8 @@ ET <- function(z, mu = NULL, ct = NULL, lambda.init = NULL,
   if (length(lambda.init) == 0) lambda.init <- rep(0, d)
   if (length(lambda.init) != d) stop("The length of lambda.init must be the same as the dimension of z.")
 
+  newton <- newtonControls(newton.control)
+  verbose <- newton$verbose
   wghts <- gelSolverWeights(ct, n, verbose, weight.control)
   ct <- wghts$ct
   nonz <- wghts$nonz
@@ -835,12 +830,8 @@ ET <- function(z, mu = NULL, ct = NULL, lambda.init = NULL,
   if (all(is.finite(lambda.init)) && outsideMomentBox(active, mu, ct[nonz]))
     return(momentBoxFailure(n, d, rownames(z), return.weights, deriv, verbose))
 
-  ret <- ETCPP(z = active, ct = ct[nonz], mu = mu,
-               lambda_init = lambda.init, return_weights = return.weights,
-               deriv = deriv, thresh = thresh, itermax = itermax,
-               verbose = verbose, alpha = alpha, beta = beta,
-               backeps = backeps, grad_tol = gradtol,
-               step_tol = steptol, f_tol = ftol, stallmax = stallmax)
+  ret <- do.call(ETCPP, c(list(z = active, ct = ct[nonz], mu = mu, lambda_init = lambda.init,
+                              return_weights = return.weights, deriv = deriv), newton))
 
   # Restore zero-weight observations
   if (return.weights && !is.null(ret$wts)) {
@@ -869,9 +860,6 @@ ET <- function(z, mu = NULL, ct = NULL, lambda.init = NULL,
 #'   `logelr` with respect to `mu` along the ray from the
 #'   count-weighted sample mean towards `mu`. When the target coincides with
 #'   the weighted mean to numerical precision, both derivatives are zero by convention.
-#' @param gradtol Tolerance of the damped Newton optimisear
-#'   on the norm of the fitted moment residual after
-#'   scaling each non-zero centred column by its largest absolute value.
 #'
 #' @details
 #' Let \eqn{g_i=z_i-\mu}, \eqn{N} be the sum of the processed counts, and
@@ -887,6 +875,8 @@ ET <- function(z, mu = NULL, ct = NULL, lambda.init = NULL,
 #' over positive denominators. The fitted probabilities are proportional
 #' to \eqn{w_i/(1-\widehat\lambda^\top g_i/2)^2}. This uses the
 #' \insertCite{newey2004higher}{smoothemplik} multiplier convention.
+#' The tolerance `newton.control$gradtol` applies to the moment residual
+#' after each non-zero centred column has been divided by its largest absolute value.
 #'
 #' The fit requires non-negative counts. Zero counts are excluded from the
 #' optimisation and receive zero probability. A finite multiplier fit
@@ -922,9 +912,7 @@ ET <- function(z, mu = NULL, ct = NULL, lambda.init = NULL,
 HD <- function(z, mu = NULL, ct = NULL, lambda.init = NULL,
                return.weights = FALSE, deriv = FALSE,
                weight.control = list(allow.negative = FALSE, renormalise = FALSE, tolerance = NULL, truncate.to = 0),
-               thresh = 1e-30, itermax = 100L, verbose = FALSE,
-               alpha = 0.3, beta = 0.8, backeps = 0,
-               gradtol = 1e-12, steptol = 0, ftol = 0, stallmax = 5) {
+               newton.control = list()) {
   if (is.null(dim(z)) || is.data.frame(z)) z <- as.matrix(z)
   n <- nrow(z)
   d <- ncol(z)
@@ -937,6 +925,8 @@ HD <- function(z, mu = NULL, ct = NULL, lambda.init = NULL,
   if (length(lambda.init) != d) stop("The length of lambda.init must be the same as the dimension of z.")
 
   # Apply the same truncation and count scaling as EL and ET before extracting the active rows.
+  newton <- newtonControls(newton.control, steptol = 0, ftol = 0)
+  verbose <- newton$verbose
   weights <- gelSolverWeights(ct, n, verbose, weight.control)
   nonz <- weights$nonz
   counts <- weights$ct[nonz]
@@ -956,12 +946,8 @@ HD <- function(z, mu = NULL, ct = NULL, lambda.init = NULL,
     }
   }
 
-  ret <- HDCPP(z = active, ct = counts, mu = mu,
-               lambda_init = lambda.init, return_weights = return.weights,
-               deriv = deriv, thresh = thresh, itermax = itermax,
-               verbose = verbose, alpha = alpha, beta = beta,
-               backeps = backeps, grad_tol = gradtol,
-               step_tol = steptol, f_tol = ftol, stallmax = stallmax)
+  ret <- do.call(HDCPP, c(list(z = active, ct = counts, mu = mu, lambda_init = lambda.init,
+                              return_weights = return.weights, deriv = deriv), newton))
 
   # Reinsert excluded rows, preserving the original row names and order.
   if (return.weights && !is.null(ret$wts)) {
@@ -1064,9 +1050,7 @@ HD <- function(z, mu = NULL, ct = NULL, lambda.init = NULL,
 QEL <- function(z, mu = NULL, ct = NULL, shift = NULL, lambda.init = NULL,
                 return.weights = FALSE, deriv = FALSE,
                 weight.control = list(allow.negative = FALSE, renormalise = FALSE, tolerance = NULL, truncate.to = 0),
-                thresh = 1e-30, itermax = 100L, verbose = FALSE,
-                alpha = 0.3, beta = 0.8, backeps = 0,
-                gradtol = 1e-12, steptol = 1e-12, ftol = 1e-14, stallmax = 5) {
+                newton.control = list()) {
   if (is.null(dim(z)) || is.data.frame(z)) z <- as.matrix(z)
   n <- nrow(z)
   d <- ncol(z)
@@ -1084,6 +1068,8 @@ QEL <- function(z, mu = NULL, ct = NULL, shift = NULL, lambda.init = NULL,
   if (length(lambda.init) != d) stop("The length of lambda.init must be the same as the dimension of z.")
   if (any(!is.finite(lambda.init))) stop("Non-finite starting lambdas are not allowed.")
 
+  newton <- newtonControls(newton.control)
+  verbose <- newton$verbose
   wghts <- gelSolverWeights(ct, n, verbose, weight.control)
   ct <- wghts$ct
   nonz <- wghts$nonz
@@ -1094,11 +1080,8 @@ QEL <- function(z, mu = NULL, ct = NULL, shift = NULL, lambda.init = NULL,
   ct <- ct[nonz]
 
   # No convex-hull or moment-box check: the quartic objective is finite for every mu
-  ret <- QELCPP(z = z, ct = ct, mu = mu, lambda_init = lambda.init,
-                return_weights = return.weights, deriv = deriv,
-                thresh = thresh, itermax = itermax, verbose = verbose,
-                alpha = alpha, beta = beta, backeps = backeps, grad_tol = gradtol,
-                step_tol = steptol, f_tol = ftol, stallmax = stallmax)
+  ret <- do.call(QELCPP, c(list(z = z, ct = ct, mu = mu, lambda_init = lambda.init, return_weights = return.weights,
+                               deriv = deriv), newton))
 
   # Restore zero-weight observations
   if (return.weights && !is.null(ret$wts)) {
@@ -1143,7 +1126,8 @@ QEL <- function(z, mu = NULL, ct = NULL, shift = NULL, lambda.init = NULL,
 #' At `gamma = 1`, [EuL()] provides the signed quadratic fit. The
 #' variance weights default to `vt = ct` in this branch, so both sets
 #' of weights agree for the one-weight Cressie--Read problem. An explicit
-#' `vt` is passed through to [EuL()].
+#' `vt` is passed through to [EuL()]. In this branch only `verbose` is accepted
+#' in `newton.control` and controls the Euclidean fit diagnostics.
 #'
 #' @return A list in the format of the selected solver. General powers use
 #'   the fields documented in [HD()], with `lam` in the Newey--Smith
@@ -1152,7 +1136,7 @@ QEL <- function(z, mu = NULL, ct = NULL, shift = NULL, lambda.init = NULL,
 #'   `NA` at a clipping threshold or with a singular Hessian.
 #' @seealso [EL()], [GEL()], [smoothEmplik()]
 #' @export
-CR <- function(z, mu = NULL, ct = NULL, gamma = -1, return.weights = FALSE, verbose = FALSE, ...) {
+CR <- function(z, mu = NULL, ct = NULL, gamma = -1, return.weights = FALSE, newton.control = list(), ...) {
   args <- list(...)
   # In-package callers pass this token after checking the power, arguments,
   # and moment data. Direct calls still prepare all three here.
@@ -1163,14 +1147,15 @@ CR <- function(z, mu = NULL, ct = NULL, gamma = -1, return.weights = FALSE, verb
   backend <- if (gamma == -1) EL else if (gamma == -0.5) HD else if (gamma == 0) ET else if (gamma == 1) EuL
   if (!is.null(backend)) {
     if (gamma == 1 && !"vt" %in% names(args)) args$vt <- ct
-    return(do.call(backend, c(list(z = z, mu = mu, ct = ct, return.weights = return.weights, verbose = verbose), args)))
+    settings <- newtonFitArguments(newton.control, uses.newton = gamma != 1)
+    return(do.call(backend, c(list(z = z, mu = mu, ct = ct, return.weights = return.weights), settings, args)))
   }
 
   # The remaining powers use one common numerical interface.
   control <- if (prepared) args[[".cr.control"]] else NULL
   if (is.null(control)) {
     if (!prepared) args <- gelArguments(args)
-    control <- crControls(args)
+    control <- crControls(args, newton.control)
   } else if ("deriv" %in% names(args)) {
     # Extrapolation reuses the same controls for each target on a ray.
     control["deriv"] <- args["deriv"]
@@ -1186,6 +1171,7 @@ CR <- function(z, mu = NULL, ct = NULL, gamma = -1, return.weights = FALSE, verb
   if (length(lambda.init) == 0L) lambda.init <- rep(0, d)
   if (length(lambda.init) != d) stop("The length of lambda.init must be the same as the dimension of z.")
 
+  verbose <- control$newton$verbose
   weights <- gelSolverWeights(ct, n, verbose, control$weight.control)
   nonz <- weights$nonz
   counts <- weights$ct[nonz]
@@ -1204,10 +1190,8 @@ CR <- function(z, mu = NULL, ct = NULL, gamma = -1, return.weights = FALSE, verb
     }
   }
 
-  ret <- CRCPP(z = active, ct = counts, mu = mu, gamma = gamma, lambda_init = lambda.init,
-               return_weights = return.weights, deriv = control$deriv, thresh = control$thresh, itermax = control$itermax,
-               verbose = verbose, alpha = control$alpha, beta = control$beta, backeps = control$backeps,
-               grad_tol = control$gradtol, step_tol = control$steptol, f_tol = control$ftol, stallmax = control$stallmax)
+  ret <- do.call(CRCPP, c(list(z = active, ct = counts, mu = mu, gamma = gamma, lambda_init = lambda.init,
+                              return_weights = return.weights, deriv = control$deriv), control$newton))
   if (return.weights && !is.null(ret$wts)) {
     wts <- numeric(n)
     names(wts) <- rownames(z)
@@ -1218,14 +1202,42 @@ CR <- function(z, mu = NULL, ct = NULL, gamma = -1, return.weights = FALSE, verb
 }
 
 
-crControls <- function(args) {
-  defaults <- list(lambda.init = NULL, deriv = FALSE, weight.control = list(), thresh = 1e-30, itermax = 100L,
-                   alpha = 0.3, beta = 0.8, backeps = 0, gradtol = 1e-12, steptol = 0, ftol = 0, stallmax = 5)
+crControls <- function(args, newton.control) {
+  defaults <- list(lambda.init = NULL, deriv = FALSE, weight.control = list())
   unknown <- setdiff(names(args), names(defaults))
   if (length(unknown)) stop("Unused CR arguments: ", paste(unknown, collapse = ", "), ".", call. = FALSE)
   # Replace elements without recursing into weight.control or losing explicit NULLs.
   defaults[names(args)] <- args
+  defaults$newton <- newtonControls(newton.control, steptol = 0, ftol = 0)
   defaults
+}
+
+
+newtonControls <- function(control, steptol = 1e-12, ftol = 1e-14) {
+  defaults <- list(thresh = 1e-30, itermax = 100L, verbose = FALSE, alpha = 0.3, beta = 0.8, backeps = 0,
+                   gradtol = 1e-12, steptol = steptol, ftol = ftol, stallmax = 5L)
+  keys <- names(control)
+  if (!is.list(control) || (length(control) && (is.null(keys) || anyNA(keys) || any(keys == "") || anyDuplicated(keys))))
+    stop("newton.control must be a named list with unique names.", call. = FALSE)
+  unknown <- setdiff(keys, names(defaults))
+  if (length(unknown)) stop("Unknown newton.control entries: ", paste(unknown, collapse = ", "), ".", call. = FALSE)
+  defaults[keys] <- control
+
+  # Translate the R control names at the existing C++ boundary.
+  names(defaults)[match(c("gradtol", "steptol", "ftol"), names(defaults))] <- c("grad_tol", "step_tol", "f_tol")
+  defaults
+}
+
+
+newtonFitArguments <- function(control, verbose = FALSE, uses.newton = TRUE) {
+  if (uses.newton) {
+    # Wrapper verbosity supplies a default for the solver's diagnostics and trace.
+    if (is.list(control) && !"verbose" %in% names(control)) control["verbose"] <- list(verbose)
+    return(list(newton.control = control))
+  }
+  if (is.list(control) && !length(control)) return(list(verbose = verbose))
+  if (is.list(control) && identical(names(control), "verbose")) return(control)
+  stop("The selected solver accepts only verbose in newton.control.", call. = FALSE)
 }
 
 
@@ -1238,6 +1250,9 @@ crControls <- function(args) {
 #' @param type Solver selection. The default `"EL"` uses the number of
 #'   columns of `z`. Supply `"EL1"` to use the multivariate solver
 #'   for a scalar moment.
+#' @param verbose Logical. Print fit diagnostics and set the default solver verbosity.
+#' @param newton.control Newton settings passed to [EL1()]. [EL0()] accepts
+#'   only `verbose` in this list.
 #' @param ... Additional arguments passed to the selected solver.
 #' @return The selected solver's result, with its name in the `"method"` attribute.
 #' @seealso [GEL()], [EL0()], [EL1()]
@@ -1246,11 +1261,12 @@ crControls <- function(args) {
 #' EL(-4:5, mu = 0, type = "EL1")
 #' @export
 EL <- function(z, ct = NULL, mu = NULL, shift = NULL,
-               type = c("EL", "EL1", "EL0"), return.weights = FALSE, verbose = FALSE, ...) {
+               type = c("EL", "EL1", "EL0"), return.weights = FALSE, verbose = FALSE, ..., newton.control = list()) {
   type <- match.arg(type)
   if (type == "EL") type <- if (NCOL(z) == 1L) "EL0" else "EL1"
   backend <- if (type == "EL0") EL0 else EL1
-  res <- backend(z = z, ct = ct, mu = mu, shift = shift, return.weights = return.weights, verbose = verbose, ...)
+  settings <- newtonFitArguments(newton.control, verbose, uses.newton = type == "EL1")
+  res <- do.call(backend, c(list(z = z, ct = ct, mu = mu, shift = shift, return.weights = return.weights), settings, list(...)))
   attr(res, "method") <- type
   res
 }
@@ -1276,6 +1292,10 @@ EL <- function(z, ct = NULL, mu = NULL, shift = NULL,
 #'   the target differs from the weighted sample mean.
 #' @param exgel.control Splice controls passed to [ExGEL1()]
 #'   or [ExGEL2()] when extrapolation is selected.
+#' @param verbose Logical. Report weight processing and set the default solver verbosity.
+#' @param newton.control Newton settings described in [EL1()]. An explicit
+#'   `newton.control$verbose` overrides `verbose` for the selected solver.
+#'   The Brent and Euclidean solvers accept only `verbose` in this list.
 #' @param scale Logical. Improve numerical stability and Hessian condition number by
 #'   dividing each centred moment by the 95th percentile of
 #'   its absolute values among the retained original observations. If that
@@ -1319,19 +1339,20 @@ EL <- function(z, ct = NULL, mu = NULL, shift = NULL,
 #' @export
 GEL <- function(z, ct = NULL, mu = NULL, shift = NULL, type = c("EL", "EL1", "EL0", "EuL", "ET", "HD", "CR", "QEL"),
                 chull.fail = c("none", "taylor", "wald", "adjusted", "adjusted2", "balanced"),
-                return.weights = FALSE, verbose = FALSE, ..., weight.control = list(), exgel.control = list(), scale = TRUE) {
+                return.weights = FALSE, verbose = FALSE, ..., weight.control = list(), exgel.control = list(), scale = TRUE,
+                newton.control = list()) {
   type <- match.arg(type)
   chull.fail <- match.arg(chull.fail)
   args <- gelArguments(list(...))
   gamma <- if ("gamma" %in% names(args)) args[["gamma"]] else -1
   options <- gelOptions(type, chull.fail, scale, gamma)
   if (type == "CR") args$gamma <- NULL
-  gelFit(z, ct, mu, options, args, shift, return.weights, verbose, weight.control, exgel.control)
+  gelFit(z, ct, mu, options, args, shift, return.weights, verbose, weight.control, exgel.control, newton.control = newton.control)
 }
 
 
 gelFit <- function(z, ct, mu, options, args = list(), shift = NULL, return.weights = FALSE, verbose = FALSE,
-                   weight.control = list(), exgel.control = list(), checked.data = FALSE) {
+                   weight.control = list(), exgel.control = list(), checked.data = FALSE, newton.control = list()) {
   type <- options$type
   chull.fail <- options$chull.fail
   scale <- options$scale
@@ -1426,6 +1447,7 @@ gelFit <- function(z, ct, mu, options, args = list(), shift = NULL, return.weigh
     # EuL can use observations with zero counts. Prepare its variance support
     # before choosing the scales, including the CR convention for default vt.
     if (type == "CR" && !"vt" %in% names(args)) args$vt <- ct
+    verbose <- newtonFitArguments(newton.control, verbose, uses.newton = FALSE)$verbose
     eul <- do.call(euclideanData, c(list(z = z, mu = mu, ct = ct, verbose = verbose, weight.control = weight.control,
                                         checked.data = checked.data), args))
     z <- eul$z
@@ -1459,7 +1481,8 @@ gelFit <- function(z, ct, mu, options, args = list(), shift = NULL, return.weigh
     el.type <- if (type %in% c("EL0", "EL1")) type else "EL"
     power <- switch(type, CR = gamma, ET = 0, HD = -0.5, -1)
     args$gamma <- NULL
-    inner <- c(list(ct = ct, verbose = verbose, weight.control = weight.control, .quartic = type == "QEL"), args)
+    inner <- c(list(ct = ct, verbose = verbose, weight.control = weight.control, newton.control = newton.control,
+                    .quartic = type == "QEL"), args)
     score <- backend(z, mu, power, el.type, exgel.control, inner, prepared = TRUE)
     # A continuation is a value of the criterion, with no associated fitted probabilities.
     res <- list(logelr = as.numeric(score), wts = NULL, lam = rep(NA_real_, ncol(z)),
@@ -1475,8 +1498,9 @@ gelFit <- function(z, ct, mu, options, args = list(), shift = NULL, return.weigh
     } else {
       backend <- switch(type, EL0 = EL0, EL1 = EL1, ET = ET, HD = HD, CR = CR, QEL = QEL)
       if (type == "CR") args <- c(args, list(gamma = gamma, .cr.checked = gelPreparedCounts))
+      settings <- newtonFitArguments(newton.control, verbose, uses.newton = type != "EL0")
       res <- do.call(backend, c(list(z = z, ct = ct, mu = mu, return.weights = fit.weights,
-                                    verbose = verbose, weight.control = weight.control), args))
+                                    weight.control = weight.control), settings, args))
     }
     if (restore.units) {
       counts <- if (euclidean) eul$ct else ct[active]

@@ -24,14 +24,14 @@ test_that("GEL preconditions mixed units and returns multipliers and derivatives
 
   # With one iteration available, the data-unit warm start must reach the solver intact.
   et <- ET(x, mu = mu, ct = ct)
-  warm <- GEL(z, mu = target, ct = ct, type = "ET", lambda.init = et$lam / units, itermax = 1L)
+  warm <- GEL(z, mu = target, ct = ct, type = "ET", lambda.init = et$lam / units, newton.control = list(itermax = 1L))
   expect_equal(list(warm$exitcode, warm$logelr), list(0L, et$logelr), tolerance = 1e-9)
 
   # Stop early enough to distinguish the scaled and data-unit residual norms.
-  loose <- GEL(z, mu = target, ct = ct, type = "ET", gradtol = 1, return.weights = TRUE)
+  loose <- GEL(z, mu = target, ct = ct, type = "ET", newton.control = list(gradtol = 1), return.weights = TRUE)
   residual <- crossprod(sweep(z, 2L, target, "-"), loose$wts)
   expect_equal(loose$gradnorm, norm(residual, "F"), tolerance = 1e-9)
-  expect_null(GEL(z, mu = target, ct = ct, type = "ET", gradtol = 1)$wts)
+  expect_null(GEL(z, mu = target, ct = ct, type = "ET", newton.control = list(gradtol = 1))$wts)
 })
 
 test_that("GEL restores the scalar multiplier bracket and uses the sparse percentile fallback", {

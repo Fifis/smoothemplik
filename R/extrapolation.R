@@ -10,6 +10,8 @@
 #'   of univariate splice points. `fmax` is the target value of minus twice the
 #'   log-ratio. For multivariate data it defaults to a chi-squared quantile with parameters
 #'   `p` and `df`, which default to `0.999` and the effective moment dimension.
+#' @param newton.control Newton settings described in [EL1()] and passed to the
+#'   solver for the exact score. [EL0()] accepts only `verbose` in this list.
 #' @param ... Additional arguments passed to the selected solver, including `ct` and
 #'   `weight.control`.
 #'
@@ -86,8 +88,9 @@
 #' -2*ExGEL1(X, mu = c(-1, -1),  ct = ct)  # Outside the hull
 #' -2*ExGEL2(X, mu = c(-1, -1),  ct = ct)
 ExGEL1 <- function(z, mu, gamma = -1, type = c("EL", "EL0", "EL1"),
-                   exgel.control = list(), ...) {
-  exgelTaylor(z, mu, validateCRGamma(gamma, extrapolate = TRUE), match.arg(type), exgel.control, list(...))
+                   exgel.control = list(), ..., newton.control = list()) {
+  exgelTaylor(z, mu, validateCRGamma(gamma, extrapolate = TRUE), match.arg(type), exgel.control,
+              c(list(newton.control = newton.control), list(...)))
 }
 
 
@@ -222,8 +225,9 @@ exgelTaylor <- function(z, mu, gamma, type, exgel.control, args, prepared = FALS
 #' @rdname ExGEL1
 #' @export
 ExGEL2 <- function(z, mu, gamma = -1, type = c("EL", "EL0", "EL1"),
-                   exgel.control = list(), ...) {
-  exgelWald(z, mu, validateCRGamma(gamma, extrapolate = TRUE), match.arg(type), exgel.control, list(...))
+                   exgel.control = list(), ..., newton.control = list()) {
+  exgelWald(z, mu, validateCRGamma(gamma, extrapolate = TRUE), match.arg(type), exgel.control,
+            c(list(newton.control = newton.control), list(...)))
 }
 
 
@@ -425,13 +429,17 @@ exgelSample <- function(z, gamma, type, args, prepared) {
       args$log.control[[field]] <- args$log.control[[field]][active]
   }
   args[c("ct", "mu", "z", "deriv", "return.weights")] <- NULL
+  verbose <- if ("verbose" %in% names(args)) args[["verbose"]] else FALSE
+  settings <- newtonFitArguments(args[["newton.control"]], verbose, uses.newton = !identical(backend, EL0))
   fit.args <- args
+  fit.args[c("verbose", "newton.control")] <- NULL
   if (generic.cr) {
     if (!prepared) args <- gelArguments(args)
     # Keep CR's solver controls fixed across all evaluations on the ray.
-    controls <- crControls(args[setdiff(names(args), "verbose")])
-    fit.args <- c(list(weight.control = gelPreparedCounts, .cr.checked = gelPreparedCounts, .cr.control = controls),
-                  args[intersect(names(args), "verbose")])
+    controls <- crControls(fit.args, settings$newton.control)
+    fit.args <- list(weight.control = gelPreparedCounts, .cr.checked = gelPreparedCounts, .cr.control = controls)
+  } else {
+    fit.args <- c(fit.args, settings)
   }
   evaluate <- function(mu, deriv = FALSE) {
     fit <- do.call(backend, c(list(z = z, ct = ct, mu = mu, deriv = deriv, return.weights = FALSE), fit.args))

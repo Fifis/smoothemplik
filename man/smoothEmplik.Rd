@@ -27,7 +27,8 @@ smoothEmplik(
   gamma = -1,
   criterion = c("discrepancy", "gel"),
   exgel.control = list(),
-  scale = TRUE
+  scale = TRUE,
+  newton.control = list()
 )
 
 SEL(
@@ -52,7 +53,8 @@ SEL(
   gamma = -1,
   criterion = c("discrepancy", "gel"),
   exgel.control = list(),
-  scale = TRUE
+  scale = TRUE,
+  newton.control = list()
 )
 }
 \arguments{
@@ -121,6 +123,8 @@ an explicitly supplied \code{criterion} is passed to the moment function.}
 
 \item{scale}{Logical. Apply \code{\link[=GEL]{GEL()}}'s moment scaling separately to each local fit.
 If \code{rho} also takes an argument named \code{scale}, supply it through the moment function itself.}
+
+\item{newton.control}{Newton settings passed to \code{\link[=GEL]{GEL()}} for each local fit.}
 }
 \value{
 A scalar with the SEL value and, if requested, attributes containing the diagnostic information attached to it.

@@ -16,7 +16,8 @@ GEL(
   ...,
   weight.control = list(),
   exgel.control = list(),
-  scale = TRUE
+  scale = TRUE,
+  newton.control = list()
 )
 }
 \arguments{
@@ -46,7 +47,7 @@ the target differs from the weighted sample mean.}
 \item{return.weights}{Logical: if \code{TRUE}, returns the empirical probabilities.
 Default is memory-saving (\code{FALSE}).}
 
-\item{verbose}{Logical: print output diagnostics?}
+\item{verbose}{Logical. Report weight processing and set the default solver verbosity.}
 
 \item{...}{Named arguments passed to the selected estimator.
 For \code{type = "CR"}, supply the power as \code{gamma}. With extrapolation,
@@ -57,10 +58,15 @@ For \code{type = "CR"}, supply the power as \code{gamma}. With extrapolation,
 \item{exgel.control}{Splice controls passed to \code{\link[=ExGEL1]{ExGEL1()}}
 or \code{\link[=ExGEL2]{ExGEL2()}} when extrapolation is selected.}
 
-\item{scale}{Logical. Divide each centred moment by the 95th percentile of
+\item{scale}{Logical. Improve numerical stability and Hessian condition number by
+dividing each centred moment by the 95th percentile of
 its absolute values among the retained original observations. If that
 percentile is zero, use the smallest non-zero absolute value, or one for
 an identically zero column. Use \code{FALSE} to bypass this scaling.}
+
+\item{newton.control}{Newton settings described in \code{\link[=EL1]{EL1()}}. An explicit
+\code{newton.control$verbose} overrides \code{verbose} for the selected solver.
+The Brent and Euclidean solvers accept only \code{verbose} in this list.}
 }
 \value{
 The selected estimator's result, with its name in the \code{"method"}

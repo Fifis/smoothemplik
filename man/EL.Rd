@@ -12,7 +12,8 @@ EL(
   type = c("EL", "EL1", "EL0"),
   return.weights = FALSE,
   verbose = FALSE,
-  ...
+  ...,
+  newton.control = list()
 )
 }
 \arguments{
@@ -32,9 +33,12 @@ for a scalar moment.}
 \item{return.weights}{Logical: if \code{TRUE}, returns the empirical probabilities.
 Default is memory-saving (\code{FALSE}).}
 
-\item{verbose}{Logical: print output diagnostics?}
+\item{verbose}{Logical. Print fit diagnostics and set the default solver verbosity.}
 
 \item{...}{Additional arguments passed to the selected solver.}
+
+\item{newton.control}{Newton settings passed to \code{\link[=EL1]{EL1()}}. \code{\link[=EL0]{EL0()}} accepts
+only \code{verbose} in this list.}
 }
 \value{
 The selected solver's result, with its name in the \code{"method"} attribute.

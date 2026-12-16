@@ -11,7 +11,8 @@ ExGEL1(
   gamma = -1,
   type = c("EL", "EL0", "EL1"),
   exgel.control = list(),
-  ...
+  ...,
+  newton.control = list()
 )
 
 ExGEL2(
@@ -20,7 +21,8 @@ ExGEL2(
   gamma = -1,
   type = c("EL", "EL0", "EL1"),
   exgel.control = list(),
-  ...
+  ...,
+  newton.control = list()
 )
 }
 \arguments{
@@ -41,6 +43,9 @@ log-ratio. For multivariate data it defaults to a chi-squared quantile with para
 
 \item{...}{Additional arguments passed to the selected solver, including \code{ct} and
 \code{weight.control}.}
+
+\item{newton.control}{Newton settings described in \code{\link[=EL1]{EL1()}} and passed to the
+solver for the exact score. \code{\link[=EL0]{EL0()}} accepts only \code{verbose} in this list.}
 }
 \value{
 A numeric vector of extrapolated log-ratios in target order.
