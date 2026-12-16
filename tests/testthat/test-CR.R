@@ -158,7 +158,7 @@ test_that("conditional CR profiles compact multivariate moment rows", {
   args <- list(rho = rho, theta = mu, data = z, type = "CR", gamma = gamma,
                sel.weights = compact, offset = offset,
                attach.attributes = c("ELRs", "exitcode", "probabilities"))
-  fit <- do.call(smoothEmplik, args)
+  fit <- do.call(SGEL, args)
   exact.rows <- vapply(fits, `[[`, 0, "logelr")
   expect_equal(list(total = as.numeric(fit), rows = attr(fit, "ELRs"), probabilities = attr(fit, "probabilities"),
                     exitcode = attr(fit, "exitcode")),
@@ -166,8 +166,7 @@ test_that("conditional CR profiles compact multivariate moment rows", {
                     exitcode = rep(0L, nrow(w))))
   dense.args <- args
   dense.args$sel.weights <- w
-  expect_equal(list(alias = do.call(SEL, args), dense = attr(do.call(smoothEmplik, dense.args), "ELRs")),
-               list(alias = fit, dense = exact.rows))
+  expect_equal(attr(do.call(SGEL, dense.args), "ELRs"), exact.rows)
 
   # Smith's local GEL criterion uses the centred dual objective evaluated in each row.
   manual.gel <- vapply(seq_along(compact), function(i) {
@@ -177,7 +176,7 @@ test_that("conditional CR profiles compact multivariate moment rows", {
   }, 0)
   args$criterion <- "gel"
   args$weight.control <- list(renormalise = FALSE, tolerance = 0, truncate.to = 0)
-  gel <- do.call(smoothEmplik, args)
+  gel <- do.call(SGEL, args)
   expect_equal(list(rows = attr(gel, "ELRs"), total = as.numeric(gel), probabilities = attr(gel, "probabilities")),
                list(rows = manual.gel, total = sum(manual.gel), probabilities = attr(fit, "probabilities")),
                tolerance = 1e-9)
@@ -186,9 +185,9 @@ test_that("conditional CR profiles compact multivariate moment rows", {
   limits <- lapply(c(-1, 0), function(power) {
     args$gamma <- power
     args$criterion <- "discrepancy"
-    local.d <- attr(do.call(smoothEmplik, args), "ELRs")
+    local.d <- attr(do.call(SGEL, args), "ELRs")
     args$criterion <- "gel"
-    local.g <- attr(do.call(smoothEmplik, args), "ELRs")
+    local.g <- attr(do.call(SGEL, args), "ELRs")
     totals <- rowSums(w)
     list(observed = local.g, expected = if (power == -1) local.d else totals * expm1(local.d / totals))
   })
@@ -196,7 +195,7 @@ test_that("conditional CR profiles compact multivariate moment rows", {
 })
 
 
-test_that("legacy smoothed likelihood forwards model-specific gamma and criterion arguments", {
+test_that("SGEL forwards model-specific gamma and criterion arguments", {
   z <- c(-2, -1, 1, 2)
   w <- matrix(0.25, 4L, 4L)
   rho <- function(theta, data, gamma, criterion) {
@@ -204,7 +203,7 @@ test_that("legacy smoothed likelihood forwards model-specific gamma and criterio
     data - theta + gamma
   }
   reference <- function(theta, data) data - theta + 0.25
-  expect_equal(smoothEmplik(rho, theta = 0.4, data = z, sel.weights = w, type = "EL0",
+  expect_equal(SGEL(rho, theta = 0.4, data = z, sel.weights = w, type = "EL0",
                             gamma = 0.25, criterion = "shift"),
-               smoothEmplik(reference, theta = 0.4, data = z, sel.weights = w, type = "EL0"))
+               SGEL(reference, theta = 0.4, data = z, sel.weights = w, type = "EL0"))
 })

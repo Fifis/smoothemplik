@@ -1,4 +1,4 @@
-test_that("smoothEmplik works for a simple linear model", {
+test_that("SGEL works for a simple linear model", {
   set.seed(1)
   x <- sort(rlnorm(50))
   # Heteroskedastic DGP
@@ -7,29 +7,28 @@ test_that("smoothEmplik works for a simple linear model", {
   rho <- function(theta, ...) y - theta[1] - theta[2]*x  # Moment function
   w <- kernelWeights(x, PIT = TRUE, bw = 0.25, kernel = "epanechnikov")
   w <- w / rowSums(w)
-  SEL <- function(b) smoothEmplik(rho = rho, theta = b, sel.weights = w)
-  expect_type(SEL(coef(mod.OLS)), "double")
-  gradSEL <- function(b) c(SEL(b + c(1e-5, 0)) - SEL(b - c(1e-5, 0)),
-                           SEL(b + c(0, 1e-5)) - SEL(b - c(0, 1e-5)))/2e-5
-  b.SEL <- optim(coef(mod.OLS), SEL, gr = gradSEL,
-                 method = "BFGS", control = list(fnscale = -1, reltol = 1e-6))
-  expect_equal(b.SEL$convergence, 0)
-  expect_lt(b.SEL$value, 0)
+  objective <- function(b) SGEL(rho = rho, theta = b, sel.weights = w)
+  expect_type(objective(coef(mod.OLS)), "double")
+  gradient <- function(b) c(objective(b + c(1e-5, 0)) - objective(b - c(1e-5, 0)),
+                           objective(b + c(0, 1e-5)) - objective(b - c(0, 1e-5)))/2e-5
+  fit <- optim(coef(mod.OLS), objective, gr = gradient, method = "BFGS", control = list(fnscale = -1, reltol = 1e-6))
+  expect_equal(fit$convergence, 0)
+  expect_lt(fit$value, 0)
 
-  SELopt <- smoothEmplik(rho = rho, theta = b.SEL$par, sel.weights = w, type = "EL0", attach.attributes = "all")
-  a <- attributes(SELopt)
+  diagnostics <- SGEL(rho = rho, theta = fit$par, sel.weights = w, type = "EL0", attach.attributes = "all")
+  a <- attributes(diagnostics)
   expect_equal(names(a), c("ELRs", "residuals", "lam", "nabla", "exitcode", "probabilities"))
-  r <- rho(b.SEL$par)
+  r <- rho(fit$par)
   expect_equal(a$residuals, r)
   expect_equal(a$exitcode, rep(0, 50))
   expect_lt(max(abs(sapply(1:50, function(i) sum(w[i, ]*r / (1 + a$lam[i]*r))))), 1e-14)
 
   # Testing alternative calls
-  SELopt2 <- smoothEmplik(rho = rho, theta = b.SEL$par, sel.weights = w, type = "EL0", attach.attributes = TRUE)
-  expect_identical(SELopt, SELopt2)
+  diagnostics.logical <- SGEL(rho = rho, theta = fit$par, sel.weights = w, type = "EL0", attach.attributes = TRUE)
+  expect_identical(diagnostics, diagnostics.logical)
 })
 
-test_that("SEL handles bad inputs", {
+test_that("SGEL handles bad inputs", {
   set.seed(1)
   x <- sort(rlnorm(50))
   # Heteroskedastic DGP
@@ -38,16 +37,16 @@ test_that("SEL handles bad inputs", {
   rho <- function(theta, ...) x*NA  # Bad moment function
   w <- kernelWeights(x, PIT = TRUE, bw = 0.25, kernel = "epanechnikov")
   w <- w / rowSums(w)
-  SEL <- function(b) smoothEmplik(rho = rho, theta = b, sel.weights = w)
-  expect_identical(SEL(c(1, 1)), -Inf)
+  objective <- function(b) SGEL(rho = rho, theta = b, sel.weights = w)
+  expect_identical(objective(c(1, 1)), -Inf)
 
   rho <- function(theta, ...) y - theta[1] - theta[2]*x  # Restoring the moment function
   w <- w[-1, ]  # Non-square weight matrix
-  expect_error(SEL(c(1, 1)), "matrix with incompatible dimensions")
+  expect_error(objective(c(1, 1)), "matrix with incompatible dimensions")
 
   # Ruining the weight function
   wfun <- function(ii, data) return("Failure")
-  expect_error(smoothEmplik(rho, theta = c(1, 1), data = d, sel.weights = wfun),
+  expect_error(SGEL(rho, theta = c(1, 1), data = d, sel.weights = wfun),
                "returned an unsupported type")
 })
 
@@ -65,27 +64,27 @@ test_that("Chunking of weight matrices works", {
   wlst <- sparseMatrixToList(w)
   rho <- function(theta, ...) y - theta  # For mean estimation
 
-  a1 <- smoothEmplik(rho, theta = 0, data = NULL, sel.weights = w, chunks = 1)
+  a1 <- SGEL(rho, theta = 0, data = NULL, sel.weights = w, chunks = 1)
   # Weights as a function with chunks
-  a2 <- smoothEmplik(rho, theta = 0, data = d, sel.weights = wfun, chunks = 5)
+  a2 <- SGEL(rho, theta = 0, data = d, sel.weights = wfun, chunks = 5)
   expect_identical(a1, a2)
   # Weights as a function with chunks and sparsification
-  a3 <- smoothEmplik(rho, theta = 0, data = d, sel.weights = wfun, chunks = 5, sparse = TRUE)
+  a3 <- SGEL(rho, theta = 0, data = d, sel.weights = wfun, chunks = 5, sparse = TRUE)
   expect_identical(a1, a3)
   # Weights in a list
-  a4 <- smoothEmplik(rho, theta = 0, data = d, sel.weights = wlst)
+  a4 <- SGEL(rho, theta = 0, data = d, sel.weights = wlst)
   expect_identical(a1, a4)
 
 
-  expect_error(smoothEmplik(rho, theta = 0, data = d, sel.weights = wfun, chunks = 1000),
+  expect_error(SGEL(rho, theta = 0, data = d, sel.weights = wfun, chunks = 1000),
                "'chunks' must be an integer")
-  expect_error(smoothEmplik(rho, theta = 0, data = d, sel.weights = w, chunks = 5),
+  expect_error(SGEL(rho, theta = 0, data = d, sel.weights = w, chunks = 5),
                "must be a function returning")
-  expect_error(smoothEmplik(rho, theta = 0, data = d, sel.weights = "weights"),
+  expect_error(SGEL(rho, theta = 0, data = d, sel.weights = "weights"),
                "must be a function, a list")
 })
 
-test_that("SEL profiles weighted CR tails with Taylor and Wald controls", {
+test_that("SGEL profiles weighted CR tails with Taylor and Wald controls", {
   z <- c(-2, -1, 0, 1, 3)
   rows <- rbind(c(2, 1, 3, 5, 2), c(3, 2, 1, 2, 1))
   w <- rows[c(1, 2, 1, 2, 1), , drop = FALSE]
@@ -102,7 +101,7 @@ test_that("SEL profiles weighted CR tails with Taylor and Wald controls", {
     expected <- apply(counts, 1, function(ct) {
       as.numeric(methods[[splice]](z, mu, gamma = 0.6, ct = ct, exgel.control = list(xlim = limits)))
     })
-    fit <- SEL(rho, theta = mu + offset, data = z, type = "CR", gamma = 0.6,
+    fit <- SGEL(rho, theta = mu + offset, data = z, type = "CR", gamma = 0.6,
                sel.weights = w, chull.fail = splice, exgel.control = list(xlim = limits - mu),
                offset = offset, weight.control = list(renormalise = renormalise, tolerance = 0),
                attach.attributes = "ELRs")
@@ -111,7 +110,7 @@ test_that("SEL profiles weighted CR tails with Taylor and Wald controls", {
   }
 })
 
-test_that("SEL continues the local GEL score itself beyond the HD discrepancy range", {
+test_that("SGEL continues the local GEL score itself beyond the HD discrepancy range", {
   z <- c(-2, -1, 0, 1, 3)
   rows <- rbind(c(2, 1, 3, 5, 2), c(3, 2, 1, 2, 1))
   w <- rows[c(1, 2, 1, 2, 1), , drop = FALSE]
@@ -131,7 +130,7 @@ test_that("SEL continues the local GEL score itself beyond the HD discrepancy ra
       d^2 / 2 * (slope * at$deriv[2L] + at$deriv[1L]^2 / (4 * N))
   }))
   evaluate <- function(mu, splice, criterion = "gel") {
-    SEL(rho, theta = mu, data = z, type = "CR", gamma = -0.5, sel.weights = w,
+    SGEL(rho, theta = mu, data = z, type = "CR", gamma = -0.5, sel.weights = w,
         chull.fail = splice, criterion = criterion, exgel.control = list(xlim = limits - mu),
         weight.control = list(renormalise = FALSE, tolerance = 0), attach.attributes = "ELRs")
   }
@@ -157,4 +156,3 @@ test_that("Sparse matrix to list conversion is working", {
   expect_length(al[[3]]$ct, 1)
   expect_length(al2[[3]]$ct, 0)
 })
-

@@ -1,6 +1,6 @@
-#' Smoothed Empirical Likelihood function value
+#' Smoothed Generalised Empirical Likelihood
 #'
-#' Evaluates SEL function for a given moment function at a certain parameter value.
+#' Evaluates smoothed generalised empirical likelihood for a moment function at a given parameter value.
 #'
 #' @param rho The moment function depending on parameters and data (and potentially other parameters).
 #'   Returns a numeric vector or a numeric matrix with one observation per row.
@@ -29,7 +29,7 @@
 #'   If `rho` also takes an argument named `scale`, supply it through the moment function itself.
 #' @param kernel.args A list of arguments passed to `kernelWeights()` if
 #'   `sel.weights` is a function.
-#' @param minus If TRUE, returns SEL times -1 (for optimisation via minimisation).
+#' @param minus If `TRUE`, negates the criterion for minimisation.
 #' @param cores The number of cores used by `parallel::mclapply` to speed up the computation.
 #' @param chunks The number of chunks into which the weight matrix is split for memory saving.
 #' One chunk is good for sample sizes 2000 and below. If equal to the number of observations, then,
@@ -38,7 +38,7 @@
 #' If `cores` is greater than 1, parallelisation occurs within each chunk.
 #' @param sparse Logical: convert the weight matrix to a sparse one?
 #' @param verbose If `TRUE`, a progress bar is made to display the evaluation progress in case partial or full memory saving is in place.
-#' @param bad.value Replace non-finite individual SEL values with this value.
+#' @param bad.value Replace non-finite local criterion values with this value.
 #'   May be useful if the optimiser does not allow specific non-finite values (like L-BFGS-B).
 #' @param attach.attributes If `"none"`, returns just the sum of expected likelihoods;
 #' otherwise, attaches certain attributes for diagnostics:
@@ -58,12 +58,12 @@
 #' \eqn{Q_i=\max_\lambda\sum_j w_{ij}\rho_\gamma(\lambda^\top g_j)}.
 #' At a fixed parameter value the two profiles give the same fitted row
 #' probabilities. Their nonlinear relation can change the outer estimate
-#' when the scores are summed. The function returns \eqn{-\sum_i N_iD_i}
+#' when the scores are summed. With `type = "CR"`, the function returns \eqn{-\sum_i N_iD_i}
 #' by default or \eqn{-\sum_i N_iQ_i} with `criterion = "gel"`, where
 #' \eqn{N_i} is the total processed count for the row (one by default).
 #' Taylor and Wald extrapolation continue the selected criterion before the
 #' row scores are summed. In this mode, fitted probabilities and optimiser
-#' diagnostics are unavailable. `SEL()` is an alias for `smoothEmplik()`.
+#' diagnostics are unavailable.
 #'
 #' @references
 #' Smith, R. J. (2007a). Efficient information theoretic inference for conditional
@@ -74,7 +74,7 @@
 #' In *The Refinement of Econometric Estimation and Test Procedures*, 100--122.
 #' [doi:10.1017/CBO9780511493157.007](https://doi.org/10.1017/CBO9780511493157.007).
 #'
-#' @return A scalar with the SEL value and, if requested, attributes containing the diagnostic information attached to it.
+#' @return The sum of the local criterion values, with diagnostic attributes if requested.
 #' @export
 #'
 #' @examples
@@ -88,51 +88,50 @@
 #' w <- w / rowSums(w)
 #' image(x, x, w, log = "xy")
 #' theta.vals <- list(c(1, 1), coef(mod.OLS))
-#' SEL <- function(b, ...) smoothEmplik(rho = rho, theta = b, sel.weights = w, ...)
-#' sapply(theta.vals, SEL) # Smoothed empirical likelihood
-#' # SEL maximisation
+#' objective <- function(b, ...) SGEL(rho = rho, theta = b, sel.weights = w, ...)
+#' sapply(theta.vals, objective) # Smoothed empirical likelihood
+#' # Maximise the smoothed empirical likelihood
 #' ctl <- list(fnscale = -1, reltol = 1e-6, ndeps = rep(1e-5, 2),
 #'             trace = 1, REPORT = 5)
 #' b.init <- coef(mod.OLS)
 #' b.init <- c(1.790207, 1.007491)  # Only to speed up estimation
-#' b.SEL <- optim(b.init, SEL, method = "BFGS", control = ctl)
-#' print(b.SEL$par) # Closer to the true value (1, 1) than OLS
+#' fit <- optim(b.init, objective, method = "BFGS", control = ctl)
+#' print(fit$par) # Closer to the true value (1, 1) than OLS
 #' plot(x, y)
 #' abline(1, 1, lty = 2)
 #' abline(mod.OLS, col = 2)
-#' abline(b.SEL$par, col = 4)
+#' abline(fit$par, col = 4)
 #'
 #' # Euclidean likelihood
-#' SEuL <- function(b, ...)  smoothEmplik(rho = rho, theta = b,
-#'                                        type = "EuL", sel.weights = w, ...)
+#' SEuL <- function(b, ...) SGEL(rho = rho, theta = b, type = "EuL", sel.weights = w, ...)
 #' b.SEuL <- optim(coef(mod.OLS), SEuL, method = "BFGS", control = ctl)
 #' abline(b.SEuL$par, col = 3)
-#' cbind(SEL = b.SEL$par, SEuL = b.SEuL$par)
+#' cbind(SGEL = fit$par, SEuL = b.SEuL$par)
 #'
 #' # Now we start from (0, 0), for which an extension is necessary
 #' # because all residuals at this starting value are positive and the
 #' # unmodified EL ratio for the test of equality to 0 is -Inf
 #' if (FALSE) {
-#' SEL(c(0, 0))
-#' SEL(c(0, 0), chull.fail = "adjusted")
-#' SEL(c(0, 0), chull.fail = "adjusted2")
-#' SEL(c(0, 0), chull.fail = "balanced")
+#' objective(c(0, 0))
+#' objective(c(0, 0), chull.fail = "adjusted")
+#' objective(c(0, 0), chull.fail = "adjusted2")
+#' objective(c(0, 0), chull.fail = "balanced")
 #'
 #' # The next example is very slow; approx. 1 minute
 #' # Experiment: a small bandwidth so that the spanning condition should fail often
 #' # It yields an appalling estimator
 #' w <- kernelWeights(x, PIT = TRUE, bw = 0.15, kernel = "epanechnikov")
 #' w <- w / rowSums(w)
-#' b.SELa <- optim(c(0, 0), SEL, chull.fail = "adjusted",
-#'                 method = "BFGS", control = ctl)
+#' fit.adjusted <- optim(c(0, 0), objective, chull.fail = "adjusted",
+#'                       method = "BFGS", control = ctl)
 #' w <- kernelWeights(x, PIT = TRUE, bw = 0.15, kernel = "epanechnikov")
 #' w <- w / rowSums(w)
 #' # In this sense, Euclidean likelihood is robust to convex hull violations
-#' b.SELu <- optim(c(0, 0), SEuL, method = "BFGS", control = ctl)
+#' fit.euclidean <- optim(c(0, 0), SEuL, method = "BFGS", control = ctl)
 #' b0grid <- seq(-1.5, 7, length.out = 51)
 #' b1grid <- seq(-1.5, 4.5, length.out = 51)
 #' bgrid <- as.matrix(expand.grid(b0grid, b1grid))
-#' fi <- function(i) smoothEmplik(rho, bgrid[i, ], sel.weights = w, type = "EL0",
+#' fi <- function(i) SGEL(rho, bgrid[i, ], sel.weights = w, type = "EL0",
 #'                   chull.fail = "adjusted")
 #' ncores <- max(floor(parallel::detectCores()/2 - 1), 1)
 #' chk <- Sys.getenv("_R_CHECK_LIMIT_CORES_", "")  # Limit to 2 cores for CRAN checks
@@ -155,7 +154,7 @@
 #'
 #' # The same with Euclidean likelihood
 #' seulgrid <- unlist(parallel::mclapply(1:nrow(bgrid), function(i)
-#'   smoothEmplik(rho, bgrid[i, ], sel.weights = w, type = "EuL"),
+#'   SGEL(rho, bgrid[i, ], sel.weights = w, type = "EuL"),
 #'     mc.cores = ncores))
 #' seulgrid <- matrix(seulgrid, nrow = length(b0grid))
 #' seulgrid2 <- -50*(seulgrid - max(seulgrid, na.rm = TRUE))
@@ -166,17 +165,17 @@
 #' image(b0grid, b1grid, log1p(seulgrid2))
 #' par(oldpar)
 #' }
-smoothEmplik <- function(rho, theta, data, sel.weights = NULL,
-                         type = c("EL", "EL0", "EL1", "EuL", "ET", "HD", "CR", "QEL"),
-                         chull.fail = c("none", "taylor", "wald", "adjusted", "adjusted2", "balanced"),
-                         kernel.args = list(bw = NULL, kernel = "epanechnikov", order = 2, PIT = TRUE, sparse = TRUE),
-                         weight.control = list(renormalise = TRUE, tolerance = 0, truncate.to = 0),
-                         minus = FALSE,
-                         cores = 1, chunks = NULL, sparse = FALSE, verbose = FALSE,
-                         bad.value = -Inf,
-                         attach.attributes = c("none", "all", "ELRs", "residuals", "lam", "nabla", "exitcode", "probabilities"),
-                         ..., gamma = -1, criterion = c("discrepancy", "gel"), exgel.control = list(), scale = TRUE,
-                         newton.control = list()
+SGEL <- function(rho, theta, data, sel.weights = NULL,
+                 type = c("EL", "EL0", "EL1", "EuL", "ET", "HD", "CR", "QEL"),
+                 chull.fail = c("none", "taylor", "wald", "adjusted", "adjusted2", "balanced"),
+                 kernel.args = list(bw = NULL, kernel = "epanechnikov", order = 2, PIT = TRUE, sparse = TRUE),
+                 weight.control = list(renormalise = TRUE, tolerance = 0, truncate.to = 0),
+                 minus = FALSE,
+                 cores = 1, chunks = NULL, sparse = FALSE, verbose = FALSE,
+                 bad.value = -Inf,
+                 attach.attributes = c("none", "all", "ELRs", "residuals", "lam", "nabla", "exitcode", "probabilities"),
+                 ..., gamma = -1, criterion = c("discrepancy", "gel"), exgel.control = list(), scale = TRUE,
+                 newton.control = list()
 ) {
   type       <- match.arg(type)
   chull.fail <- match.arg(chull.fail)
@@ -218,14 +217,14 @@ smoothEmplik <- function(rho, theta, data, sel.weights = NULL,
   # using large matrices for large problems can be inefficient
   # Instead, we allow chunking and gradual weight matrix build-up
   if (chunks < 1 || chunks > n)
-    stop("smoothEmplik: 'chunks' must be an integer between 1 and the sample size n.")
+    stop("SGEL: 'chunks' must be an integer between 1 and the sample size n.")
   if (!is.function(sel.weights) && chunks > 1) {
-    stop("smoothEmplik: When chunks > 1, 'sel.weights' must be a function returning weights for given indices (to avoid storing all weights at once).")
+    stop("SGEL: When chunks > 1, 'sel.weights' must be a function returning weights for given indices (to avoid storing all weights at once).")
   }
   # Accept function, list, matrix, or sparse Matrix
   if (!is.null(sel.weights) && !is.function(sel.weights) && !(is.list(sel.weights) || is.matrix(sel.weights) ||
         inherits(sel.weights, "dgCMatrix") || inherits(sel.weights, "dgeMatrix"))) {
-    stop("smoothEmplik: 'sel.weights' must be a function, a list, or a matrix of weights.")
+    stop("SGEL: 'sel.weights' must be a function, a list, or a matrix of weights.")
   }
 
   if (chunks == 1) {
@@ -295,7 +294,7 @@ smoothEmplik <- function(rho, theta, data, sel.weights = NULL,
     # Two supported shapes: matrix/sparseMatrix OR list
     if (is.matrix(wobj) || inherits(wobj, "dgCMatrix") || inherits(wobj, "dgeMatrix")) {
       if (nrow(wobj) != length(inds) || ncol(wobj) != n)
-        stop("smoothEmplik: sel.weights returned a matrix with incompatible dimensions.")
+        stop("SGEL: sel.weights returned a matrix with incompatible dimensions.")
       # Apply evaluator row-wise
       if (cores > 1) {
         empliklist[inds] <- parallel::mclapply(seq_len(nrow(wobj)), function(ii) eval_one(wobj[ii, ]), mc.cores = cores)
@@ -308,7 +307,7 @@ smoothEmplik <- function(rho, theta, data, sel.weights = NULL,
         empliklist[[inds]] <- eval_one(wobj)
       } else {
         if (length(wobj) != length(inds))
-          stop("smoothEmplik: sel.weights returned a list of wrong length for this chunk.")
+          stop("SGEL: sel.weights returned a list of wrong length for this chunk.")
         if (cores > 1) {
           empliklist[inds] <- parallel::mclapply(wobj, eval_one, mc.cores = cores)
         } else {
@@ -316,10 +315,10 @@ smoothEmplik <- function(rho, theta, data, sel.weights = NULL,
         }
       }
     } else {
-      stop("smoothEmplik: sel.weights returned an unsupported type (must be function, list, or matrix).")
+      stop("SGEL: sel.weights returned an unsupported type (must be function, list, or matrix).")
     }
 
-    if (verbose) cat(sprintf("smoothEmplik: processed chunk %d/%d.\n", k, length(chunk.list)))
+    if (verbose) cat(sprintf("SGEL: processed chunk %d/%d.\n", k, length(chunk.list)))
   }
 
   log.ELR.values <- unlist(lapply(empliklist, "[[", "logelr"))
@@ -342,12 +341,6 @@ smoothEmplik <- function(rho, theta, data, sel.weights = NULL,
 
   return(ret)
 }
-
-
-
-#' @rdname smoothEmplik
-#' @export
-SEL <- smoothEmplik
 
 
 crLocalGELScore <- function(logelr, gamma, total) {
@@ -431,7 +424,7 @@ sparseMatrixToList <- function(x, trim = NULL, renormalise = FALSE)
 
 #' Construct memory-efficient weights for estimation
 #'
-#' This function constructs SEL weights with appropriate trimming for numerical stability and optional renormalisation so that the sum of the weights be unity
+#' Constructs smoothing weights for [SGEL()], with trimming for numerical stability and optional renormalisation to unit sum.
 #'
 #' @param x A numeric vector (with many close-to-zero elements).
 #' @param bw A numeric scalar or a vector passed to `kernelWeights`.

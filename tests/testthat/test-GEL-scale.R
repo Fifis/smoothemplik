@@ -76,7 +76,7 @@ test_that("Scaled Euclidean fits retain the variance-weight support", {
   expect_true(fit$wts[3L] != 0 && fit$wts[6L] == 0)
 })
 
-test_that("SEL forwards the outer scaling switch to each local fit", {
+test_that("SGEL forwards the outer scaling switch to each local fit", {
   z <- as.matrix(expand.grid(x = c(0, 0.5, 1), y = c(-1, 0, 1) * 1e5))
   theta <- c(0.65, 2e4)
   rho <- function(theta, data) sweep(data, 2L, theta, "-")
@@ -84,7 +84,7 @@ test_that("SEL forwards the outer scaling switch to each local fit", {
   control <- list(renormalise = TRUE, tolerance = 0, truncate.to = 0)
   for (scale in c(TRUE, FALSE)) {
     row <- GEL(rho(theta, z), ct = weights[1L, ], type = "ET", weight.control = control, scale = scale)
-    sel <- SEL(rho, theta, z, sel.weights = weights, type = "ET", scale = scale, attach.attributes = c("ELRs", "lam"))
+    sel <- SGEL(rho, theta, z, sel.weights = weights, type = "ET", scale = scale, attach.attributes = c("ELRs", "lam"))
     expect_equal(attr(sel, "ELRs"), rep(row$logelr, nrow(z)))
     expect_equal(attr(sel, "lam"), rep(row$lam, nrow(z)))
   }

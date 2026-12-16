@@ -1134,7 +1134,7 @@ QEL <- function(z, mu = NULL, ct = NULL, shift = NULL, lambda.init = NULL,
 #'   convention. Directional derivatives are unavailable along rays that
 #'   cross a hull face. If requested, the second directional derivative can be
 #'   `NA` at a clipping threshold or with a singular Hessian.
-#' @seealso [EL()], [GEL()], [smoothEmplik()]
+#' @seealso [EL()], [GEL()], [SGEL()]
 #' @export
 CR <- function(z, mu = NULL, ct = NULL, gamma = -1, return.weights = FALSE, newton.control = list(), ...) {
   args <- list(...)

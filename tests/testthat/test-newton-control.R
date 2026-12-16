@@ -9,7 +9,7 @@ test_that("Newton controls reach the selected solver through the wrappers", {
 
   rho <- function(theta, data) data - theta
   weights <- matrix(1, length(z), length(z))
-  expect_error(SEL(rho, 0, z, sel.weights = weights, type = "ET", newton.control = invalid), "Invalid iteration limit")
+  expect_error(SGEL(rho, 0, z, sel.weights = weights, type = "ET", newton.control = invalid), "Invalid iteration limit")
 })
 
 test_that("Newton controls distinguish solver tracing from wrapper diagnostics", {

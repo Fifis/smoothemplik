@@ -15,7 +15,7 @@ These bug fixes and features are scheduled for the upcoming releases.
 - COSMETIC: replace all \code with `
 - SYNTAX: `kernelSmooth()`, being a local average, should have `na.rm` and check the inputs
 - SYNTAX: In `kernelDiscreteDensitySmooth()`, remove the `table` attribute and change the test.
-- SYNTAX: Create a summary class for SEL; print numerical gradients of lambdas; print the number of converged inner optimisation problems
+- SYNTAX: Create a summary class for `SGEL()`; print numerical gradients of lambdas; print the number of converged inner optimisation problems
 - FEATURE: Speed up interpolation by memoising it
 - FEATURE: Create a class for smoothing that would yield LOESS smoothing matrices, with ranks or distances
 - FEATURE: For `sparseVectorToList()`, the default `trim(x)` should be such that the sum of sorted weights exceeds 0.99999999: `trim = \(w) min(which(cumsum(sort(w / sum(w), decreasing = TRUE)) > 1 - 1e-8))`
@@ -33,7 +33,7 @@ These bug fixes and features are scheduled for the upcoming releases.
 - FEATURE: All LOO to the C++ density function
 - FEATURE: Add custom kernels to Silverman's rule of thumb (with roughness != 1)
 - FEATURE: Check: if the kernel is finite-support and bandwidth is smaller than the largest gap between two observations, then, set the bandwidth in that dimension to 1.1 times that gap. `kernelSmooth()` and `kernelDensity()` should have an argument for increasing small bandwidths in case of zero weights to match the largest gap divided by 2 (times 1.1 to have at least some coverage)
-- FEATURE: Like in the SEL application: de-duplicate the input matrix, replace with weights; allow the user to disable it
+- FEATURE: As in `SGEL()`: de-duplicate the input matrix, replace with weights; allow the user to disable it
 - FEATURE: Merging cells: allow arbitrary variables (including continuous ones) for proximity.
 - MISC: Add references to AEL and BAEL (Chen 2008, Emerson & Owen 2009, ... 2011)
 - MISC: Check analytical expressions for all combinations of kernels, convolutions, and orders in Sage and Mathematica, publish the reproducing codes
@@ -55,6 +55,8 @@ These bug fixes and features are scheduled for the upcoming releases.
 - Added the Quartic Empirical Likelihood (QEL) estimator
 - Added the Exponential Tilting (ET) estimator
 - Added the Generaliesd Empirical Likelihood (GEL) estimator for arbitrary powers in the Cressie--Read discrepancy
+- Implemented the Smoothed Generalised Empirical Likelihood (SGEL) for all methods and their arguments; now the key function of the package is `SGEL()`
+- Breaking change. Use `SGEL()` with the same arguments as the previous smoothed likelihood function. Empirical likelihood remains the default.
 - Rewrote the exponential bridge implementation in the Wald extrapolator (`ExGEL2()`) for better numerical stability
 - The columns of the centred moment funcitons are now re-scaled by the 0.95-quantile of their absolute value (or the next smallest non-zero absolute value) to improve the condition numbers and Hessians
 
@@ -80,7 +82,7 @@ These bug fixes and features are scheduled for the upcoming releases.
 - Rewrote most of the internal functions in Rcpp for higher speed
 - Moved `weightedEL` to `EL0` and `cemplik` -- now that it is in C++ -- to `EL`
 - Added Euclidean likelihood, `EuL()`
-- `smoothEmplik()` accepts `attach.attributes = TRUE` as a synonym for `"all"`
+- The smoothed empirical likelihood interface accepts `attach.attributes = TRUE` as a synonym for `"all"`
 - Fixed 2 bugs in the Taylor expansion related to the spanning condition
 
 # smoothemplik 0.0.14 (2025-04-30)

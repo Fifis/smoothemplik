@@ -21,7 +21,7 @@ getSELWeights(x, bw = NULL, ..., trim = NULL, renormalise = TRUE)
 A list with indices of large enough elements.
 }
 \description{
-This function constructs SEL weights with appropriate trimming for numerical stability and optional renormalisation so that the sum of the weights be unity
+Constructs smoothing weights for \code{\link[=SGEL]{SGEL()}}, with trimming for numerical stability and optional renormalisation to unit sum.
 }
 \examples{
 getSELWeights(1:5, bw = 2, kernel = "triangular")

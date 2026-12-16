@@ -79,5 +79,5 @@ of weights agree for the one-weight Cressie--Read problem. An explicit
 in \code{newton.control} and controls the Euclidean fit diagnostics.
 }
 \seealso{
-\code{\link[=EL]{EL()}}, \code{\link[=GEL]{GEL()}}, \code{\link[=smoothEmplik]{smoothEmplik()}}
+\code{\link[=EL]{EL()}}, \code{\link[=GEL]{GEL()}}, \code{\link[=SGEL]{SGEL()}}
 }
