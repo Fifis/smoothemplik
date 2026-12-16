@@ -623,19 +623,19 @@ EuL <- function(z, mu = NULL, ct = NULL, vt = NULL, shift = NULL,
 }
 
 
-euclideanData <- function(z, mu = NULL, ct = NULL, vt = NULL, shift = NULL, verbose = FALSE, weight.control = list()) {
-  if (is.null(dim(z)) || is.data.frame(z)) z <- as.matrix(z, rownames.force = TRUE)
-  if (!is.matrix(z) || !is.numeric(z)) stop("z must be a numeric vector or matrix.")
-  if (any(!is.finite(z))) stop("Non-finite observations (NA, NaN, Inf) are not welcome.")
-
+euclideanData <- function(z, mu = NULL, ct = NULL, vt = NULL, shift = NULL, verbose = FALSE, weight.control = list(), checked.data = FALSE) {
+  if (!checked.data) {
+    if (is.null(dim(z)) || is.data.frame(z)) z <- as.matrix(z, rownames.force = TRUE)
+    if (!is.matrix(z) || !is.numeric(z)) stop("z must be a numeric vector or matrix.")
+    if (any(!is.finite(z))) stop("Non-finite observations (NA, NaN, Inf) are not welcome.")
+    k <- ncol(z)
+    if (nrow(z) == 0L || k == 0L) stop("z must not be empty.")
+    if (length(mu) == 0L) mu <- rep(0, k)
+    if (length(mu) == 1L) mu <- rep(mu, k)
+    if (length(mu) != k) stop("The length of mu must be the same as the dimension of z.")
+    if (any(!is.finite(mu))) stop("Non-finite values of mu are not allowed.")
+  }
   n <- nrow(z)
-  k <- ncol(z)
-  if (n == 0L || k == 0L) stop("z must not be empty.")
-
-  if (length(mu) == 0) mu <- rep(0, k)
-  if (length(mu) == 1L) mu <- rep(mu, k)
-  if (length(mu) != k) stop("The length of mu must be the same as the dimension of z.")
-  if (any(!is.finite(mu))) stop("Non-finite values of mu are not allowed.")
 
   if (!is.null(shift) && (any(!is.finite(shift)) || any(shift != 0)))
     stop("Non-zero shift is not implemented for EuL.")
@@ -1153,27 +1153,28 @@ QEL <- function(z, mu = NULL, ct = NULL, shift = NULL, lambda.init = NULL,
 #' @seealso [EL()], [GEL()], [smoothEmplik()]
 #' @export
 CR <- function(z, mu = NULL, ct = NULL, gamma = -1, return.weights = FALSE, verbose = FALSE, ...) {
-  validateCRGamma(gamma)
+  args <- list(...)
+  # In-package callers pass this token after checking the power, arguments,
+  # and moment data. Direct calls still prepare all three here.
+  prepared <- identical(args[[".cr.checked"]], gelPreparedCounts)
+  if (prepared) args$.cr.checked <- NULL else gamma <- validateCRGamma(gamma)
 
   # Let each special case retain its own defaults and method-specific arguments.
-  if (gamma == -1) return(EL(z = z, mu = mu, ct = ct, return.weights = return.weights, verbose = verbose, ...))
-  if (gamma == -0.5) return(HD(z = z, mu = mu, ct = ct, return.weights = return.weights, verbose = verbose, ...))
-  if (gamma == 0) return(ET(z = z, mu = mu, ct = ct, return.weights = return.weights, verbose = verbose, ...))
-  if (gamma == 1) {
-    args <- list(...)
-    if (!"vt" %in% names(args)) args$vt <- ct
-    return(do.call(EuL, c(list(z = z, mu = mu, ct = ct, return.weights = return.weights, verbose = verbose), args)))
+  backend <- if (gamma == -1) EL else if (gamma == -0.5) HD else if (gamma == 0) ET else if (gamma == 1) EuL
+  if (!is.null(backend)) {
+    if (gamma == 1 && !"vt" %in% names(args)) args$vt <- ct
+    return(do.call(backend, c(list(z = z, mu = mu, ct = ct, return.weights = return.weights, verbose = verbose), args)))
   }
 
   # The remaining powers use one common numerical interface.
-  defaults <- list(lambda.init = NULL, deriv = FALSE, weight.control = list(), thresh = 1e-30, itermax = 100L,
-                   alpha = 0.3, beta = 0.8, backeps = 0, gradtol = 1e-12, steptol = 0, ftol = 0, stallmax = 5)
-  args <- gelArguments(...)
-  unknown <- setdiff(names(args), names(defaults))
-  if (length(unknown)) stop("Unused CR arguments: ", paste(unknown, collapse = ", "), ".", call. = FALSE)
-  # Assign list elements without recursing into weight.control or discarding explicit NULL.
-  defaults[names(args)] <- args
-  control <- defaults
+  control <- if (prepared) args[[".cr.control"]] else NULL
+  if (is.null(control)) {
+    if (!prepared) args <- gelArguments(args)
+    control <- crControls(args)
+  } else if ("deriv" %in% names(args)) {
+    # Extrapolation reuses the same controls for each target on a ray.
+    control["deriv"] <- args["deriv"]
+  }
   if (!identical(control$weight.control, gelPreparedCounts)) {
     data <- gelData(z, mu)
     z <- data$z
@@ -1189,17 +1190,15 @@ CR <- function(z, mu = NULL, ct = NULL, gamma = -1, return.weights = FALSE, verb
   nonz <- weights$nonz
   counts <- weights$ct[nonz]
   active <- z[nonz, , drop = FALSE]
-  if (all(is.finite(lambda.init)) && outsideMomentBox(active, mu, counts))
-    return(momentBoxFailure(n, d, rownames(z), return.weights, control$deriv, verbose))
-
-  # Negative powers require a positive tilt on the entire retained support.
-  # Positive powers can fit a face by assigning zero mass to some observations.
-  if (gamma < 0 && all(is.finite(lambda.init)) && all(is.finite(active)) && all(counts > 0)) {
-    on.face <- any(vapply(seq_len(d), function(j) {
-      bounds <- range(active[, j])
-      bounds[1L] < bounds[2L] && mu[j] %in% bounds
-    }, logical(1L)))
-    if (on.face) {
+  if (all(is.finite(lambda.init)) && (prepared || all(is.finite(active))) && all(counts > 0)) {
+    # Use the same coordinate bounds for strict separation and hull faces.
+    bounds <- vapply(seq_len(d), function(j) range(active[, j]), numeric(2L))
+    lower <- bounds[1L, ]
+    upper <- bounds[2L, ]
+    if (any(mu < lower | mu > upper))
+      return(momentBoxFailure(n, d, rownames(z), return.weights, control$deriv, verbose))
+    # Negative powers require a positive tilt on the whole retained support.
+    if (gamma < 0 && any(lower < upper & (mu == lower | mu == upper))) {
       if (verbose) warning("The target is on a boundary of the positive-weight support.", call. = FALSE)
       return(momentBoxFailure(n, d, rownames(z), return.weights, control$deriv, verbose = FALSE))
     }
@@ -1216,6 +1215,17 @@ CR <- function(z, mu = NULL, ct = NULL, gamma = -1, return.weights = FALSE, verb
     ret$wts <- wts
   }
   ret
+}
+
+
+crControls <- function(args) {
+  defaults <- list(lambda.init = NULL, deriv = FALSE, weight.control = list(), thresh = 1e-30, itermax = 100L,
+                   alpha = 0.3, beta = 0.8, backeps = 0, gradtol = 1e-12, steptol = 0, ftol = 0, stallmax = 5)
+  unknown <- setdiff(names(args), names(defaults))
+  if (length(unknown)) stop("Unused CR arguments: ", paste(unknown, collapse = ", "), ".", call. = FALSE)
+  # Replace elements without recursing into weight.control or losing explicit NULLs.
+  defaults[names(args)] <- args
+  defaults
 }
 
 
@@ -1312,27 +1322,35 @@ GEL <- function(z, ct = NULL, mu = NULL, shift = NULL, type = c("EL", "EL1", "EL
                 return.weights = FALSE, verbose = FALSE, ..., weight.control = list(), exgel.control = list(), scale = TRUE) {
   type <- match.arg(type)
   chull.fail <- match.arg(chull.fail)
-  if (!is.logical(scale) || length(scale) != 1L || is.na(scale)) stop("scale must be TRUE or FALSE.")
-  extrapolate <- chull.fail %in% c("taylor", "wald")
-  args <- gelArguments(...)
-  if (type == "CR") {
-    gamma <- if ("gamma" %in% names(args)) args$gamma else -1
-    if (extrapolate) gamma <- exgelGamma(gamma) else validateCRGamma(gamma)
-  }
-  euclidean <- type == "EuL" || (type == "CR" && gamma == 1)
-  checkGELAdjustment(chull.fail, euclidean)
+  args <- gelArguments(list(...))
+  gamma <- if ("gamma" %in% names(args)) args[["gamma"]] else -1
+  options <- gelOptions(type, chull.fail, scale, gamma)
+  if (type == "CR") args$gamma <- NULL
+  gelFit(z, ct, mu, options, args, shift, return.weights, verbose, weight.control, exgel.control)
+}
+
+
+gelFit <- function(z, ct, mu, options, args = list(), shift = NULL, return.weights = FALSE, verbose = FALSE,
+                   weight.control = list(), exgel.control = list(), checked.data = FALSE) {
+  type <- options$type
+  chull.fail <- options$chull.fail
+  scale <- options$scale
+  gamma <- options$gamma
+  euclidean <- options$euclidean
+  extrapolate <- options$extrapolate
 
   # EuL prepares the data, count weights, and variance weights together so
   # the counts are processed on the variance support.
   points <- NULL
   total <- NULL
   if (!euclidean) {
-    data <- gelData(z, mu)
-    z <- data$z
-    mu <- data$mu
+    if (!checked.data) {
+      data <- gelData(z, mu, type)
+      z <- data$z
+      mu <- data$mu
+      type <- data$type
+    }
     n <- nrow(z)
-    if (type == "EL") type <- if (ncol(z) == 1L) "EL0" else "EL1"
-    if (type == "EL0" && ncol(z) > 1L) stop("Only one-dimensional vectors or matrices are supported.")
 
     renormalise <- weight.control$renormalise
     prepare <- weight.control
@@ -1341,7 +1359,7 @@ GEL <- function(z, ct = NULL, mu = NULL, shift = NULL, type = c("EL", "EL1", "EL
     weights <- gelSolverWeights(ct, n, verbose, prepare)
     ct <- weights$ct
     observed <- z[weights$nonz, , drop = FALSE]
-    if (any(!is.finite(observed))) stop("Non-finite observations (NA, NaN, Inf) are not welcome.")
+    if (!checked.data && any(!is.finite(observed))) stop("Non-finite observations (NA, NaN, Inf) are not welcome.")
     if (scale) centred <- sweep(observed, 2L, mu, "-")
 
     if (chull.fail %in% c("adjusted", "adjusted2", "balanced")) {
@@ -1378,6 +1396,7 @@ GEL <- function(z, ct = NULL, mu = NULL, shift = NULL, type = c("EL", "EL1", "EL
       }
 
       if (!is.null(points)) {
+        if (any(!is.finite(points))) stop("Non-finite pseudo-observations (NA, NaN, Inf) are not welcome.")
         if (scale) centred <- rbind(centred, sweep(unname(points), 2L, mu, "-"))
         z <- rbind(z, unname(points))
         ct <- c(ct, rep(new.weight, nrow(points)))
@@ -1403,18 +1422,16 @@ GEL <- function(z, ct = NULL, mu = NULL, shift = NULL, type = c("EL", "EL1", "EL
       stop("The selected GEL estimator does not support a non-zero shift.", call. = FALSE)
     }
   }
-  if (scale && euclidean) {
+  if (euclidean) {
     # EuL can use observations with zero counts. Prepare its variance support
     # before choosing the scales, including the CR convention for default vt.
-    if (type == "CR") {
-      args$gamma <- NULL
-      if (!"vt" %in% names(args)) args$vt <- ct
-    }
-    eul <- do.call(euclideanData, c(list(z = z, mu = mu, ct = ct, verbose = verbose, weight.control = weight.control), args))
+    if (type == "CR" && !"vt" %in% names(args)) args$vt <- ct
+    eul <- do.call(euclideanData, c(list(z = z, mu = mu, ct = ct, verbose = verbose, weight.control = weight.control,
+                                        checked.data = checked.data), args))
     z <- eul$z
     n <- nrow(z)
     mu <- eul$mu
-    centred <- sweep(z[eul$nonz, , drop = FALSE], 2L, mu, "-")
+    if (scale) centred <- sweep(z[eul$nonz, , drop = FALSE], 2L, mu, "-")
   }
   if (scale) {
     # Choose the scales from the original observations and apply them to all
@@ -1438,12 +1455,12 @@ GEL <- function(z, ct = NULL, mu = NULL, shift = NULL, type = c("EL", "EL1", "EL
   }
   if (extrapolate) {
     # Use the same prepared count scale for the exact score, splice, and Wald tail.
-    backend <- if (chull.fail == "taylor") ExGEL1 else ExGEL2
+    backend <- if (chull.fail == "taylor") exgelTaylor else exgelWald
     el.type <- if (type %in% c("EL0", "EL1")) type else "EL"
     power <- switch(type, CR = gamma, ET = 0, HD = -0.5, -1)
     args$gamma <- NULL
-    score <- do.call(backend, c(list(z = z, ct = ct, mu = mu, gamma = power, type = el.type, verbose = verbose,
-                                     exgel.control = exgel.control, weight.control = weight.control, .quartic = type == "QEL"), args))
+    inner <- c(list(ct = ct, verbose = verbose, weight.control = weight.control, .quartic = type == "QEL"), args)
+    score <- backend(z, mu, power, el.type, exgel.control, inner, prepared = TRUE)
     # A continuation is a value of the criterion, with no associated fitted probabilities.
     res <- list(logelr = as.numeric(score), wts = NULL, lam = rep(NA_real_, ncol(z)),
                 gradnorm = NA_real_, exitcode = NA_integer_)
@@ -1453,10 +1470,11 @@ GEL <- function(z, ct = NULL, mu = NULL, shift = NULL, type = c("EL", "EL1", "EL
     # fitted weights to recover them, including the mass residual in QEL.
     need.weights <- restore.units && (length(scales) > 1L || type == "QEL")
     fit.weights <- if (need.weights) TRUE else return.weights
-    if (scale && euclidean) {
-      res <- fitEuclidean(z, mu, eul$ct, eul$vt, active, fit.weights, verbose)
+    if (euclidean) {
+      res <- fitEuclidean(z, mu, eul$ct, eul$vt, eul$nonz, fit.weights, verbose)
     } else {
-      backend <- switch(type, EL0 = EL0, EL1 = EL1, EuL = EuL, ET = ET, HD = HD, CR = CR, QEL = QEL)
+      backend <- switch(type, EL0 = EL0, EL1 = EL1, ET = ET, HD = HD, CR = CR, QEL = QEL)
+      if (type == "CR") args <- c(args, list(gamma = gamma, .cr.checked = gelPreparedCounts))
       res <- do.call(backend, c(list(z = z, ct = ct, mu = mu, return.weights = fit.weights,
                                     verbose = verbose, weight.control = weight.control), args))
     }
@@ -1535,7 +1553,7 @@ gelOriginalUnits <- function(fit, scales, z, active, counts, el.gradient, quarti
 }
 
 
-gelData <- function(z, mu) {
+gelData <- function(z, mu, type = NULL) {
   if (is.null(dim(z)) || is.data.frame(z)) z <- as.matrix(z)
   if (!is.matrix(z) || !is.numeric(z) || is.complex(z)) stop("z must be a numeric vector or matrix.")
   if (nrow(z) == 0L || ncol(z) == 0L) stop("z must not be empty.")
@@ -1543,23 +1561,34 @@ gelData <- function(z, mu) {
   if (length(mu) == 0L) mu <- rep(0, d)
   if (length(mu) != d) stop("The length of mu must be the same as the dimension of z.")
   if (!is.numeric(mu) || is.complex(mu) || any(!is.finite(mu))) stop("mu must be finite and numeric.")
-  list(z = z, mu = mu)
+  if (identical(type, "EL")) type <- if (d == 1L) "EL0" else "EL1"
+  if (identical(type, "EL0") && d > 1L) stop("Only one-dimensional vectors or matrices are supported.")
+  list(z = z, mu = mu, type = type)
 }
 
-gelArguments <- function(...) {
-  args <- list(...)
+gelArguments <- function(args) {
   if (length(args) && (is.null(names(args)) || anyNA(names(args)) || any(names(args) == "")))
     stop("All extra arguments must be named.")
   if (anyDuplicated(names(args))) stop("Duplicated extra arguments.")
   args
 }
 
-validateCRGamma <- function(gamma) {
-  if (!is.numeric(gamma) || is.complex(gamma) || length(gamma) != 1L || !is.finite(gamma))
+validateCRGamma <- function(gamma, extrapolate = FALSE) {
+  if (extrapolate && is.character(gamma) && length(gamma) == 1L && !is.na(gamma))
+    gamma <- unname(c(el = -1, et = 0, hd = -0.5, eul = 1)[tolower(gamma)])
+  if (!is.numeric(gamma) || is.complex(gamma) || length(gamma) != 1L || !is.finite(gamma)) {
+    if (extrapolate) stop("gamma must be a finite numeric power or one of 'EL', 'ET', 'HD', or 'EuL'.")
     stop("gamma must be a finite numeric scalar.")
+  }
+  gamma
 }
 
-checkGELAdjustment <- function(chull.fail, euclidean) {
+gelOptions <- function(type, chull.fail, scale, gamma) {
+  if (!is.logical(scale) || length(scale) != 1L || is.na(scale)) stop("scale must be TRUE or FALSE.")
+  extrapolate <- chull.fail %in% c("taylor", "wald")
+  gamma <- if (type == "CR") validateCRGamma(gamma, extrapolate) else NULL
+  euclidean <- type == "EuL" || (type == "CR" && gamma == 1)
   if (euclidean && chull.fail != "none")
     stop("Convex-hull adjustments are unavailable for Euclidean likelihood.", call. = FALSE)
+  list(type = type, chull.fail = chull.fail, scale = scale, gamma = gamma, euclidean = euclidean, extrapolate = extrapolate)
 }

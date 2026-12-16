@@ -87,7 +87,12 @@
 #' -2*ExGEL2(X, mu = c(-1, -1),  ct = ct)
 ExGEL1 <- function(z, mu, gamma = -1, type = c("EL", "EL0", "EL1"),
                    exgel.control = list(), ...) {
-  setup <- exgelSample(z, gamma, match.arg(type), list(...))
+  exgelTaylor(z, mu, validateCRGamma(gamma, extrapolate = TRUE), match.arg(type), exgel.control, list(...))
+}
+
+
+exgelTaylor <- function(z, mu, gamma, type, exgel.control, args, prepared = FALSE) {
+  setup <- exgelSample(z, gamma, type, args, prepared)
   z <- setup$z
   d <- ncol(z)
   wm <- setup$centre
@@ -98,15 +103,14 @@ ExGEL1 <- function(z, mu, gamma = -1, type = c("EL", "EL0", "EL1"),
   def.ctl <- list(xlim = "auto", fmax = NA_real_, p = 0.999, df = NA_integer_)
   control <- if (is.null(exgel.control)) def.ctl else utils::modifyList(def.ctl, exgel.control)
   fmax <- exgelCutLevel(control, max(1L, setup$rank))
+  if (d > 1L && !identical(control$xlim, "auto")) stop("ExGEL1 (multivariate): only xlim='auto' is supported.")
+  targets <- if (prepared) matrix(mu, ncol = d) else exgelTargets(mu, d)
 
   if (d > 1) {
-    if (!identical(control$xlim, "auto")) stop("ExGEL1 (multivariate): only xlim='auto' is supported.")
-    targets <- exgelTargets(mu, d)
     if (setup$rank < d) {
       reduced <- exgelReduce(setup, targets)
       control$fmax <- fmax
-      return(as.numeric(do.call(ExGEL1, c(list(z = reduced$z, mu = reduced$mu, gamma = setup$gamma,
-                                             type = setup$el.type, exgel.control = control), reduced$args))))
+      return(as.numeric(exgelTaylor(reduced$z, reduced$mu, gamma, setup$type, control, reduced$args, prepared = TRUE)))
     }
 
     logelr <- apply(targets, 1, function(murow) {
@@ -125,7 +129,7 @@ ExGEL1 <- function(z, mu, gamma = -1, type = c("EL", "EL0", "EL1"),
   } else {
     # Evaluation range to determine which mu are acceptable
     # A value must be computed for all cases
-    mu <- drop(exgelTargets(mu, d))
+    mu <- drop(targets)
     zu <- sort(unique(z[, 1L]))
     nu <- length(zu)
     dzu <- diff(zu)
@@ -219,7 +223,12 @@ ExGEL1 <- function(z, mu, gamma = -1, type = c("EL", "EL0", "EL1"),
 #' @export
 ExGEL2 <- function(z, mu, gamma = -1, type = c("EL", "EL0", "EL1"),
                    exgel.control = list(), ...) {
-  setup <- exgelSample(z, gamma, match.arg(type), list(...))
+  exgelWald(z, mu, validateCRGamma(gamma, extrapolate = TRUE), match.arg(type), exgel.control, list(...))
+}
+
+
+exgelWald <- function(z, mu, gamma, type, exgel.control, args, prepared = FALSE) {
+  setup <- exgelSample(z, gamma, type, args, prepared)
   z <- setup$z
   d <- ncol(z)
   nc <- sum(setup$ct)
@@ -233,12 +242,11 @@ ExGEL2 <- function(z, mu, gamma = -1, type = c("EL", "EL0", "EL1"),
   fixed.cut <- d > 1L || !is.na(control$fmax)
   fmax <- exgelCutLevel(control, max(1L, setup$rank))
   if (d > 1L && !identical(control$xlim, "auto")) stop("ExGEL2 (multivariate): only xlim='auto' is supported.")
-  mu <- exgelTargets(mu, d)
+  mu <- if (prepared) matrix(mu, ncol = d) else exgelTargets(mu, d)
   if (setup$rank < d) {
     reduced <- exgelReduce(setup, mu)
     control$fmax <- fmax
-    return(as.numeric(do.call(ExGEL2, c(list(z = reduced$z, mu = reduced$mu, gamma = setup$gamma,
-                                             type = setup$el.type, exgel.control = control), reduced$args))))
+    return(as.numeric(exgelWald(reduced$z, reduced$mu, gamma, setup$type, control, reduced$args, prepared = TRUE)))
   }
   if (d == 1L) mu <- drop(mu)
   if (!length(mu)) return(numeric())
@@ -368,18 +376,13 @@ ExGEL2 <- function(z, mu, gamma = -1, type = c("EL", "EL0", "EL1"),
 }
 
 
-exgelGamma <- function(gamma) {
-  if (is.character(gamma) && length(gamma) == 1L && !is.na(gamma)) {
-    gamma <- unname(c(el = -1, et = 0, hd = -0.5, eul = 1)[tolower(gamma)])
+exgelSample <- function(z, gamma, type, args, prepared) {
+  if (!prepared) {
+    if (gamma == 1) stop("Euclidean likelihood requires no extrapolation.")
+    z <- as.matrix(z)
+    if (!is.numeric(z) || is.complex(z) || !nrow(z) || !ncol(z))
+      stop("z must be a non-empty numeric vector or matrix.")
   }
-  if (!is.numeric(gamma) || is.complex(gamma) || length(gamma) != 1L || !is.finite(gamma))
-    stop("gamma must be a finite numeric power or one of 'EL', 'ET', 'HD', or 'EuL'.")
-  gamma
-}
-
-exgelSample <- function(z, gamma, type, args) {
-  gamma <- exgelGamma(gamma)
-  if (gamma == 1) stop("Euclidean likelihood requires no extrapolation.")
 
   # The dispatcher may supply a score-scale transformation or select the
   # quartic estimator. Neither option is forwarded to the underlying solver.
@@ -388,9 +391,7 @@ exgelSample <- function(z, gamma, type, args) {
   transform <- private$.score.transform
   if (!is.null(transform) && !is.function(transform)) stop(".score.transform must be a function.")
   quartic <- isTRUE(private$.quartic)
-  z <- as.matrix(z)
-  if (!is.numeric(z) || is.complex(z) || !nrow(z) || !ncol(z))
-    stop("z must be a non-empty numeric vector or matrix.")
+  generic.cr <- !quartic && !gamma %in% c(-1, -0.5, 0)
   if (quartic) {
     type <- "EL"
     backend <- QEL
@@ -414,7 +415,7 @@ exgelSample <- function(z, gamma, type, args) {
   active <- weights$nonz
   z <- z[active, , drop = FALSE]
   ct <- weights$ct[active]
-  if (any(!is.finite(z))) stop("Extrapolation requires finite observations on the positive-weight support.")
+  if (!prepared && any(!is.finite(z))) stop("Extrapolation requires finite observations on the positive-weight support.")
   total <- sum(ct)
   args$weight.control <- gelPreparedCounts
   # Subset observation-specific controls along with their observations.
@@ -424,8 +425,16 @@ exgelSample <- function(z, gamma, type, args) {
       args$log.control[[field]] <- args$log.control[[field]][active]
   }
   args[c("ct", "mu", "z", "deriv", "return.weights")] <- NULL
+  fit.args <- args
+  if (generic.cr) {
+    if (!prepared) args <- gelArguments(args)
+    # Keep CR's solver controls fixed across all evaluations on the ray.
+    controls <- crControls(args[setdiff(names(args), "verbose")])
+    fit.args <- c(list(weight.control = gelPreparedCounts, .cr.checked = gelPreparedCounts, .cr.control = controls),
+                  args[intersect(names(args), "verbose")])
+  }
   evaluate <- function(mu, deriv = FALSE) {
-    fit <- do.call(backend, c(list(z = z, ct = ct, mu = mu, deriv = deriv, return.weights = FALSE), args))
+    fit <- do.call(backend, c(list(z = z, ct = ct, mu = mu, deriv = deriv, return.weights = FALSE), fit.args))
     if (!is.null(transform)) {
       adjusted <- transform(fit, total)
       fit[c("logelr", "deriv")] <- adjusted[c("logelr", "deriv")]
@@ -443,7 +452,7 @@ exgelSample <- function(z, gamma, type, args) {
   decomposition <- svd(scaled, nu = 0L)
   rank <- sum(decomposition$d > max(dim(scaled)) * .Machine$double.eps * max(decomposition$d))
 
-  list(z = z, ct = ct, centre = centre, evaluate = evaluate, type = type, el.type = type, gamma = gamma,
+  list(z = z, ct = ct, centre = centre, evaluate = evaluate, type = type,
        rank = rank, scaled = scaled, scale = scale, basis = decomposition$v, args = c(list(ct = ct), args, private),
        quartic = quartic, transformed = !is.null(transform))
 }

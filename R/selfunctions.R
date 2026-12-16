@@ -178,14 +178,11 @@ smoothEmplik <- function(rho, theta, data, sel.weights = NULL,
 ) {
   type       <- match.arg(type)
   chull.fail <- match.arg(chull.fail)
-  if (!is.logical(scale) || length(scale) != 1L || is.na(scale)) stop("scale must be TRUE or FALSE.")
-  extrapolate <- chull.fail %in% c("taylor", "wald")
-  if (type == "CR") {
-    if (extrapolate) gamma <- exgelGamma(gamma) else validateCRGamma(gamma)
-  }
-  checkGELAdjustment(chull.fail, type == "EuL" || (type == "CR" && gamma == 1))
+  options <- gelOptions(type, chull.fail, scale, gamma)
+  extrapolate <- options$extrapolate
   # Reserve the new controls for CR while preserving existing moment-function arguments.
   if (type == "CR") {
+    gamma <- options$gamma
     criterion <- match.arg(criterion)
     rho.series <- rho(theta, data, ...)
   } else {
@@ -201,13 +198,14 @@ smoothEmplik <- function(rho, theta, data, sel.weights = NULL,
     criterion <- "discrepancy"
   }
 
-  # First-aid kit: abort if something is not finite
+  # Validate the moment series once, before taking local subsets.
   if (any(!is.finite(rho.series))) {
     if (!minus) return(bad.value) else return(-bad.value)
   }
 
-  if (type == "EL") type <- if (NCOL(rho.series) == 1) "EL0" else "EL1"
-  n <- NROW(rho.series)  # length or nrow
+  moments <- gelData(rho.series, NULL, type)
+  options$type <- moments$type
+  n <- nrow(moments$z)
   if (is.null(chunks)) chunks <- ceiling(n / 2000)
   if (any("none" %in% attach.attributes)) attach.attributes <- "none"
   if (isTRUE(attach.attributes)) attach.attributes <- "all"
@@ -242,32 +240,30 @@ smoothEmplik <- function(rho, theta, data, sel.weights = NULL,
     sel.weights <- Matrix::Matrix(sel.weights, sparse = TRUE)
   }
 
-  # Use the same inner arguments for dense and indexed weight rows.
-  inner.args <- list(type = type, chull.fail = chull.fail, weight.control = weight.control, return.weights = attach.probs, scale = scale)
-  if (type == "CR") inner.args$gamma <- gamma
-  if (extrapolate) {
-    inner.args$exgel.control <- exgel.control
+  # Pass the reference-weight requirement to the routine that prepares each row.
+  if (criterion == "gel") weight.control$allow.negative <- FALSE
+  inner.args <- list()
+  if (extrapolate && criterion == "gel" && gamma != -1) {
     # Transform the exact profile before the splice is chosen. A continued
     # discrepancy can leave the domain of the local GEL transformation.
-    if (criterion == "gel" && gamma != -1) {
-      inner.args$.score.transform <- function(fit, total) crLocalGELFit(fit, gamma, total)
-    }
+    inner.args$.score.transform <- function(fit, total) crLocalGELFit(fit, gamma, total)
   }
 
   eval_one <- function(wrow) {
     # Subset whole observations for compact rows, retaining all moment columns.
     if (is.list(wrow) && !is.null(wrow$idx) && !is.null(wrow$ct)) {
-      zi <- if (is.null(dim(rho.series))) rho.series[wrow$idx] else rho.series[wrow$idx, , drop = FALSE]
+      zi <- if (is.null(dim(rho.series))) as.matrix(rho.series[wrow$idx]) else moments$z[wrow$idx, , drop = FALSE]
+      # Some R subscripts can introduce missing rows even in a finite sample.
+      checked.data <- nrow(zi) > 0L && !anyNA(zi[, 1L])
       counts <- wrow$ct
     } else {
-      zi <- rho.series
+      zi <- moments$z
+      checked.data <- TRUE
       counts <- as.numeric(wrow)
-      if (length(counts) != n) stop("smoothEmplik: weight row has incompatible length (expected ", n, ").")
     }
 
-    if (criterion == "gel" && any(counts < 0, na.rm = TRUE))
-      stop("Local GEL requires non-negative reference weights.", call. = FALSE)
-    res <- do.call(GEL, c(list(z = zi, ct = counts), inner.args))
+    res <- gelFit(zi, counts, moments$mu, options, inner.args, return.weights = attach.probs,
+                  weight.control = weight.control, exgel.control = exgel.control, checked.data = checked.data)
 
     # Convert the fitted row before summing it. Smith's GEL score and the exact
     # discrepancy share a row optimiser, but their nonlinear transformation
