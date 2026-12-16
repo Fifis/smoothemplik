@@ -618,6 +618,12 @@ EuL <- function(z, mu = NULL, ct = NULL, vt = NULL, shift = NULL,
                 return.weights = FALSE, verbose = FALSE,
                 weight.control = list(allow.negative = TRUE, renormalise = FALSE, tolerance = NULL, truncate.to = 0)
 ) {
+  data <- euclideanData(z, mu, ct, vt, shift, verbose, weight.control)
+  fitEuclidean(data$z, data$mu, data$ct, data$vt, data$nonz, return.weights, verbose)
+}
+
+
+euclideanData <- function(z, mu = NULL, ct = NULL, vt = NULL, shift = NULL, verbose = FALSE, weight.control = list()) {
   if (is.null(dim(z)) || is.data.frame(z)) z <- as.matrix(z, rownames.force = TRUE)
   if (!is.matrix(z) || !is.numeric(z)) stop("z must be a numeric vector or matrix.")
   if (any(!is.finite(z))) stop("Non-finite observations (NA, NaN, Inf) are not welcome.")
@@ -654,8 +660,11 @@ EuL <- function(z, mu = NULL, ct = NULL, vt = NULL, shift = NULL,
 
   # Count weights may be signed; normalise on the retained support
   cwghts <- do.call(processWeights, c(list(ct = ct[nonz], n = length(nonz), verbose = verbose), weight.control))
-  ct <- cwghts$ct
+  list(z = z, mu = mu, ct = cwghts$ct, vt = vt, nonz = nonz)
+}
 
+
+fitEuclidean <- function(z, mu, ct, vt, nonz, return.weights, verbose) {
   # Analytical solution using the retained observations and normalised counts,
   # scaled by the total count N as in EL1 (N = 1 if the counts have been re-normalised)
   N <- sum(ct)
@@ -665,7 +674,7 @@ EuL <- function(z, mu = NULL, ct = NULL, vt = NULL, shift = NULL,
 
   # Restore observations with zero variance weights
   if (return.weights && !is.null(ret$wts)) {
-    wts <- numeric(n)
+    wts <- numeric(nrow(z))
     names(wts) <- rownames(z)
     wts[nonz] <- ret$wts
     ret$wts <- wts
@@ -1257,6 +1266,11 @@ EL <- function(z, ct = NULL, mu = NULL, shift = NULL,
 #'   the target differs from the weighted sample mean.
 #' @param exgel.control Splice controls passed to [ExGEL1()]
 #'   or [ExGEL2()] when extrapolation is selected.
+#' @param scale Logical. Improve numerical stability and Hessian condition number by
+#'   dividing each centred moment by the 95th percentile of
+#'   its absolute values among the retained original observations. If that
+#'   percentile is zero, use the smallest non-zero absolute value, or one for
+#'   an identically zero column. Use `FALSE` to bypass this scaling.
 #' @param ... Named arguments passed to the selected estimator.
 #'   For `type = "CR"`, supply the power as `gamma`. With extrapolation,
 #'   `gamma` also accepts `"EL"`, `"ET"`, and `"HD"` as aliases for their usual powers.
@@ -1268,6 +1282,14 @@ EL <- function(z, ct = NULL, mu = NULL, shift = NULL,
 #' empirical likelihood. For other estimators the pseudo-points provide a
 #' convex-hull adjustment. The balanced adjustment uses \eqn{s=1.6}. For
 #' integer frequency counts, each pseudo-point has count one.
+#'
+#' Moment scaling uses unweighted quantiles on the retained observations.
+#' Euclidean likelihood uses the variance-weight support. Pseudo-points are
+#' constructed in the original coordinates and use the same scales as the data.
+#' Columns use a divisor of one if scaling would overflow or round non-zero
+#' retained values to zero.
+#' Multipliers, derivatives, diagnostics, and splice limits use the original
+#' units at the interface. Optimiser tolerances apply in the solver's coordinates.
 #' @return The selected estimator's result, with its name in the `"method"`
 #'   attribute and any pseudo-observations in the `"point1"` and
 #'   `"point2"` attributes. Returned probabilities include the added rows.
@@ -1287,9 +1309,10 @@ EL <- function(z, ct = NULL, mu = NULL, shift = NULL,
 #' @export
 GEL <- function(z, ct = NULL, mu = NULL, shift = NULL, type = c("EL", "EL1", "EL0", "EuL", "ET", "HD", "CR", "QEL"),
                 chull.fail = c("none", "taylor", "wald", "adjusted", "adjusted2", "balanced"),
-                return.weights = FALSE, verbose = FALSE, ..., weight.control = list(), exgel.control = list()) {
+                return.weights = FALSE, verbose = FALSE, ..., weight.control = list(), exgel.control = list(), scale = TRUE) {
   type <- match.arg(type)
   chull.fail <- match.arg(chull.fail)
+  if (!is.logical(scale) || length(scale) != 1L || is.na(scale)) stop("scale must be TRUE or FALSE.")
   extrapolate <- chull.fail %in% c("taylor", "wald")
   args <- gelArguments(...)
   if (type == "CR") {
@@ -1319,6 +1342,7 @@ GEL <- function(z, ct = NULL, mu = NULL, shift = NULL, type = c("EL", "EL1", "EL
     ct <- weights$ct
     observed <- z[weights$nonz, , drop = FALSE]
     if (any(!is.finite(observed))) stop("Non-finite observations (NA, NaN, Inf) are not welcome.")
+    if (scale) centred <- sweep(observed, 2L, mu, "-")
 
     if (chull.fail %in% c("adjusted", "adjusted2", "balanced")) {
       if (!is.null(shift) && (any(!is.finite(shift)) || any(shift != 0)))
@@ -1328,7 +1352,7 @@ GEL <- function(z, ct = NULL, mu = NULL, shift = NULL, type = c("EL", "EL1", "EL
       # Construct pseudo-observations in centred coordinates, then translate
       # back to the data scale. Use unnormalised counts for their placement.
       cpos <- ct[weights$nonz]
-      g <- sweep(observed, 2, mu, "-")
+      g <- if (scale) centred else sweep(observed, 2, mu, "-")
       N <- sum(cpos)
       m <- drop(crossprod(g, cpos)) / N
       new.weight <- if (max(cpos) < 1) mean(cpos) else 1
@@ -1354,6 +1378,7 @@ GEL <- function(z, ct = NULL, mu = NULL, shift = NULL, type = c("EL", "EL1", "EL
       }
 
       if (!is.null(points)) {
+        if (scale) centred <- rbind(centred, sweep(unname(points), 2L, mu, "-"))
         z <- rbind(z, unname(points))
         ct <- c(ct, rep(new.weight, nrow(points)))
       }
@@ -1378,6 +1403,39 @@ GEL <- function(z, ct = NULL, mu = NULL, shift = NULL, type = c("EL", "EL1", "EL
       stop("The selected GEL estimator does not support a non-zero shift.", call. = FALSE)
     }
   }
+  if (scale && euclidean) {
+    # EuL can use observations with zero counts. Prepare its variance support
+    # before choosing the scales, including the CR convention for default vt.
+    if (type == "CR") {
+      args$gamma <- NULL
+      if (!"vt" %in% names(args)) args$vt <- ct
+    }
+    eul <- do.call(euclideanData, c(list(z = z, mu = mu, ct = ct, verbose = verbose, weight.control = weight.control), args))
+    z <- eul$z
+    n <- nrow(z)
+    mu <- eul$mu
+    centred <- sweep(z[eul$nonz, , drop = FALSE], 2L, mu, "-")
+  }
+  if (scale) {
+    # Choose the scales from the original observations and apply them to all
+    # retained moments. Rebase numeric univariate limits at the scaled target.
+    active <- if (euclidean) eul$nonz else which(ct != 0)
+    if (nrow(centred) != length(active)) {
+      # Count normalisation can round the smallest retained counts to zero.
+      previously.active <- c(weights$nonz, n + seq_len(nrow(z) - n))
+      centred <- centred[match(active, previously.active), , drop = FALSE]
+    }
+    scales <- gelMomentScales(centred, active <= n)
+    initial <- args[["lambda.init"]]
+    if (length(initial) == length(scales) && is.numeric(initial)) {
+      if (all(is.finite(initial))) scales[!is.finite(initial * scales)] <- 1
+      args$lambda.init <- initial * scales
+    }
+    if (extrapolate && length(scales) == 1L && is.list(exgel.control) && is.numeric(exgel.control$xlim))
+      exgel.control$xlim <- (exgel.control$xlim - mu) / scales
+    z[active, ] <- sweep(centred, 2L, scales, "/")
+    mu <- numeric(ncol(z))
+  }
   if (extrapolate) {
     # Use the same prepared count scale for the exact score, splice, and Wald tail.
     backend <- if (chull.fail == "taylor") ExGEL1 else ExGEL2
@@ -1390,9 +1448,24 @@ GEL <- function(z, ct = NULL, mu = NULL, shift = NULL, type = c("EL", "EL1", "EL
     res <- list(logelr = as.numeric(score), wts = NULL, lam = rep(NA_real_, ncol(z)),
                 gradnorm = NA_real_, exitcode = NA_integer_)
   } else {
-    backend <- switch(type, EL0 = EL0, EL1 = EL1, EuL = EuL, ET = ET, HD = HD, CR = CR, QEL = QEL)
-    res <- do.call(backend, c(list(z = z, ct = ct, mu = mu, return.weights = return.weights,
-                                  verbose = verbose, weight.control = weight.control), args))
+    restore.units <- scale && any(scales != 1)
+    # A multivariate norm requires the individual residuals. Use temporary
+    # fitted weights to recover them, including the mass residual in QEL.
+    need.weights <- restore.units && (length(scales) > 1L || type == "QEL")
+    fit.weights <- if (need.weights) TRUE else return.weights
+    if (scale && euclidean) {
+      res <- fitEuclidean(z, mu, eul$ct, eul$vt, active, fit.weights, verbose)
+    } else {
+      backend <- switch(type, EL0 = EL0, EL1 = EL1, EuL = EuL, ET = ET, HD = HD, CR = CR, QEL = QEL)
+      res <- do.call(backend, c(list(z = z, ct = ct, mu = mu, return.weights = fit.weights,
+                                    verbose = verbose, weight.control = weight.control), args))
+    }
+    if (restore.units) {
+      counts <- if (euclidean) eul$ct else ct[active]
+      el.gradient <- type == "EL1" || (type == "CR" && gamma == -1)
+      res <- gelOriginalUnits(res, scales, z, active, counts, el.gradient, quartic = type == "QEL")
+      if (need.weights && !return.weights) res["wts"] <- list(NULL)
+    }
   }
   if (!is.null(points)) {
     attr(res, "point1") <- drop(points[1L, ])
@@ -1401,6 +1474,64 @@ GEL <- function(z, ct = NULL, mu = NULL, shift = NULL, type = c("EL", "EL1", "EL
   attr(res, "method") <- type
   if (!is.null(total)) attr(res, "total.count") <- total
   res
+}
+
+
+gelMomentScales <- function(centred, original) {
+  vapply(seq_len(ncol(centred)), function(j) {
+    magnitude <- abs(centred[, j])
+    if (any(!is.finite(magnitude))) stop("Non-finite centred observations (NA, NaN, Inf) are not welcome.")
+    observed <- magnitude[original]
+    divisor <- stats::quantile(observed, probs = 0.95, names = FALSE)
+    if (divisor == 0) {
+      positive <- observed[observed > 0]
+      if (!length(positive)) return(1)
+      divisor <- min(positive)
+    }
+    # Preserve the retained support when a divisor is outside the safe range.
+    if (!is.finite(max(magnitude) / divisor) || min(magnitude[magnitude > 0]) / divisor == 0) return(1)
+    divisor
+  }, numeric(1L))
+}
+
+gelOriginalUnits <- function(fit, scales, z, active, counts, el.gradient, quartic) {
+  fit$lam <- fit$lam / scales
+  scalar <- length(scales) == 1L
+  if (scalar) {
+    for (field in c("bracket", "estim.prec")) {
+      if (!is.null(fit[[field]])) fit[[field]] <- fit[[field]] / scales
+    }
+    if (!is.null(fit$f.root)) fit$f.root <- fit$f.root * scales
+    if (!quartic && !is.null(fit$gradnorm)) fit$gradnorm <- fit$gradnorm * scales
+  }
+
+  # Convert the gradient or moment residual before taking its norm. QEL's
+  # normalisation constraint is dimensionless and uses the original mass error.
+  diagnostic <- if (is.null(fit$gradnorm)) fit$f.root else fit$gradnorm
+  if ((!scalar || quartic) && !is.null(diagnostic) && is.finite(diagnostic)) {
+    probabilities <- fit$wts[active]
+    residual <- crossprod(z[active, , drop = FALSE], probabilities) * scales
+    if (is.null(fit$gradnorm)) {
+      fit$f.root <- max(abs(residual))
+    } else {
+      if (el.gradient) residual <- sum(counts) * residual
+      if (quartic) residual <- rbind(sum(probabilities) - 1, residual)
+      fit$gradnorm <- norm(residual, "F")
+    }
+  }
+
+  # A unit ray in the scaled coordinates covers this much original distance.
+  if (!is.null(fit$deriv)) {
+    distance <- scales[1L]
+    if (!scalar) {
+      ray <- crossprod(z[active, , drop = FALSE], counts / sum(counts))
+      ray.length <- norm(ray, "F")
+      distance <- if (ray.length == 0) 1 else norm((ray / ray.length) * scales, "F")
+    }
+    fit$deriv <- fit$deriv / distance
+    fit$deriv[2L] <- fit$deriv[2L] / distance
+  }
+  fit
 }
 
 

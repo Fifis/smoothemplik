@@ -7,7 +7,6 @@ These bug fixes and features are scheduled for the upcoming releases.
 - BUG: Fix the optimiser control argument in `bw.CV()`, add `log()` for non-negativity and better scaling.
 - BUG: `brent.cpp`, where `fsb = eval(fsb);` should become `fsb = eval(fsb);`? Check!
 - BUG: In `bartlettFactor`, bias correction is not justified for general (kernel or sampling) weights. With fixed weights, −2 log R ≈ (Σc²/Σc)·χ², so the DiCiccio--Hall--Romano/Liu--Chen expansion no longer applies. The bias corrections depend on n = Σct, which is meaningless after renormalise = TRUE (Σct = 1).
-- BUG: Rescale the column moments in G by their 0.95-quantile
 - FEATURE: add message to the exit code of EL1/ET/HD/ECR
 - THEORY: Investigate if the weights ct in EuL must be renormalised or not; what yields the correct curvature?
 - FEATURE: de-duplicate weight validation; do it in R and pass clean non-zero weights to C++.
@@ -59,6 +58,7 @@ not all arguments.
 - Added the Exponential Tilting (ET) estimator
 - Added the Generaliesd Empirical Likelihood (GEL) estimator for arbitrary powers in the Cressie--Read discrepancy
 - Rewrote the exponential bridge implementation in the Wald extrapolator (`ExGEL2()`) for better numerical stability
+- The columns of the centred moment funcitons are now re-scaled by the 0.95-quantile of their absolute value (or the next smallest non-zero absolute value) to improve the condition numbers and Hessians
 
 # smoothemplik 0.0.18
 

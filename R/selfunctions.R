@@ -24,6 +24,8 @@
 #' @param weight.control Passed to [GEL()].
 #' @param chull.fail Passed to [GEL()].
 #' @param exgel.control Splice controls passed to [GEL()] for Taylor or Wald extrapolation.
+#' @param scale Logical. Apply [GEL()]'s moment scaling separately to each local fit.
+#'   If `rho` also takes an argument named `scale`, supply it through the moment function itself.
 #' @param kernel.args A list of arguments passed to `kernelWeights()` if
 #'   `sel.weights` is a function.
 #' @param minus If TRUE, returns SEL times -1 (for optimisation via minimisation).
@@ -172,10 +174,11 @@ smoothEmplik <- function(rho, theta, data, sel.weights = NULL,
                          cores = 1, chunks = NULL, sparse = FALSE, verbose = FALSE,
                          bad.value = -Inf,
                          attach.attributes = c("none", "all", "ELRs", "residuals", "lam", "nabla", "exitcode", "probabilities"),
-                         ..., gamma = -1, criterion = c("discrepancy", "gel"), exgel.control = list()
+                         ..., gamma = -1, criterion = c("discrepancy", "gel"), exgel.control = list(), scale = TRUE
 ) {
   type       <- match.arg(type)
   chull.fail <- match.arg(chull.fail)
+  if (!is.logical(scale) || length(scale) != 1L || is.na(scale)) stop("scale must be TRUE or FALSE.")
   extrapolate <- chull.fail %in% c("taylor", "wald")
   if (type == "CR") {
     if (extrapolate) gamma <- exgelGamma(gamma) else validateCRGamma(gamma)
@@ -240,7 +243,7 @@ smoothEmplik <- function(rho, theta, data, sel.weights = NULL,
   }
 
   # Use the same inner arguments for dense and indexed weight rows.
-  inner.args <- list(type = type, chull.fail = chull.fail, weight.control = weight.control, return.weights = attach.probs)
+  inner.args <- list(type = type, chull.fail = chull.fail, weight.control = weight.control, return.weights = attach.probs, scale = scale)
   if (type == "CR") inner.args$gamma <- gamma
   if (extrapolate) {
     inner.args$exgel.control <- exgel.control

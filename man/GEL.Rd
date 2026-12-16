@@ -15,7 +15,8 @@ GEL(
   verbose = FALSE,
   ...,
   weight.control = list(),
-  exgel.control = list()
+  exgel.control = list(),
+  scale = TRUE
 )
 }
 \arguments{
@@ -55,6 +56,11 @@ For \code{type = "CR"}, supply the power as \code{gamma}. With extrapolation,
 
 \item{exgel.control}{Splice controls passed to \code{\link[=ExGEL1]{ExGEL1()}}
 or \code{\link[=ExGEL2]{ExGEL2()}} when extrapolation is selected.}
+
+\item{scale}{Logical. Divide each centred moment by the 95th percentile of
+its absolute values among the retained original observations. If that
+percentile is zero, use the smallest non-zero absolute value, or one for
+an identically zero column. Use \code{FALSE} to bypass this scaling.}
 }
 \value{
 The selected estimator's result, with its name in the \code{"method"}
@@ -77,6 +83,14 @@ The Bartlett calibration in \code{"adjusted2"} is derived for ordinary
 empirical likelihood. For other estimators the pseudo-points provide a
 convex-hull adjustment. The balanced adjustment uses \eqn{s=1.6}. For
 integer frequency counts, each pseudo-point has count one.
+
+Moment scaling uses unweighted quantiles on the retained observations.
+Euclidean likelihood uses the variance-weight support. Pseudo-points are
+constructed in the original coordinates and use the same scales as the data.
+Columns use a divisor of one if scaling would overflow or round non-zero
+retained values to zero.
+Multipliers, derivatives, diagnostics, and splice limits use the original
+units at the interface. Optimiser tolerances apply in the solver's coordinates.
 }
 \examples{
 GEL(1:9, mu = 12, chull.fail = "adjusted")

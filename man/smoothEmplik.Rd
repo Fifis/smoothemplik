@@ -26,7 +26,8 @@ smoothEmplik(
   ...,
   gamma = -1,
   criterion = c("discrepancy", "gel"),
-  exgel.control = list()
+  exgel.control = list(),
+  scale = TRUE
 )
 
 SEL(
@@ -50,7 +51,8 @@ SEL(
   ...,
   gamma = -1,
   criterion = c("discrepancy", "gel"),
-  exgel.control = list()
+  exgel.control = list(),
+  scale = TRUE
 )
 }
 \arguments{
@@ -116,6 +118,9 @@ their powers. For other types, an explicitly supplied \code{gamma} is passed to 
 an explicitly supplied \code{criterion} is passed to the moment function.}
 
 \item{exgel.control}{Splice controls passed to \code{\link[=GEL]{GEL()}} for Taylor or Wald extrapolation.}
+
+\item{scale}{Logical. Apply \code{\link[=GEL]{GEL()}}'s moment scaling separately to each local fit.
+If \code{rho} also takes an argument named \code{scale}, supply it through the moment function itself.}
 }
 \value{
 A scalar with the SEL value and, if requested, attributes containing the diagnostic information attached to it.
