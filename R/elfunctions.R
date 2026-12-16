@@ -1464,7 +1464,21 @@ gelFit <- function(z, ct, mu, options, args = list(), shift = NULL, return.weigh
       previously.active <- c(weights$nonz, n + seq_len(nrow(z) - n))
       centred <- centred[match(active, previously.active), , drop = FALSE]
     }
-    scales <- gelMomentScales(centred, active <= n)
+    original <- active <= n
+    scales <- vapply(seq_len(ncol(centred)), function(j) {
+      magnitude <- abs(centred[, j])
+      if (any(!is.finite(magnitude))) stop("Non-finite centred observations (NA, NaN, Inf) are not welcome.")
+      original.magnitude <- magnitude[original]
+      divisor <- stats::quantile(original.magnitude, probs = 0.95, names = FALSE)
+      if (divisor == 0) {
+        positive <- original.magnitude[original.magnitude > 0]
+        if (!length(positive)) return(1)
+        divisor <- min(positive)
+      }
+      # Preserve the retained support when a divisor is outside the safe range.
+      if (!is.finite(max(magnitude) / divisor) || min(magnitude[magnitude > 0]) / divisor == 0) return(1)
+      divisor
+    }, numeric(1L))
     initial <- args[["lambda.init"]]
     if (length(initial) == length(scales) && is.numeric(initial)) {
       if (all(is.finite(initial))) scales[!is.finite(initial * scales)] <- 1
@@ -1503,9 +1517,46 @@ gelFit <- function(z, ct, mu, options, args = list(), shift = NULL, return.weigh
                                     weight.control = weight.control), settings, args))
     }
     if (restore.units) {
+      # Restore the multiplier and the scalar solver diagnostics to data units.
       counts <- if (euclidean) eul$ct else ct[active]
       el.gradient <- type == "EL1" || (type == "CR" && gamma == -1)
-      res <- gelOriginalUnits(res, scales, z, active, counts, el.gradient, quartic = type == "QEL")
+      quartic <- type == "QEL"
+      res$lam <- res$lam / scales
+      scalar <- length(scales) == 1L
+      if (scalar) {
+        for (field in c("bracket", "estim.prec")) {
+          if (!is.null(res[[field]])) res[[field]] <- res[[field]] / scales
+        }
+        if (!is.null(res$f.root)) res$f.root <- res$f.root * scales
+        if (!quartic && !is.null(res$gradnorm)) res$gradnorm <- res$gradnorm * scales
+      }
+
+      # Convert the gradient or moment residual before taking its norm. QEL's
+      # normalisation constraint is dimensionless and uses the original mass error.
+      diagnostic <- if (is.null(res$gradnorm)) res$f.root else res$gradnorm
+      if ((!scalar || quartic) && !is.null(diagnostic) && is.finite(diagnostic)) {
+        probabilities <- res$wts[active]
+        residual <- crossprod(z[active, , drop = FALSE], probabilities) * scales
+        if (is.null(res$gradnorm)) {
+          res$f.root <- max(abs(residual))
+        } else {
+          if (el.gradient) residual <- sum(counts) * residual
+          if (quartic) residual <- rbind(sum(probabilities) - 1, residual)
+          res$gradnorm <- norm(residual, "F")
+        }
+      }
+
+      # A unit ray in the scaled coordinates covers this much original distance.
+      if (!is.null(res$deriv)) {
+        distance <- scales[1L]
+        if (!scalar) {
+          ray <- crossprod(z[active, , drop = FALSE], counts / sum(counts))
+          ray.length <- norm(ray, "F")
+          distance <- if (ray.length == 0) 1 else norm((ray / ray.length) * scales, "F")
+        }
+        res$deriv <- res$deriv / distance
+        res$deriv[2L] <- res$deriv[2L] / distance
+      }
       if (need.weights && !return.weights) res["wts"] <- list(NULL)
     }
   }
@@ -1516,64 +1567,6 @@ gelFit <- function(z, ct, mu, options, args = list(), shift = NULL, return.weigh
   attr(res, "method") <- type
   if (!is.null(total)) attr(res, "total.count") <- total
   res
-}
-
-
-gelMomentScales <- function(centred, original) {
-  vapply(seq_len(ncol(centred)), function(j) {
-    magnitude <- abs(centred[, j])
-    if (any(!is.finite(magnitude))) stop("Non-finite centred observations (NA, NaN, Inf) are not welcome.")
-    observed <- magnitude[original]
-    divisor <- stats::quantile(observed, probs = 0.95, names = FALSE)
-    if (divisor == 0) {
-      positive <- observed[observed > 0]
-      if (!length(positive)) return(1)
-      divisor <- min(positive)
-    }
-    # Preserve the retained support when a divisor is outside the safe range.
-    if (!is.finite(max(magnitude) / divisor) || min(magnitude[magnitude > 0]) / divisor == 0) return(1)
-    divisor
-  }, numeric(1L))
-}
-
-gelOriginalUnits <- function(fit, scales, z, active, counts, el.gradient, quartic) {
-  fit$lam <- fit$lam / scales
-  scalar <- length(scales) == 1L
-  if (scalar) {
-    for (field in c("bracket", "estim.prec")) {
-      if (!is.null(fit[[field]])) fit[[field]] <- fit[[field]] / scales
-    }
-    if (!is.null(fit$f.root)) fit$f.root <- fit$f.root * scales
-    if (!quartic && !is.null(fit$gradnorm)) fit$gradnorm <- fit$gradnorm * scales
-  }
-
-  # Convert the gradient or moment residual before taking its norm. QEL's
-  # normalisation constraint is dimensionless and uses the original mass error.
-  diagnostic <- if (is.null(fit$gradnorm)) fit$f.root else fit$gradnorm
-  if ((!scalar || quartic) && !is.null(diagnostic) && is.finite(diagnostic)) {
-    probabilities <- fit$wts[active]
-    residual <- crossprod(z[active, , drop = FALSE], probabilities) * scales
-    if (is.null(fit$gradnorm)) {
-      fit$f.root <- max(abs(residual))
-    } else {
-      if (el.gradient) residual <- sum(counts) * residual
-      if (quartic) residual <- rbind(sum(probabilities) - 1, residual)
-      fit$gradnorm <- norm(residual, "F")
-    }
-  }
-
-  # A unit ray in the scaled coordinates covers this much original distance.
-  if (!is.null(fit$deriv)) {
-    distance <- scales[1L]
-    if (!scalar) {
-      ray <- crossprod(z[active, , drop = FALSE], counts / sum(counts))
-      ray.length <- norm(ray, "F")
-      distance <- if (ray.length == 0) 1 else norm((ray / ray.length) * scales, "F")
-    }
-    fit$deriv <- fit$deriv / distance
-    fit$deriv[2L] <- fit$deriv[2L] / distance
-  }
-  fit
 }
 
 

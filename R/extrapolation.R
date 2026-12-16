@@ -307,12 +307,78 @@ exgelWald <- function(z, mu, gamma, type, exgel.control, args, prepared = FALSE)
     if (!all(is.finite(c(s1, f1, p1, curvature))) || s1 <= 0 || p1 <= 0 || curvature <= 0)
       stop("ExGEL2 could not verify a convex interior splice.")
     splice <- list(s1 = s1, scale = scale, f1 = f1, p1 = p1, curvature = curvature)
-    bridge <- exgel2Bridge(s1, f1, p1)
-    if (is.null(bridge)) {
+    # A verified splice permits a Taylor continuation if the exponential bridge fails.
+    taylorFallback <- function() {
       warning("ExGEL2 could not verify the numerical bridge; using a Taylor continuation at the splice.", call. = FALSE)
-      bridge <- list(family = "taylor", tau = Inf)
+      c(splice, list(family = "taylor", tau = Inf))
     }
-    c(splice, bridge)
+
+    # Match the value and slope on the admissible side of t0. The sign of the
+    # residual at L determines whether the exponential grows or decays. Either
+    # can occur for a given sign of the GEL–Wald value difference at the cut.
+    t0 <- p1/2 - s1
+    D <- f1 - s1^2
+    L <- max(0, t0)
+    boundary <- D + L^2
+    if (!all(is.finite(c(t0, D, boundary)))) return(taylorFallback())
+    if (boundary == 0 && t0 >= 0) {
+      family <- if (t0 > 0) "line" else "wald"
+      return(c(splice, list(family = family, tau = L, linear = p1, coef = 0, value = function(ds) f1 + p1*ds)))
+    }
+    growing <- boundary > 0
+
+    # Compute 1 - u/expm1(u) without cancellation near zero or overflow at large u.
+    complement <- function(u) {
+      if (u < 1e-3) return(u * (0.5 - u/12 + u^3/720))
+      1 - u * exp(-u) / (-expm1(-u))
+    }
+    residual <- function(u) {
+      c <- complement(u)
+      if (growing) D + u*(2*t0 - u) + 2*(u - t0)*c else D + u^2 - 2*(u - t0)*c
+    }
+    start <- L
+    if (boundary == 0) {
+      # The zero at the cut is the trivial one. Start just after zero, on the side where G2 decreases.
+      start <- min(-t0/4, sqrt(.Machine$double.eps))
+      if (start <= 0 || residual(start) >= 0) return(taylorFallback())
+    }
+    hi <- L + 1
+    rhi <- residual(hi)
+    for (i in seq_len(100L)) {
+      if (!is.finite(rhi)) return(taylorFallback())
+      if (rhi == 0 || (rhi > 0) != growing) break
+      hi <- L + 2*(hi - L)
+      rhi <- residual(hi)
+    }
+    if (!is.finite(rhi) || (rhi != 0 && (rhi > 0) == growing)) return(taylorFallback())
+    tau <- tryCatch(stats::uniroot(residual, c(start, hi), tol = 1e-12, maxiter = 150L, check.conv = TRUE)$root,
+                    error = function(e) NA_real_)
+    if (!is.finite(tau) || tau <= L || s1 + tau <= s1) return(taylorFallback())
+    denom <- -expm1(-tau)
+    slope.gap <- 2*(tau - t0)
+    if (growing) {
+      coef <- slope.gap * exp(-tau)/denom
+      value <- function(ds) {
+        # Scale the growing exponential by exp(-tau) before evaluation, including at the join.
+        term <- if (ds < 1e-3) ds^2*(0.5 + ds*(1/6 + ds*(1/24 + ds/120)))*exp(-tau) else
+          exp(ds - tau)*(-expm1(-ds)) - ds*exp(-tau)
+        f1 + p1*ds + slope.gap*term/denom
+      }
+      family <- "growing"
+      linear <- p1 - coef
+    } else {
+      coef <- slope.gap/denom
+      value <- function(ds) {
+        term <- if (ds < 1e-3) ds^2*(0.5 - ds*(1/6 - ds*(1/24 - ds/120))) else ds + expm1(-ds)
+        f1 + p1*ds + coef*term
+      }
+      family <- "decaying"
+      linear <- p1 + coef
+    }
+    w2 <- (s1 + tau)^2
+    h2 <- value(tau)
+    if (!all(is.finite(c(linear, coef, w2, h2))) || abs(h2 - w2) > 1e-9 * max(1, w2)) return(taylorFallback())
+    c(splice, list(family = family, tau = tau, linear = linear, coef = coef, value = value))
   }
 
   # Use a centred value formula and the exact score inside its splice, including after a bridge fallback.
@@ -578,74 +644,4 @@ exgelRayCut <- function(ray, upper, level, usable = exgelUsable, extend = FALSE)
     }
   }
   exgelInteriorCut(ray, 0.9 * lower, usable)
-}
-
-
-# Solve the value-and-slope matching equation on the admissible side of t0. The sign of the
-# common residual at L chooses the growing or decaying family; either may be appropriate
-# even when the sign of the GEL–Wald value difference at the cut is known.
-exgel2Bridge <- function(s1, f1, p1) {
-  t0 <- p1/2 - s1
-  D <- f1 - s1^2
-  L <- max(0, t0)
-  boundary <- D + L^2
-  if (!all(is.finite(c(t0, D, boundary)))) return(NULL)
-  if (boundary == 0 && t0 >= 0) {
-    family <- if (t0 > 0) "line" else "wald"
-    return(list(family = family, tau = L, linear = p1, coef = 0, value = function(ds) f1 + p1*ds))
-  }
-  growing <- boundary > 0
-
-  # Compute 1 - u/expm1(u) without cancellation near zero or overflow at large u.
-  complement <- function(u) {
-    if (u < 1e-3) return(u * (0.5 - u/12 + u^3/720))
-    1 - u * exp(-u) / (-expm1(-u))
-  }
-  residual <- function(u) {
-    c <- complement(u)
-    if (growing) D + u*(2*t0 - u) + 2*(u - t0)*c else D + u^2 - 2*(u - t0)*c
-  }
-  start <- L
-  if (boundary == 0) {
-    # The zero at the cut is the trivial one. Start just after zero, on the side where G2 decreases.
-    start <- min(-t0/4, sqrt(.Machine$double.eps))
-    if (start <= 0 || residual(start) >= 0) return(NULL)
-  }
-  hi <- L + 1
-  rhi <- residual(hi)
-  for (i in seq_len(100L)) {
-    if (!is.finite(rhi)) return(NULL)
-    if (rhi == 0 || (rhi > 0) != growing) break
-    hi <- L + 2*(hi - L)
-    rhi <- residual(hi)
-  }
-  if (!is.finite(rhi) || (rhi != 0 && (rhi > 0) == growing)) return(NULL)
-  tau <- tryCatch(stats::uniroot(residual, c(start, hi), tol = 1e-12, maxiter = 150L, check.conv = TRUE)$root,
-                  error = function(e) NA_real_)
-  if (!is.finite(tau) || tau <= L || s1 + tau <= s1) return(NULL)
-  d <- -expm1(-tau)
-  slope.gap <- 2*(tau - t0)
-  if (growing) {
-    coef <- slope.gap * exp(-tau)/d
-    value <- function(ds) {
-      # Scale the growing exponential by exp(-tau) before evaluation, including at the join.
-      term <- if (ds < 1e-3) ds^2*(0.5 + ds*(1/6 + ds*(1/24 + ds/120)))*exp(-tau) else
-        exp(ds - tau)*(-expm1(-ds)) - ds*exp(-tau)
-      f1 + p1*ds + slope.gap*term/d
-    }
-    family <- "growing"
-    linear <- p1 - coef
-  } else {
-    coef <- slope.gap/d
-    value <- function(ds) {
-      term <- if (ds < 1e-3) ds^2*(0.5 - ds*(1/6 - ds*(1/24 - ds/120))) else ds + expm1(-ds)
-      f1 + p1*ds + coef*term
-    }
-    family <- "decaying"
-    linear <- p1 + coef
-  }
-  w2 <- (s1 + tau)^2
-  h2 <- value(tau)
-  if (!all(is.finite(c(linear, coef, w2, h2))) || abs(h2 - w2) > 1e-9 * max(1, w2)) return(NULL)
-  list(family = family, tau = tau, linear = linear, coef = coef, value = value)
 }

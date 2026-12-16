@@ -34,7 +34,7 @@ test_that("GEL preconditions mixed units and returns multipliers and derivatives
   expect_null(GEL(z, mu = target, ct = ct, type = "ET", newton.control = list(gradtol = 1))$wts)
 })
 
-test_that("GEL restores the scalar multiplier bracket and uses the sparse percentile fallback", {
+test_that("GEL restores the scalar multiplier bracket and chooses scales from the original observations", {
   x <- c(-2, -1, 0, 1, 3)
   units <- 1e5
   reference <- GEL(x, mu = 0.25, deriv = TRUE, scale = FALSE)
@@ -42,9 +42,18 @@ test_that("GEL restores the scalar multiplier bracket and uses the sparse percen
   expect_equal(c(fit$lam, fit$bracket) * units, c(reference$lam, reference$bracket), tolerance = 1e-10)
   expect_equal(fit$deriv * c(units, units^2), reference$deriv, tolerance = 1e-10)
 
-  # The last row is artificial and does not determine the scale for any column.
-  moments <- cbind(c(1:100, 1e5), c(rep(0, 98L), 3, 10, 1e5), c(rep(0, 100L), 1))
-  expect_equal(smoothemplik:::gelMomentScales(moments, seq_len(101L) <= 100L), c(95.05, 3, 1))
+  # The original columns use the 95th percentile, the smallest positive
+  # magnitude, and unit scale, respectively. The pseudo-point would alter the first two.
+  moments <- cbind(seq_len(100L), c(rep(0, 98L), 3, 10), 0)
+  scaled <- sweep(moments, 2L, c(95.05, 3, 1), "/")
+  manual <- GEL(scaled, type = "ET", chull.fail = "adjusted", scale = FALSE, newton.control = list(itermax = 1L, gradtol = 0))
+
+  # After one Newton step, the gradient tolerance just below or above the
+  # manually scaled norm should determine whether the fit has converged.
+  exitcodes <- vapply(c(0.999, 1.001) * manual$gradnorm, function(tol) {
+    GEL(moments, type = "ET", chull.fail = "adjusted", newton.control = list(itermax = 1L, gradtol = tol))$exitcode
+  }, integer(1L))
+  expect_identical(exitcodes, c(1L, 0L))
 })
 
 test_that("GEL keeps adjusted pseudo-points in their original coordinates", {

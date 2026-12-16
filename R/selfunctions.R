@@ -247,7 +247,29 @@ SGEL <- function(rho, theta, data, sel.weights = NULL,
   if (extrapolate && criterion == "gel" && gamma != -1) {
     # Transform the exact profile before the splice is chosen. A continued
     # discrepancy can leave the domain of the local GEL transformation.
-    inner.args$.score.transform <- function(fit, total) crLocalGELFit(fit, gamma, total)
+    inner.args$.score.transform <- function(fit, total) {
+      score <- fit$logelr
+      if (!is.finite(score)) return(fit)
+      discrepancy <- max(0, -score / total)
+      power <- gamma + 1
+      delta <- (gamma * discrepancy) * power
+      if (delta <= -1) {
+        fit$logelr <- -Inf
+        return(fit)
+      }
+      fit$logelr <- crLocalGELScore(score, gamma, total)
+
+      # Differentiate the local criterion with respect to the exact log-ratio,
+      # then apply the chain rule along the extrapolation ray.
+      if (length(fit$deriv) == 2L) {
+        log.base <- if (is.infinite(delta)) log(abs(gamma)) + log(abs(power)) + log(discrepancy) else log1p(delta)
+        log.slope <- if (delta == 0) -power^2 * discrepancy else -(power / gamma) * log.base
+        first <- exp(log.slope)
+        second <- exp(log.slope - log.base) * power^2 / total
+        fit$deriv <- c(first * fit$deriv[1L], first * fit$deriv[2L] + second * fit$deriv[1L]^2)
+      }
+      fit
+    }
   }
 
   eval_one <- function(wrow) {
@@ -360,31 +382,6 @@ crLocalGELScore <- function(logelr, gamma, total) {
     -log1p(max(-1, delta)) / gamma
   }
   total * (expm1(log.mass) / power)
-}
-
-
-crLocalGELFit <- function(fit, gamma, total) {
-  score <- fit$logelr
-  if (!is.finite(score)) return(fit)
-  discrepancy <- max(0, -score / total)
-  power <- gamma + 1
-  delta <- (gamma * discrepancy) * power
-  if (delta <= -1) {
-    fit$logelr <- -Inf
-    return(fit)
-  }
-  fit$logelr <- crLocalGELScore(score, gamma, total)
-
-  # Differentiate the local criterion with respect to the exact log-ratio,
-  # then apply the chain rule along the extrapolation ray.
-  if (length(fit$deriv) == 2L) {
-    log.base <- if (is.infinite(delta)) log(abs(gamma)) + log(abs(power)) + log(discrepancy) else log1p(delta)
-    log.slope <- if (delta == 0) -power^2 * discrepancy else -(power / gamma) * log.base
-    first <- exp(log.slope)
-    second <- exp(log.slope - log.base) * power^2 / total
-    fit$deriv <- c(first * fit$deriv[1L], first * fit$deriv[2L] + second * fit$deriv[1L]^2)
-  }
-  fit
 }
 
 
