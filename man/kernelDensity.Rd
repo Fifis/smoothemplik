@@ -85,20 +85,19 @@ Kernel density estimation
 }
 \examples{
 set.seed(1)
-x <- sort(rt(10000, df = 5)) # Observed values
+x <- sort(rt(1000, df = 5)) # Observed values
 g <- seq(-6, 6, 0.05) # Grid for evaluation
 d2 <- kernelDensity(x, g, bw = 0.3, kernel = "epanechnikov", no.dedup = TRUE)
 d4 <- kernelDensity(x, g, bw = 0.4, kernel = "quartic", order = 4, no.dedup = TRUE)
 plot(g, d2, ylim = range(0, d2, d4), type = "l"); lines(g, d4, col = 2)
 
-# De-duplication facilities for faster operations
-set.seed(1)  # Creating a data set with many duplicates
-n.uniq <- 1000
-n <- 4000
-inds <- ceiling(runif(n, 0, n.uniq))
-x.uniq <- matrix(rnorm(n.uniq*10), ncol = 10)
-x <- x.uniq[inds, ]
-xout <- x.uniq[ceiling(runif(n.uniq*3, 0, n.uniq)), ]
+# Compare the same density estimate with and without de-duplication.
+set.seed(1)
+n.uniq <- 450L
+n <- 4L * n.uniq
+x.uniq <- matrix(rnorm(n.uniq * 10L), ncol = 10L)
+x <- x.uniq[sample.int(n.uniq, n, replace = TRUE), ]
+xout <- x.uniq[sample.int(n.uniq, 3L * n.uniq, replace = TRUE), ]
 w <- runif(n)
 data.table::setDTthreads(1) # For measuring the pure gains and overhead
 RcppParallel::setThreadOptions(numThreads = 1)
@@ -106,10 +105,6 @@ kd1 <- kernelDensity(x, xout, w, bw = 0.5)
 kd2 <- kernelDensity(x, xout, w, bw = 0.5, no.dedup = TRUE)
 stat1 <- attr(kd1, "duplicate.stats")
 stat2 <- attr(kd2, "duplicate.stats")
-print(stat1[3:5]) # De-duplication time -- worth it
-print(stat2[3:5]) # Without de-duplication, slower
-unname(prod((1 - stat1[1:2])) / (stat1[5] / stat2[5])) # > 1 = better time
-# savings than expected, < 1 = worse time savings than expected
+rbind(deduplicated = stat1[3:5], raw = stat2[3:5])
 all.equal(as.numeric(kd1), as.numeric(kd2))
-max(abs(kd1 - kd2)) # Should be around machine epsilon or less
 }

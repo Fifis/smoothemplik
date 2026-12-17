@@ -446,14 +446,13 @@ checkDupStat <- function(ds, thresh = 0.1) {
 #' d4 <- kernelDensity(x, g, bw = 0.4, kernel = "quartic", order = 4, no.dedup = TRUE)
 #' plot(g, d2, ylim = range(0, d2, d4), type = "l"); lines(g, d4, col = 2)
 #'
-#' # De-duplication facilities for faster operations
-#' set.seed(1)  # Creating a data set with many duplicates
-#' n.uniq <- 1000
-#' n <- 4000
-#' inds <- ceiling(runif(n, 0, n.uniq))
-#' x.uniq <- matrix(rnorm(n.uniq*10), ncol = 10)
-#' x <- x.uniq[inds, ]
-#' xout <- x.uniq[ceiling(runif(n.uniq*3, 0, n.uniq)), ]
+#' # Compare the same density estimate with and without de-duplication.
+#' set.seed(1)
+#' n.uniq <- 450L
+#' n <- 4L * n.uniq
+#' x.uniq <- matrix(rnorm(n.uniq * 10L), ncol = 10L)
+#' x <- x.uniq[sample.int(n.uniq, n, replace = TRUE), ]
+#' xout <- x.uniq[sample.int(n.uniq, 3L * n.uniq, replace = TRUE), ]
 #' w <- runif(n)
 #' data.table::setDTthreads(1) # For measuring the pure gains and overhead
 #' RcppParallel::setThreadOptions(numThreads = 1)
@@ -461,12 +460,8 @@ checkDupStat <- function(ds, thresh = 0.1) {
 #' kd2 <- kernelDensity(x, xout, w, bw = 0.5, no.dedup = TRUE)
 #' stat1 <- attr(kd1, "duplicate.stats")
 #' stat2 <- attr(kd2, "duplicate.stats")
-#' print(stat1[3:5]) # De-duplication time -- worth it
-#' print(stat2[3:5]) # Without de-duplication, slower
-#' unname(prod((1 - stat1[1:2])) / (stat1[5] / stat2[5])) # > 1 = better time
-#' # savings than expected, < 1 = worse time savings than expected
+#' rbind(deduplicated = stat1[3:5], raw = stat2[3:5])
 #' all.equal(as.numeric(kd1), as.numeric(kd2))
-#' max(abs(kd1 - kd2)) # Should be around machine epsilon or less
 kernelDensity <- function(x,
                           xout = NULL,
                           weights = NULL,
@@ -839,57 +834,47 @@ kernelMixedDensity <- function(x, by, xout = NULL, byout = NULL, weights = NULL,
 #'
 #' @examples
 #' set.seed(1)
-#' n <- 1000
+#' n <- 400L
 #' z1 <- rbinom(n, 1, 0.5)
 #' z2 <- rbinom(n, 1, 0.5)
 #' x <- rnorm(n)
 #' u <- rnorm(n)
 #' y <- 1 + x^2 + z1 + 2*z2 + z1*z2 + u
 #' by <- as.integer(interaction(list(z1, z2)))
-#' out <- expand.grid(x = seq(-4, 4, 0.25), by = 1:4)
-#' yhat <- kernelMixedSmooth(x = x, y = y, by = by, bw = 0.5, degree = 1,
+#' out <- expand.grid(x = seq(-2.5, 2.5, 0.25), by = 1:4)
+#' yhat <- kernelMixedSmooth(x = x, y = y, by = by, bw = 1, degree = 1,
 #'                           xout = out$x, byout = out$by)
 #' plot(x, y)
 #' for (i in 1:4) lines(out$x[out$by == i], yhat[out$by == i], col = i+1, lwd = 2)
 #' legend("top", c("00", "10", "01", "11"), col = 2:5, lwd  = 2)
 #'
-#' # The function works faster if there are duplicated values of the
-#' # conditioning variables in the prediction grid and there are many
-#' # observations; this is illustrated by the following example
-#' # without a custom grid
+#' # Rounding creates duplicate predictor values in the sample and prediction
+#' # grid. Compare computation times and check that de-duplication preserves the fit.
 #' set.seed(1)
-#' x  <- rnorm(1000)
-#' xout <- rnorm(500)
+#' n <- 1000L
+#' n.out <- 500L
+#' x <- rnorm(n)
+#' xout <- rnorm(n.out)
 #' xr <- round(x)
 #' xrout <- round(xout)
-#' w <- runif(1000, 1, 3)
-#' y  <- 1 + x^2 + rnorm(1000)
-#' by <- rep(1:4, each = 250)
-#' byout <- rep(1:4, each = 125)
-#' system.time(kernelMixedSmooth(x = x, y = y, by = by, weights = w,
-#'                               xout = xout, byout = byout, bw = 1))
-#' #  user  system elapsed
-#' # 0.068   0.016   0.043
+#' w <- runif(n, 1, 3)
+#' y <- 1 + x^2 + rnorm(n)
+#' by <- rep(1:4, each = n / 4L)
+#' byout <- rep(1:4, each = n.out / 4L)
 #' system.time(km1 <- kernelMixedSmooth(x = xr, y = y, by = by, weights = w,
-#'                                      xout = xrout, byout = byout, bw = 1))
-#' #  user  system elapsed
-#' # 0.047   0.003   0.037
+#'                                      xout = xrout, byout = byout, bw = 1), gcFirst = FALSE)
 #' system.time(km2 <- kernelMixedSmooth(x = xr, y = y, by = by, weights = w,
-#'                      xout = xrout, byout = byout, bw = 1, no.dedup = TRUE))
-#' #  user  system elapsed
-#' # 0.041   0.013   0.013
+#'                                      xout = xrout, byout = byout, bw = 1, no.dedup = TRUE), gcFirst = FALSE)
 #' all.equal(km1, km2)
 #'
-#' # Parallel capabilities shine only in large data sets
-#' # In this example, there is only overhead
+#' # Compare one and two workers on the same prediction grid.
 #' if (.Platform$OS.type != "windows") {
-#' RcppParallel::setThreadOptions(numThreads = 1)
-#' # A function to carry out the same estimation in multiple cores
-#' pFun <- function(nrep, ncores) kernelMixedSmooth(x = rep(x, nrep), y = rep(y, nrep),
-#'          weights = rep(w, nrep), by = rep(by, nrep), no.dedup = TRUE,
-#'          bw = 1, degree = 0, parallel = TRUE, cores = ncores)
-#' system.time(pFun(2, 1))  # (2, 1) 0.06--0.08 s, (10, 1) 1.33--1.41 s
-#' system.time(pFun(2, 2))  # (2, 1) 0.11--0.13 s, (10, 2) 0.84--0.97 s
+#'   pFun <- function(cores) kernelMixedSmooth(x = x, y = y, by = by, weights = w, xout = xout, byout = byout,
+#'                                            bw = 1, degree = 0, no.dedup = TRUE, parallel = TRUE, cores = cores)
+#'   one <- system.time(serial <- pFun(1L), gcFirst = FALSE)
+#'   two <- system.time(parallel.fit <- pFun(2L), gcFirst = FALSE)
+#'   print(rbind(one, two))
+#'   all.equal(serial, parallel.fit)
 #' }
 kernelMixedSmooth <- function(x, y, by, xout = NULL, byout = NULL, weights = NULL, parallel = FALSE, cores = 1, preschedule = TRUE, ...) {
   .kernelMixed(x = x, y = y, by = by, xout = xout, byout = byout, weights = weights, type = "smooth", parallel = parallel, cores = cores, preschedule = preschedule, ...)

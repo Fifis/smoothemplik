@@ -122,57 +122,47 @@ diagnostics are unavailable.
 }
 \examples{
 set.seed(1)
-x <- sort(rlnorm(50))
-# Heteroskedastic DGP
-y <- abs(1 + 1*x + rnorm(50) * (1 + x + sin(x)))
-mod.OLS <- lm(y ~ x)
-rho <- function(theta, ...) y - theta[1] - theta[2]*x  # Moment fn
-w <- kernelWeights(x, PIT = TRUE, bw = 0.25, kernel = "epanechnikov")
+n <- 24L
+x <- sort(rlnorm(n))
+# The conditional mean is 1 + x, and the error variance grows with x.
+y <- 1 + x + (1 + x) * runif(n, -0.5, 0.5)
+rho <- function(theta, ...) y - theta[1L] - theta[2L] * x
+w <- kernelWeights(x, PIT = TRUE, bw = 0.7, kernel = "epanechnikov", no.dedup = TRUE)
 w <- w / rowSums(w)
 image(x, x, w, log = "xy")
-theta.vals <- list(c(1, 1), coef(mod.OLS))
-objective <- function(b, ...) SGEL(rho = rho, theta = b, sel.weights = w, ...)
-sapply(theta.vals, objective) # Smoothed empirical likelihood
-# Maximise the smoothed empirical likelihood
-ctl <- list(fnscale = -1, reltol = 1e-6, ndeps = rep(1e-5, 2),
-            trace = 1, REPORT = 5)
-b.init <- coef(mod.OLS)
-b.init <- c(1.790207, 1.007491)  # Only to speed up estimation
-fit <- optim(b.init, objective, method = "BFGS", control = ctl)
-print(fit$par) # Closer to the true value (1, 1) than OLS
+
+# Estimate the intercept with the slope fixed at one.
+objective <- function(a, ...) SGEL(rho, theta = c(a, 1), sel.weights = w, ...)
+interval <- c(0.75, 1.25)
+fit <- optimise(objective, interval, maximum = TRUE, tol = 0.005)
+b.SEuL <- optimise(objective, interval, type = "EuL", maximum = TRUE, tol = 0.005)
+b.OLS <- mean(y - x)
+c(OLS = b.OLS, SGEL = fit$maximum, SEuL = b.SEuL$maximum)
 plot(x, y)
 abline(1, 1, lty = 2)
-abline(mod.OLS, col = 2)
-abline(fit$par, col = 4)
-
-# Euclidean likelihood
-SEuL <- function(b, ...) SGEL(rho = rho, theta = b, type = "EuL", sel.weights = w, ...)
-b.SEuL <- optim(coef(mod.OLS), SEuL, method = "BFGS", control = ctl)
-abline(b.SEuL$par, col = 3)
-cbind(SGEL = fit$par, SEuL = b.SEuL$par)
+abline(b.OLS, 1, col = 2)
+abline(b.SEuL$maximum, 1, col = 3)
+abline(fit$maximum, 1, col = 4)
 
 # Now we start from (0, 0), for which an extension is necessary
 # because all residuals at this starting value are positive and the
 # unmodified EL ratio for the test of equality to 0 is -Inf
 if (FALSE) {
-objective(c(0, 0))
-objective(c(0, 0), chull.fail = "adjusted")
-objective(c(0, 0), chull.fail = "adjusted2")
-objective(c(0, 0), chull.fail = "balanced")
+joint.objective <- function(b, ...) SGEL(rho, theta = b, sel.weights = w, ...)
+joint.objective(c(0, 0))
+joint.objective(c(0, 0), chull.fail = "adjusted")
+joint.objective(c(0, 0), chull.fail = "adjusted2")
+joint.objective(c(0, 0), chull.fail = "balanced")
 
-# The next example is very slow; approx. 1 minute
-# Experiment: a small bandwidth so that the spanning condition should fail often
-# It yields an appalling estimator
+# Use a narrower bandwidth to illustrate local convex-hull failures.
 w <- kernelWeights(x, PIT = TRUE, bw = 0.15, kernel = "epanechnikov")
 w <- w / rowSums(w)
-fit.adjusted <- optim(c(0, 0), objective, chull.fail = "adjusted",
-                      method = "BFGS", control = ctl)
-w <- kernelWeights(x, PIT = TRUE, bw = 0.15, kernel = "epanechnikov")
-w <- w / rowSums(w)
+ctl <- list(fnscale = -1, reltol = 1e-6, ndeps = rep(1e-5, 2))
+fit.adjusted <- optim(c(0, 0), joint.objective, chull.fail = "adjusted", method = "BFGS", control = ctl)
 # In this sense, Euclidean likelihood is robust to convex hull violations
-fit.euclidean <- optim(c(0, 0), SEuL, method = "BFGS", control = ctl)
-b0grid <- seq(-1.5, 7, length.out = 51)
-b1grid <- seq(-1.5, 4.5, length.out = 51)
+fit.euclidean <- optim(c(0, 0), joint.objective, type = "EuL", method = "BFGS", control = ctl)
+b0grid <- seq(-1.5, 7, length.out = 25L)
+b1grid <- seq(-1.5, 4.5, length.out = 25L)
 bgrid <- as.matrix(expand.grid(b0grid, b1grid))
 fi <- function(i) SGEL(rho, bgrid[i, ], sel.weights = w, type = "EL0",
                   chull.fail = "adjusted")
