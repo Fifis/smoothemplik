@@ -52,9 +52,9 @@
 #'
 #' @details
 #' Each kernel row defines an empirical reference distribution for a local
-#' moment problem. Smith (2007a, Section 3.3) profiles the normalisation and
+#' moment problem. \insertCite{smith2007efficient}{smoothemplik} (Section 3.3) profiles the normalisation and
 #' moment multipliers to obtain the exact local Cressie--Read discrepancy
-#' \eqn{D_i}. Smith (2007b, Section 3) aggregates the local GEL score
+#' \eqn{D_i}. \insertCite{smith2007local}{smoothemplik} (Section 3) aggregates the local GEL score
 #' \eqn{Q_i=\max_\lambda\sum_j w_{ij}\rho_\gamma(\lambda^\top g_j)}.
 #' At a fixed parameter value the two profiles give the same fitted row
 #' probabilities. Their nonlinear relation can change the outer estimate
@@ -65,16 +65,12 @@
 #' row scores are summed. In this mode, fitted probabilities and optimiser
 #' diagnostics are unavailable.
 #'
-#' @references
-#' Smith, R. J. (2007a). Efficient information theoretic inference for conditional
-#' moment restrictions. *Journal of Econometrics*, 138(2), 430--460.
-#' [doi:10.1016/j.jeconom.2006.05.004](https://doi.org/10.1016/j.jeconom.2006.05.004).
-#'
-#' Smith, R. J. (2007b). Local GEL methods for conditional moment restrictions.
-#' In *The Refinement of Econometric Estimation and Test Procedures*, 100--122.
-#' [doi:10.1017/CBO9780511493157.007](https://doi.org/10.1017/CBO9780511493157.007).
 #'
 #' @return The sum of the local criterion values, with diagnostic attributes if requested.
+#'
+#' @references
+#' \insertAllCited{}
+#'
 #' @export
 #'
 #' @examples

@@ -62,8 +62,8 @@ The theory behind the method is provided in the following sources:
 
 * Tripathi, G., & Kitamura, Y. (2003). Testing conditional moment restrictions. *The Annals of Statistics, 31(6)*, 2059--2095.  [10.1214/aos/1074290337](https://doi.org/10.1214/aos/1074290337).
 * Kitamura, Y., Tripathi, G., & Ahn, H. (2004). Empirical likelihood‐based inference in conditional moment restriction models. *Econometrica, 72(6)*, 1667--1714. [10.1111/j.1468-0262.2004.00550.x](https://doi.org/10.1111/j.1468-0262.2004.00550.x).
-* Newey, W. K., & Smith, R. J. (2004). Higher-order properties of GMM and generalized empirical likelihood estimators. *Econometrica, 72(1)*, 219--255.
-* Antoine, B., Bonnal, H., & Renault, E. (2007). On the efficient use of the informational content of estimating equations: Implied probabilities and Euclidean empirical likelihood. *Journal of Econometrics, 138(2)*, 461--487.
+* Newey, W. K., & Smith, R. J. (2004). Higher-order properties of GMM and generalized empirical likelihood estimators. *Econometrica, 72(1)*, 219--255. [10.1111/j.1468-0262.2004.00482.x](https://doi.org/10.1111/j.1468-0262.2004.00482.x)
+* Antoine, B., Bonnal, H., & Renault, E. (2007). On the efficient use of the informational content of estimating equations: Implied probabilities and Euclidean empirical likelihood. *Journal of Econometrics, 138(2)*, 461--487. [10.1016/j.jeconom.2006.05.005](https://doi.org/10.1016/j.jeconom.2006.05.005)
 * Smith, R. J. (2007). Efficient information theoretic inference for conditional moment restrictions. *Journal of Econometrics, 138(2)*, 430--460. [10.1016/j.jeconom.2006.05.004](https://doi.org/10.1016/j.jeconom.2006.05.004)
 * Owen, A. B. (2013). Self-concordance for empirical likelihood. *Canadian Journal of Statistics, 41*, 387–397. [10.1002/cjs.11183](https://doi.org/10.1002/cjs.11183).
 

@@ -156,3 +156,24 @@ test_that("Sparse matrix to list conversion is working", {
   expect_length(al[[3]]$ct, 1)
   expect_length(al2[[3]]$ct, 0)
 })
+
+test_that("SGEL rejects an incompatible adjustment before evaluating moments", {
+  rho <- function(theta, data) stop("The moment function was evaluated.")
+  expect_error(SGEL(rho, 0, type = "CR", gamma = 1, chull.fail = "adjusted"), "Euclidean likelihood")
+})
+
+
+test_that("SGEL validates local weights and missing rows introduced by subscripts", {
+  z <- c(-2, -1, 1, 3)
+  rho <- function(theta, data) data - theta
+  weights <- matrix(1, length(z), length(z))
+  weights[1L, 2L] <- -0.5
+  expect_error(SGEL(rho, 0, z, sel.weights = weights, type = "CR", gamma = 0.6, criterion = "gel",
+                    weight.control = list(allow.negative = TRUE)), "Negative weights")
+
+  compact <- rep(list(list(idx = seq_along(z), ct = rep(1, length(z)))), length(z))
+  compact[[1L]]$idx[1L] <- length(z) + 1L
+  expect_error(SGEL(rho, 0, z, sel.weights = compact, type = "CR", gamma = 0.6), "Non-finite observations")
+})
+
+

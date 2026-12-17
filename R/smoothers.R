@@ -440,7 +440,7 @@ checkDupStat <- function(ds, thresh = 0.1) {
 #'
 #' @examples
 #' set.seed(1)
-#' x <- sort(rt(10000, df = 5)) # Observed values
+#' x <- sort(rt(1000, df = 5)) # Observed values
 #' g <- seq(-6, 6, 0.05) # Grid for evaluation
 #' d2 <- kernelDensity(x, g, bw = 0.3, kernel = "epanechnikov", no.dedup = TRUE)
 #' d4 <- kernelDensity(x, g, bw = 0.4, kernel = "quartic", order = 4, no.dedup = TRUE)
@@ -847,7 +847,7 @@ kernelMixedDensity <- function(x, by, xout = NULL, byout = NULL, weights = NULL,
 #' y <- 1 + x^2 + z1 + 2*z2 + z1*z2 + u
 #' by <- as.integer(interaction(list(z1, z2)))
 #' out <- expand.grid(x = seq(-4, 4, 0.25), by = 1:4)
-#' yhat <- kernelMixedSmooth(x = x, y = y, by = by, bw = 1, degree = 1,
+#' yhat <- kernelMixedSmooth(x = x, y = y, by = by, bw = 0.5, degree = 1,
 #'                           xout = out$x, byout = out$by)
 #' plot(x, y)
 #' for (i in 1:4) lines(out$x[out$by == i], yhat[out$by == i], col = i+1, lwd = 2)
@@ -857,38 +857,39 @@ kernelMixedDensity <- function(x, by, xout = NULL, byout = NULL, weights = NULL,
 #' # conditioning variables in the prediction grid and there are many
 #' # observations; this is illustrated by the following example
 #' # without a custom grid
-#' # In this example, ignore the fact that the conditioning variable is rounded
-#' # and therefore contains measurement error (ruining consistency)
-#' x  <- rnorm(10000)
-#' xout <- rnorm(5000)
+#' set.seed(1)
+#' x  <- rnorm(1000)
+#' xout <- rnorm(500)
 #' xr <- round(x)
 #' xrout <- round(xout)
-#' w <- runif(10000, 1, 3)
-#' y  <- 1 + x^2 + rnorm(10000)
-#' by <- rep(1:4, each = 2500)
-#' byout <- rep(1:4, each = 1250)
+#' w <- runif(1000, 1, 3)
+#' y  <- 1 + x^2 + rnorm(1000)
+#' by <- rep(1:4, each = 250)
+#' byout <- rep(1:4, each = 125)
 #' system.time(kernelMixedSmooth(x = x, y = y, by = by, weights = w,
 #'                               xout = xout, byout = byout, bw = 1))
 #' #  user  system elapsed
-#' # 0.144   0.000   0.144
+#' # 0.068   0.016   0.043
 #' system.time(km1 <- kernelMixedSmooth(x = xr, y = y, by = by, weights = w,
 #'                                      xout = xrout, byout = byout, bw = 1))
 #' #  user  system elapsed
-#' # 0.021   0.000   0.022
+#' # 0.047   0.003   0.037
 #' system.time(km2 <- kernelMixedSmooth(x = xr, y = y, by = by, weights = w,
 #'                      xout = xrout, byout = byout, bw = 1, no.dedup = TRUE))
 #' #  user  system elapsed
-#' # 0.138   0.001   0.137
+#' # 0.041   0.013   0.013
 #' all.equal(km1, km2)
 #'
-#' # Parallel capabilities shine in large data sets
+#' # Parallel capabilities shine only in large data sets
+#' # In this example, there is only overhead
 #' if (.Platform$OS.type != "windows") {
+#' RcppParallel::setThreadOptions(numThreads = 1)
 #' # A function to carry out the same estimation in multiple cores
-#' pFun <- function(n) kernelMixedSmooth(x = rep(x, 2), y = rep(y, 2),
-#'          weights = rep(w, 2), by = rep(by, 2),
-#'          bw = 1, degree = 0, parallel = TRUE, cores = n)
-#' system.time(pFun(1))  # 0.6--0.7 s
-#' system.time(pFun(2))  # 0.4--0.5 s
+#' pFun <- function(nrep, ncores) kernelMixedSmooth(x = rep(x, nrep), y = rep(y, nrep),
+#'          weights = rep(w, nrep), by = rep(by, nrep), no.dedup = TRUE,
+#'          bw = 1, degree = 0, parallel = TRUE, cores = ncores)
+#' system.time(pFun(2, 1))  # (2, 1) 0.06--0.08 s, (10, 1) 1.33--1.41 s
+#' system.time(pFun(2, 2))  # (2, 1) 0.11--0.13 s, (10, 2) 0.84--0.97 s
 #' }
 kernelMixedSmooth <- function(x, y, by, xout = NULL, byout = NULL, weights = NULL, parallel = FALSE, cores = 1, preschedule = TRUE, ...) {
   .kernelMixed(x = x, y = y, by = by, xout = xout, byout = byout, weights = weights, type = "smooth", parallel = parallel, cores = cores, preschedule = preschedule, ...)

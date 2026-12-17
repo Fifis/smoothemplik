@@ -10,8 +10,11 @@ bartlettFactor(x, weights = NULL, centre = TRUE, bias.adj = TRUE)
 \item{x}{Numeric vector or matrix of estimating functions. If a matrix,
 rows are observations and columns are the components of \eqn{g}.}
 
-\item{weights}{Frequency counts. Very useful in the context
-of CPU-saving observation multiplicities (n = sum(weights)).}
+\item{weights}{Non-negative observation frequency counts. Very useful in the context
+of CPU-saving observation multiplicities. Integer counts
+are equivalent to replicating the corresponding observations before
+computing the Bartlett correction factor. The implied sample size is
+\code{sum(weights)}.}
 
 \item{centre}{Logical. If \code{TRUE} (default), centre each column of \code{x} by its
 sample mean before computing the correction (this corresponds to plugging in
@@ -63,6 +66,13 @@ equal to zero for symmetric distributions, is set to zero, and the attribute
 \code{"b2.truncated"} is \code{TRUE}. If the bias-adjusted factor (one dimension) or
 \code{b_1} (several dimensions) is below its minimum 1/2 or is not finite, the unadjusted
 estimates are used instead.
+
+With \code{bias.adj = FALSE}, non-integer weights may also be used
+to estimate the Bartlett moment functional of a weighted distribution.
+In particular, normalised kernel weights may be used to estimate
+its conditional counterpart. Such an estimate does not, in general,
+constitute a valid Bartlett correction for a weighted empirical
+likelihood ratio statistic.
 }
 \examples{
 set.seed(1)

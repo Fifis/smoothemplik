@@ -207,3 +207,13 @@ test_that("SGEL forwards model-specific gamma and criterion arguments", {
                             gamma = 0.25, criterion = "shift"),
                SGEL(reference, theta = 0.4, data = z, sel.weights = w, type = "EL0"))
 })
+
+test_that("Standalone CR validates its power, moment data, counts, and extra controls", {
+  z <- c(-2, -1, 1, 3)
+  expect_error(CR(z, gamma = "HD"), "finite numeric scalar")
+  expect_error(CR(z, mu = c(0, 1), gamma = 0.6), "length of mu")
+  expect_error(CR(z, ct = c(1, 2), gamma = 0.6), "length of ct")
+  expect_error(CR(z, gamma = 0.6, extra = TRUE), "Unused CR arguments")
+  expect_error(CR(z, gamma = 0.6, deriv = FALSE, deriv = TRUE), "Duplicated extra arguments")
+})
+

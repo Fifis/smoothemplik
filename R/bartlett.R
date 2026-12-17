@@ -7,8 +7,11 @@
 #'
 #' @param x Numeric vector or matrix of estimating functions. If a matrix,
 #'   rows are observations and columns are the components of \eqn{g}.
-#' @param weights Frequency counts. Very useful in the context
-#'   of CPU-saving observation multiplicities (n = sum(weights)).
+#' @param weights Non-negative observation frequency counts. Very useful in the context
+#'   of CPU-saving observation multiplicities. Integer counts
+#'   are equivalent to replicating the corresponding observations before
+#'   computing the Bartlett correction factor. The implied sample size is
+#'   `sum(weights)`.
 #' @param centre Logical. If `TRUE` (default), centre each column of `x` by its
 #'   sample mean before computing the correction (this corresponds to plugging in
 #'   a consistent \eqn{\hat\theta} so that
@@ -51,6 +54,13 @@
 #' `"b2.truncated"` is `TRUE`. If the bias-adjusted factor (one dimension) or
 #' `b_1` (several dimensions) is below its minimum 1/2 or is not finite, the unadjusted
 #' estimates are used instead.
+#'
+#' With `bias.adj = FALSE`, non-integer weights may also be used
+#' to estimate the Bartlett moment functional of a weighted distribution.
+#' In particular, normalised kernel weights may be used to estimate
+#' its conditional counterpart. Such an estimate does not, in general,
+#' constitute a valid Bartlett correction for a weighted empirical
+#' likelihood ratio statistic.
 #'
 #' @references
 #' \insertAllCited{}
