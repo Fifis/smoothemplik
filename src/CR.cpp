@@ -299,6 +299,25 @@ bool crRefine(arma::vec& lambda, const CRData& data, double grad_tol, int iterma
 
 } // namespace
 
+// For a negative power, a target on a hull face admits no finite multiplier, yet a diverging one can drive
+// the moment residual below any tolerance. Rows whose moment contribution is below the tolerance are
+// invisible to the residual test. If the visible rows, centred at the target, have a lower rank than all
+// rows, up to the rounding of the centring, the target lies on a face of the hull.
+bool crOnHullFace(const arma::mat& Z, const arma::vec& p, const arma::vec& units, const arma::mat& X,
+                  const arma::rowvec& target, double tol) {
+  const arma::uvec visible = arma::find(p % arma::max(arma::abs(Z), 1) > tol);
+  if (visible.n_elem == Z.n_rows) return false;
+  const arma::vec reach = (arma::max(arma::abs(X), 0) + arma::abs(target)).t() / units;
+  const double rounding = 4.0 * std::numeric_limits<double>::epsilon() * arma::norm(reach, 2);
+  auto rank = [&](const arma::mat& rows) {
+    arma::vec sigma;
+    if (rows.n_rows == 0) return arma::uword(0);
+    if (!arma::svd(sigma, rows)) return arma::uword(rows.n_cols);
+    return arma::uword(arma::accu(sigma > std::sqrt(double(rows.n_rows)) * rounding));
+  };
+  return rank(Z.rows(visible)) < rank(Z);
+}
+
 // The Hellinger tilt of HD.cpp is the Cressie-Read tilt with gamma = -1/2, so HD shares this refinement.
 bool crRefineMultiplier(arma::vec& lambda, const arma::mat& Z, const arma::vec& w, double gamma,
                         double grad_tol, int itermax, double& certified) {
@@ -434,8 +453,10 @@ List CRCPP(NumericMatrix z, NumericVector ct, NumericVector mu, double gamma, Nu
     const double max_s = tilt.s.max();
     const bool separated = min_s > 0.0 || max_s < 0.0 ||
       (gamma < 0.0 && ((min_s < 0.0 && max_s == 0.0) || (min_s == 0.0 && max_s > 0.0)));
+    const arma::mat X(z.begin(), n, d, /*copy_aux_mem =*/ false);
     if (exitcode == 0 && (separated || !original_lambda.is_finite() ||
-                          !std::isfinite(gradnorm) || arma::norm(moment, 2) > tol)) {
+                          !std::isfinite(gradnorm) || arma::norm(moment, 2) > tol ||
+                          (gamma < 0.0 && crOnHullFace(Z, p, units, X, target, tol)))) {
       exitcode = 3;
       if (verbose) warning("CRCPP: Optimiser stopped before satisfying the moment constraint.");
     }

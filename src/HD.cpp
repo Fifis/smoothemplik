@@ -10,6 +10,8 @@ List dampedNewtonCPP(Function fn, NumericVector par, double thresh, int itermax,
                      double f_tol, int stallmax);
 bool crRefineMultiplier(arma::vec& lambda, const arma::mat& Z, const arma::vec& w, double gamma,
                         double grad_tol, int itermax, double& certified);
+bool crOnHullFace(const arma::mat& Z, const arma::vec& p, const arma::vec& units, const arma::mat& X,
+                  const arma::rowvec& target, double tol);
 
 struct HDTilt {
   arma::vec s;
@@ -173,8 +175,9 @@ List HDCPP(NumericMatrix z, NumericVector ct, NumericVector mu, NumericVector la
     const double min_s = tilt.s.min();
     const double max_s = tilt.s.max();
     const bool separated = (min_s < 0.0 && max_s <= 0.0) || (min_s >= 0.0 && max_s > 0.0);
-    if (exitcode == 0 && (separated || !original_lambda.is_finite() ||
-                          !std::isfinite(gradnorm) || residual > tol)) {
+    const arma::mat X(z.begin(), n, d, /*copy_aux_mem =*/ false);
+    if (exitcode == 0 && (separated || !original_lambda.is_finite() || !std::isfinite(gradnorm) ||
+                          residual > tol || crOnHullFace(Z, p, units, X, target, tol))) {
       exitcode = 3;
       if (verbose) warning("HDCPP: Optimiser stopped before satisfying the moment constraint.");
     }
