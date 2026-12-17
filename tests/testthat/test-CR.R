@@ -88,6 +88,36 @@ test_that("CR agrees with a three-point primal fit and handles zero masses", {
 })
 
 
+test_that("CR and HD certify fits close to the hull boundary", {
+  # The optimiser stops on S times the moment residual, and S is small near the boundary. For
+  # gamma = 2 the fit also lies by a clipping knot. The univariate dual gradient is monotone in the
+  # multiplier, so bisection gives an independent reference.
+  z <- c(-1.48, 1.58, -0.96, -0.92, -2, -0.27, -0.32, -0.63, -0.11, 0.43, -0.78, -1.29)
+  reference <- function(zc, gamma) {
+    tilt <- function(lambda) pmax(1 + gamma * lambda * zc, 0)^(1 / gamma)
+    lower <- if (gamma < 0) -1 / (gamma * min(zc)) else -1e3
+    upper <- if (gamma < 0) -1 / (gamma * max(zc)) else 1e3
+    repeat {
+      middle <- (lower + upper) / 2
+      if (middle <= lower || middle >= upper) break
+      if (sum(tilt(middle) * zc) > 0) upper <- middle else lower <- middle
+    }
+    tilt(lower) / sum(tilt(lower))
+  }
+  cases <- list(c(gamma = -0.5, gap = 10^-2.875), c(gamma = 0.5, gap = 1e-3), c(gamma = 2, gap = 10^-4.25))
+  fits <- lapply(cases, function(x) {
+    mu <- max(z) - x[["gap"]]
+    fit <- CR(z, mu = mu, gamma = x[["gamma"]])
+    list(exitcode = fit$exitcode, logelr = fit$logelr)
+  })
+  expected <- lapply(cases, function(x) {
+    mu <- max(z) - x[["gap"]]
+    list(exitcode = 0L, logelr = cr_test_score(reference(z - mu, x[["gamma"]]), rep(1, length(z)), x[["gamma"]]))
+  })
+  expect_equal(fits, expected, tolerance = 1e-9)
+})
+
+
 test_that("CR delegates the special powers to the established estimators", {
   z <- c(-1, 1, 10)
   ct <- c(1, 3, 6)

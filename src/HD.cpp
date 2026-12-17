@@ -8,6 +8,8 @@ using namespace Rcpp;
 List dampedNewtonCPP(Function fn, NumericVector par, double thresh, int itermax, bool verbose,
                      double alpha, double beta, double backeps, double grad_tol, double step_tol,
                      double f_tol, int stallmax);
+bool crRefineMultiplier(arma::vec& lambda, const arma::mat& Z, const arma::vec& w, double gamma,
+                        double grad_tol, int itermax, double& certified);
 
 struct HDTilt {
   arma::vec s;
@@ -140,9 +142,14 @@ List HDCPP(NumericMatrix z, NumericVector ct, NumericVector mu, NumericVector la
   }
 
   NumericVector par = opt["par"];
-  const arma::vec lambda(par.begin(), d, /*copy_aux_mem =*/ false);
-  const arma::vec original_lambda = lambda / units;
+  arma::vec lambda(par.begin(), d, /*copy_aux_mem =*/ true);
   int exitcode = opt["convergence"];
+  // The stopping gradient is S times the normalised residual tested below, and near the hull boundary
+  // backtracking cannot resolve the remaining decrease of the objective. Certify the stopping point by
+  // the residual, refining it with an exact line search on the directional derivative if necessary.
+  double certified = 0.0;
+  if (exitcode <= 1 && lambda.is_finite() && crRefineMultiplier(lambda, Z, w, -0.5, grad_tol, itermax, certified)) exitcode = 0;
+  const arma::vec original_lambda = lambda / units;
   double score = R_NegInf;
   double gradnorm = NA_REAL;
   double root_A = NA_REAL;
@@ -162,7 +169,7 @@ List HDCPP(NumericMatrix z, NumericVector ct, NumericVector mu, NumericVector la
     gradnorm = arma::norm(moment % units, 2);
     const double roundoff = 64.0 * std::numeric_limits<double>::epsilon();
     const double moment_scale = arma::norm(arma::abs(Z).t() * p, 2);
-    const double tol = std::max(grad_tol, roundoff * std::max(1.0, moment_scale));
+    const double tol = std::max({grad_tol, roundoff * std::max(1.0, moment_scale), certified});
     const double min_s = tilt.s.min();
     const double max_s = tilt.s.max();
     const bool separated = (min_s < 0.0 && max_s <= 0.0) || (min_s >= 0.0 && max_s > 0.0);
