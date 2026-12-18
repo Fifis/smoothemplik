@@ -31,6 +31,7 @@ test_that("a constant shift rescales the multiplier and the probabilities", {
     a <- fit(x, mu = 0.2, return.weights = TRUE)
     b <- fit(x, mu = 0.2, shift = s, return.weights = TRUE)
     expect_equal(c(b$lam / a$lam, b$logelr - a$logelr, sum(b$wts)), c(1 + s, -length(x) * log(1 + s), 1 / (1 + s)))
+    expect_identical(b$exitcode, 0L)  # The FOC implies sum(wts * (1 + s)) = 1, not sum(wts) = 1
   }
   expect_error(EL1(x, shift = 1:2), "finite numeric scalar")
 })

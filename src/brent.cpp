@@ -862,7 +862,7 @@ List brentZeroCPP(
       // (sb and c carry opposite signs by construction)
       do {
         sb = 0.5 * (sb + c);
-        fsb = eval(fsb);
+        fsb = eval(sb);
         tol1 = 2.0*DBL_EPSILON*std::fabs(sb) + tol;
       } while (!R_finite(fsb) && std::fabs(c - sb) > tol1);
 

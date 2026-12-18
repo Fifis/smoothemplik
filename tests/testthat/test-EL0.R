@@ -39,7 +39,7 @@ test_that("very small counts result in bad uniroot output", {
           2.3e-10, 1.3e-10, 3.1e-11, 2.1e-11, 1.9e-12, 1.3e-12, 2.8e-14, 2.0e-15)
   rEL0 <- EL0(z, ct = ct, return.weights = TRUE, weight.control = list(tolerance = 0))
   rEL1 <- EL0(z, ct = ct, return.weights = TRUE)
-  expect_identical(rEL0$exitcode, 11L)  # A solution too close to the boundary
+  expect_identical(rEL0$exitcode, 3L)  # A solution too close to the boundary, FOC not met
   expect_identical(rEL1$exitcode, 0L)
   expect_identical(length(rEL0$wts), length(rEL1$wts))
   expect_identical(sum(rEL1$wts == 0), 17L) # If the defaults change, this will break
@@ -55,6 +55,12 @@ test_that("exit codes of EL0", {
   expect_identical(EL0(c(-1, 2), ct = c(1, 0))$exitcode, 6L)  # One support point
   expect_identical(EL0(0:3)$exitcode, 7L)
   expect_identical(EL0(rep(pi, 10), mu = pi)$exitcode, 8L)
-  expect_identical(EL0(z = -1:8, ct = c(1e-12, rep(1, 8), 1e-12), weight.control = list(tolerance = 0))$exitcode, 11L)
+  expect_identical(EL0(rep(pi, 10), mu = 0)$exitcode, 5L)  # Identical, but not equal to mu
+  # A two-sided pseudo-logarithm gives finite values on the boundary and outside the hull,
+  # and inside the hull it is flagged when it is active, because the probabilities no longer sum to one.
+  two <- list(order = 2, lower = 0.5, upper = 2)
+  codes <- c(EL0(0:3, log.control = two)$exitcode, EL0(1:5, log.control = two)$exitcode,
+             EL0(c(-3, 1, 2, 4), mu = 3.5, log.control = two)$exitcode, EL0(0:3, log.control = list(order = 2))$exitcode)
+  expect_identical(codes, c(9L, 10L, 11L, 7L))
   expect_warning(EL0(1:5, verbose = TRUE), "in the convex hull")
 })

@@ -58,3 +58,13 @@ test_that("brentZero reports failed extensions and rejects bad inputs", {
   expect_error(brentZero(function(x) x, c(-1, 1), extendInt = "something"), "Invalid 'extendInt' argument")
   expect_error(brentZero(function(x) c(x, 2*x), c(-1, 1), maxiter = 3), "Expecting a single value")
 })
+
+
+test_that("brentZero never evaluates f at NaN when f is undefined inside the bracket", {
+  # The sign change at 0.45 lies in the undefined region; the best finite point is returned with code 2.
+  args <- numeric(0)
+  f <- function(x) { args <<- c(args, x); ifelse(x > 0.4 & x < 0.55, NaN, x - 0.45) }
+  r <- suppressWarnings(brentZero(f, c(0, 1)))
+  expect_false(anyNA(args))
+  expect_true(r$exitcode == 2L && r$root > 0.35 && r$root < 0.6)
+})

@@ -186,9 +186,10 @@ EL0 <- function(z, mu = NULL, ct = NULL, shift = NULL, return.weights = FALSE,
 
   if (n.final < 2) { # Codes > 5
     exitcode <- 6L
-  } else if (z1 == zn) { # The sample is degenerate without variance, no extrapolation possible
+  } else if (z1 == 0 && zn == 0) { # All observations equal mu: the sample is degenerate (code 8)
     exitcode <- 8L
-  } else if (z1 == 0 || zn == 0) {
+  } else if ((z1 == 0 || zn == 0) && !(is.finite(log.control$order) && isTRUE(is.finite(log.control$upper)))) {
+    # A finite value on the boundary needs a two-sided expansion; log(1 + lambda*z) diverges otherwise
     # mu is on the boundary -- special case (still in the book)
     logelr <- -Inf
     lam <- iter <- estim.prec <- f.root <- 0
@@ -224,16 +225,14 @@ EL0 <- function(z, mu = NULL, ct = NULL, shift = NULL, return.weights = FALSE,
     # plot(xs, dys)
 
     # Wishing the strictest convergence in the uniroot-like control
-    if (spanning) {
+    if (z1 < 0 && zn > 0) {
       # Search with strict boundaries
       lam.list <- tryCatch(brentZero(dllik, interval = int, tol = .Machine$double.eps, extendInt = "no", maxiter = 100, trace = verbose*2),
                            error = function(e) return(NULL))
     } else {
       # Search with flexible boundaries
       lam.list <- tryCatch(brentZero(dllik, interval = int, tol = .Machine$double.eps, extendInt = "yes", maxiter = 100, trace = verbose*2),
-                           error = function(e) return(e))
-      exitcode <- 10L
-      # The sum of weights is likely to be less than 1
+                           error = function(e) return(NULL))
       # If a lambda was not found in enough iterations, keep the wrong solution; the error code should be informative
     }
 
@@ -248,7 +247,6 @@ EL0 <- function(z, mu = NULL, ct = NULL, shift = NULL, return.weights = FALSE,
       # Empirical fix for nonsensical probabilities
       # This should not happen unless the spanning condition fails and the Taylor expansion is very inaccurate
       if (any(wvec < 0) && logelr > 0) logelr <- -logelr
-      if (any(!is.finite(wvec))) exitcode <- 12L  # TODO: this code is immediately overwritten by 0; fix this!
 
       # brentZero returns the number of iterations times -1 in case it exceeds the maximum number allowed
       estim.prec <- lam.list$estim.prec
@@ -261,13 +259,23 @@ EL0 <- function(z, mu = NULL, ct = NULL, shift = NULL, return.weights = FALSE,
       int.len <- max.lam - min.lam
       if (min(abs(lam - max.lam), abs(lam - min.lam)) < boundary.tolerance * int.len)
         exitcode <- exitcode + 2L
-      if (abs(sum(wvec) - 1) > 1e-6 && exitcode != 10) exitcode <- 11L
+      # A converged solution reports where mu lies and whether the approximation was needed.
+      # The FOC implies sum(wvec * (1 + shift)) = 1 wherever the exact logarithm is used.
+      if (exitcode == 0L) {
+        if (!spanning) {
+          exitcode <- 10L
+        } else if (z1 == 0 || zn == 0) {
+          exitcode <- 9L
+        } else if (abs(sum(wvec * (1 + shift)) - 1) > 1e-6 || any(wvec < 0)) {
+          exitcode <- 11L
+        }
+      }
+      if (any(!is.finite(wvec))) exitcode <- 12L
     } else { # The original bad output stays intact, only the exit code updates
       exitcode <- 4L
     }
   }
 
-  if (return.weights && any(!is.finite(wts[nonz]))) exitcode <- 9L
 
   msg <- c("FOC not met: |d/dlambda(EL)| > sqrt(Mach.eps)!", # 1
            "Lambda is very close to the boundary! (May happen with extremely small weights.)", # 2

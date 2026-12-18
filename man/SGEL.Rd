@@ -159,19 +159,20 @@ abline(fit$maximum, 1, col = 4)
 # because all residuals at this starting value are positive and the
 # unmodified EL ratio for the test of equality to 0 is -Inf
 if (FALSE) {
-joint.objective <- function(b, ...) SGEL(rho, theta = b, sel.weights = w, ...)
-joint.objective(c(0, 0))
-joint.objective(c(0, 0), chull.fail = "adjusted")
-joint.objective(c(0, 0), chull.fail = "adjusted2")
-joint.objective(c(0, 0), chull.fail = "balanced")
+joint.obj <- function(b, ...) SGEL(rho, theta = b, sel.weights = w, ...)
+joint.obj(c(0, 0))
+joint.obj(c(0, 0), chull.fail = "adjusted")
+joint.obj(c(0, 0), chull.fail = "adjusted2")
+joint.obj(c(0, 0), chull.fail = "balanced")
 
 # Use a narrower bandwidth to illustrate local convex-hull failures.
 w <- kernelWeights(x, PIT = TRUE, bw = 0.15, kernel = "epanechnikov")
 w <- w / rowSums(w)
 ctl <- list(fnscale = -1, reltol = 1e-6, ndeps = rep(1e-5, 2))
-fit.adjusted <- optim(c(0, 0), joint.objective, chull.fail = "adjusted", method = "BFGS", control = ctl)
+fit.adjusted <- optim(c(0, 0), joint.obj,
+                      chull.fail = "adjusted", method = "BFGS", control = ctl)
 # In this sense, Euclidean likelihood is robust to convex hull violations
-fit.euclidean <- optim(c(0, 0), joint.objective, type = "EuL", method = "BFGS", control = ctl)
+fit.euclidean <- optim(c(0, 0), joint.obj, type = "EuL", method = "BFGS", control = ctl)
 b0grid <- seq(-1.5, 7, length.out = 25L)
 b1grid <- seq(-1.5, 4.5, length.out = 25L)
 bgrid <- as.matrix(expand.grid(b0grid, b1grid))

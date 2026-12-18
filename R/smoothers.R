@@ -712,7 +712,7 @@ kernelSmooth <- function(x, y, xout = NULL, weights = NULL,
   if (any(is.nan(result)))
     warning(paste0("Some smoothed values are NaN, which happens (among other reasons) when ",
                    "the sum of smoothing weights is exactly zero (bandwidth ",
-                   paste0(sprintf("%1.2f", arg$bw), collapse = "; "), " -- try increasing it) ",
+                   paste0(unique(sprintf("%1.2f", arg$bw)), collapse = "; "), " -- try increasing it) ",
                    "or when there are NA's in the input 'x' data (address the missing values)."))
   if ((!any(is.nan(result))) && any(!is.finite(result)))
     warning(paste0("Some smoothed values are NA or Inf, which is really strange. ",
@@ -778,7 +778,7 @@ kernelDiscreteDensitySmooth <- function(x,
       return(list(x = x, y = muhat, fhat = fhat))
     }
   } else {
-    if (compact) return(x = xvals, fhat = fhat) else return(x = x, fhat = fhat)
+    if (compact) return(list(x = xvals, fhat = fhat)) else return(list(x = x, fhat = fhat))
   }
 }
 
@@ -994,19 +994,19 @@ DCV <- function(x, bw, weights = NULL, same = FALSE, kernel = "gaussian", order 
     # No PIT here because arg$x is already transformed
     # Term 1: int ^f(x)^2 dx
     KK <- kernelWeights(x = arg$x, bw = b, kernel = arg$kernel, order = arg$order, convolution = TRUE, no.dedup = TRUE)
-    KK <- sweep(KK, 2, arg$weights, "*")
     pb <- prod(b)
-    term1 <- sum(KK) / (n^2 * pb)
+    term1 <- sum(arg$weights * (KK %*% arg$weights)) / (n^2 * pb)  # int fhat^2 = sum_ij w_i w_j (K*K)_ij / (n^2 prod(b))
     # Computing the LOO estimator efficiently:
     # fhat_i(X[i]) = 1 / (n-1) / prod(b) sum_{j != i} K(X[j] - X[i], b)
     # (n-1) fhat_i(X[i]) = 1 / prod(b) [-K(0) + sum_{j} K(X[j] - X[i], b)]
     # (n-1) fhat_i(X[i]) = n fhat(X[i]) - K(0) / prod(b)
     # fhat_i(X[i]) = n/(n-1) fhat(X[i]) - K(0) / prod(b) / (n-1)
-    # n-1 gets replaced with n - w[i] in case of weights
+    # Weights are counts and n = sum(w): one observation is left out, and each of the w[i]
+    # copies of X[i] has the same LOO value, so the mean over all n observations is weighted by w
     K0   <- as.numeric(kernelWeights(x = matrix(0, ncol = length(b)), bw = b, kernel = arg$kernel, order = arg$order, no.dedup = TRUE))
     fhat <- kernelDensity(x = arg$x, weights = arg$weights, bw = b, kernel = arg$kernel, order = arg$order, chunks = chunks, no.dedup = TRUE)
-    fhat.LOO <- (n*fhat - K0/pb) / (n - arg$weights)
-    term2 <- -2 * mean(fhat.LOO)
+    fhat.LOO <- (n*fhat - K0/pb) / (n - 1)
+    term2 <- -2 * sum(arg$weights * fhat.LOO) / n
     return(term1 + term2)
   }
   CV.values <- vapply(bw, CV, FUN.VALUE = numeric(1))
@@ -1168,8 +1168,11 @@ bw.CV <- function(x, y = NULL, weights = NULL,
   f.to.min <- function(b) {
     if (verbose) print(b)
     if (isTRUE(any(b <= ndeps))) return(Inf)
-    ret <- if (CV == "DCV") do.call(DCV, c(arg.list, list(b = b))) else do.call(LSCV, c(arg.list, list(b = b)))
-    return(ret)
+    # A bandwidth so small that some point has no neighbours makes the criterion Inf, which the
+    # optimiser treats as a failed step; the NaN warning from the smoother is then redundant
+    withCallingHandlers(
+      if (CV == "DCV") do.call(DCV, c(arg.list, list(b = b))) else do.call(LSCV, c(arg.list, list(b = b))),
+      warning = function(w) if (grepl("smoothed values are NaN", conditionMessage(w), fixed = TRUE)) invokeRestart("muffleWarning"))
   }
 
   if (is.null(start.bw)) start.bw <- bw.rot(arg$x, kernel = arg$kernel, na.rm = TRUE) * 1.5

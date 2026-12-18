@@ -16,4 +16,9 @@ test_that("the cross-validation criteria are the integrated squared error and th
   expect_equal(DCV(X, bw = c(0.5, 1), same = TRUE), c(DCV(X, bw = 0.5), DCV(X, bw = 1)), ignore_attr = TRUE)
   expect_equal(LSCV(X, y, bw = rbind(c(0.5, 1), c(1, 1))), c(LSCV(X, y, bw = c(0.5, 1)), LSCV(X, y, bw = 1)), ignore_attr = TRUE)
   expect_equal(LSCV(X, y, bw = c(0.5, 1), same = TRUE), c(LSCV(X, y, bw = 0.5), LSCV(X, y, bw = 1)), ignore_attr = TRUE)
+
+  # Weights are counts: merging ties, or supplying their counts, leaves the criterion unchanged.
+  xt <- rep(x, c(3, rep(1, 14)))
+  expect_equal(c(DCV(xt, bw = 0.7), DCV(x, bw = 0.7, weights = c(3, rep(1, 14)))), rep(DCV(xt, bw = 0.7, no.dedup = TRUE), 2),
+               ignore_attr = TRUE)
 })

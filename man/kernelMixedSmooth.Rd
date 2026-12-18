@@ -87,15 +87,15 @@ y <- 1 + x^2 + rnorm(n)
 by <- rep(1:4, each = n / 4L)
 byout <- rep(1:4, each = n.out / 4L)
 system.time(km1 <- kernelMixedSmooth(x = xr, y = y, by = by, weights = w,
-                                     xout = xrout, byout = byout, bw = 1), gcFirst = FALSE)
+                     xout = xrout, byout = byout, bw = 1), gcFirst = FALSE)
 system.time(km2 <- kernelMixedSmooth(x = xr, y = y, by = by, weights = w,
-                                     xout = xrout, byout = byout, bw = 1, no.dedup = TRUE), gcFirst = FALSE)
+                     xout = xrout, byout = byout, bw = 1, no.dedup = TRUE), gcFirst = FALSE)
 all.equal(km1, km2)
 
 # Compare one and two workers on the same prediction grid.
 if (.Platform$OS.type != "windows") {
-  pFun <- function(cores) kernelMixedSmooth(x = x, y = y, by = by, weights = w, xout = xout, byout = byout,
-                                           bw = 1, degree = 0, no.dedup = TRUE, parallel = TRUE, cores = cores)
+  pFun <- function(cores) kernelMixedSmooth(x = x, y = y, by = by, weights = w, xout = xout,
+    byout = byout, bw = 1, degree = 0, no.dedup = TRUE, parallel = TRUE, cores = cores)
   one <- system.time(serial <- pFun(1L), gcFirst = FALSE)
   two <- system.time(parallel.fit <- pFun(2L), gcFirst = FALSE)
   print(rbind(one, two))
