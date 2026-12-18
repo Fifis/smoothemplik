@@ -101,6 +101,8 @@ test_that("HD does not accept a target outside the retained convex hull", {
   expect_identical(fit$logelr, -Inf)
   expect_equal(fit$deriv, rep(NA_real_, 2L))
   expect_error(HD(c(-1, 1), ct = c(-1, 2)), "Negative weights")
+  expect_error(HD(1:3, mu = 1:2), "length of mu")
+  expect_error(HD(1:3, lambda.init = 1:2), "length of lambda.init")
 })
 
 
@@ -115,7 +117,11 @@ test_that("HD requires an interior target relative to the retained moment space"
     expect_identical(fit$logelr, -Inf)
   }
 
+  expect_warning(HD(z, mu = c(0, 0.5), newton.control = list(verbose = TRUE)), "on a boundary")
+
   # A constant coordinate is redundant and leaves the feasible probabilities unchanged.
+  expect_warning(capture.output(HD(cbind(z, 7), mu = c(0.6, 0.5, 7), ct = ct, deriv = TRUE, newton.control = list(verbose = TRUE))),
+                 "second directional derivative")
   fit <- HD(cbind(z, 7), mu = c(0.6, 0.5, 7), ct = ct, return.weights = TRUE)
   expect_identical(fit$exitcode, 0L)
   expect_equal(fit$wts, c(0.45, 0.30, 0.25), tolerance = 1e-10)

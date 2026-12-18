@@ -1,34 +1,21 @@
-test_that("Default weights are correctly initialised", {
-  a <- processWeights(NULL, 5)
-  expect_equal(a$ct, rep(1, 5))
-  expect_identical(a$nonz, 1:5)
-})
+test_that("processWeights truncates small counts before normalising and validates the counts", {
+  expect_equal(processWeights(NULL, 3), list(ct = rep(1, 3), nonz = 1:3))
+  expect_equal(processWeights(c(1e-10, 1, 2, 0), 4, renormalise = TRUE), list(ct = c(0, 1/3, 2/3, 0), nonz = 2:3))
+  expect_equal(processWeights(c(0, 1e-10, 1), 3, tolerance = 1e-5, truncate.to = 1e-5)$ct, c(0, 1e-5, 1))
 
-test_that("Normalisation works after truncation", {
-  a <- processWeights(c(1e-10, 1, 2, 0), 4, renormalise = TRUE)
-  expect_equal(a$ct, c(0, 1/3, 2/3, 0))
-  expect_identical(a$nonz, c(2L, 3L))
-})
+  # Signed counts are kept; only small positive counts are moved to the floor.
+  messages <- character()
+  signed <- withCallingHandlers(
+    processWeights(c(-1e-10, 1e-10, 2, -1), 4, verbose = TRUE, allow.negative = TRUE, tolerance = 1e-5, truncate.to = 1e-5),
+    warning = function(w) {
+      messages <<- c(messages, conditionMessage(w))
+      invokeRestart("muffleWarning")
+    })
+  expect_equal(signed$ct, c(-1e-10, 1e-5, 2, -1))
+  expect_match(messages, "Negative weights are present|replaced with 1e-05")
 
-test_that("Exact zeros are preserved", {
-  a <- processWeights(c(0, 1e-10, 1), 3, tolerance = 1e-5, truncate.to = 1e-5)
-  expect_equal(a$ct, c(0, 1e-5, 1))
-})
-
-test_that("Signed weights are processed correctly", {
-  a <- processWeights(c(-1e-10, 1e-10, 2, -1), 4, allow.negative = TRUE, tolerance = 1e-5, truncate.to = 1e-5)
-  expect_equal(a$ct, c(0, 1e-5, 2, -1))
-})
-
-test_that("Invalid weights are rejected", {
-  expect_error(processWeights(c(1, NA), 2))
-  expect_error(processWeights(c(1, Inf), 2))
-  expect_error(processWeights(c(-1, 2), 2))
-  expect_error(processWeights(c(0, 0), 2))
-  expect_error(processWeights(c(1, 2), 2, tolerance = -1))
-  expect_error(processWeights(c(1, 2), 2, truncate.to = -1))
-})
-
-test_that("Complete truncation is detected before normalisation", {
+  for (ct in list(c(1, NA), c(1, Inf), c(-1, 2), c(0, 0))) expect_error(processWeights(ct, 2))
+  expect_error(processWeights(c(1, 2), 2, tolerance = -1), "tolerance")
+  expect_error(processWeights(c(1, 2), 2, truncate.to = -1), "truncation floor")
   expect_error(processWeights(c(1, 2), 2, tolerance = 10, renormalise = TRUE), "total sum")
 })

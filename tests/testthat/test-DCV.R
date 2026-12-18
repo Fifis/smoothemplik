@@ -1,12 +1,19 @@
-test_that("DCV works for density cross-validation", {
+test_that("the cross-validation criteria are the integrated squared error and the LOO mean squared error", {
   set.seed(1)
-  n.uniq <- 100
-  n <- 400
-  inds <- sort(ceiling(runif(n, 0, n.uniq)))
-  x.uniq <- sort(rnorm(n.uniq))
-  x <- x.uniq[inds]
-  w <- 1 + runif(n, 0, 2) # Relative importance
-  bw.grid <- seq(0.1, 1.3, 0.2)
-  # TODO: remove these messages!
-  expect_true(all(is.finite(suppressMessages(DCV(x, bw = bw.grid, weights = w)))))
+  x <- rnorm(15)
+  y <- x^2 + rnorm(15)
+  w <- runif(15, 1, 2)
+  loo <- kernelSmooth(x, y, weights = w, bw = 0.8, LOO = TRUE)
+  expect_equal(LSCV(x, y, bw = c(0.8, 0), weights = w), c(weighted.mean((y - loo)^2, w), Inf), ignore_attr = TRUE)
+  # DCV(b) = int f^2 - 2 mean f_{-i}(X_i)
+  f <- kernelDensity(x, bw = 0.8)
+  ise <- integrate(function(t) kernelDensity(x, t, bw = 0.8, no.dedup = TRUE)^2, -Inf, Inf, rel.tol = 1e-10)$value
+  expect_equal(DCV(x, bw = c(0.8, -1)), c(ise - 2 * mean((15 * f - dnorm(0) / 0.8) / 14), Inf), ignore_attr = TRUE, tolerance = 1e-10)
+
+  # Matrix rows are candidate bandwidths; with same = TRUE a vector lists common bandwidths.
+  X <- cbind(x, y)
+  expect_equal(DCV(X, bw = rbind(c(0.5, 1), c(1, 1))), c(DCV(X, bw = c(0.5, 1)), DCV(X, bw = 1)), ignore_attr = TRUE)
+  expect_equal(DCV(X, bw = c(0.5, 1), same = TRUE), c(DCV(X, bw = 0.5), DCV(X, bw = 1)), ignore_attr = TRUE)
+  expect_equal(LSCV(X, y, bw = rbind(c(0.5, 1), c(1, 1))), c(LSCV(X, y, bw = c(0.5, 1)), LSCV(X, y, bw = 1)), ignore_attr = TRUE)
+  expect_equal(LSCV(X, y, bw = c(0.5, 1), same = TRUE), c(LSCV(X, y, bw = 0.5), LSCV(X, y, bw = 1)), ignore_attr = TRUE)
 })

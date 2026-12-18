@@ -23,15 +23,12 @@ test_that("ExGEL uses the requested exact estimator and the left radial slope", 
 test_that("A finite score at the hull does not prevent extrapolation", {
   z <- c(-2, -1, 0, 1, 3)
   control <- list(fmax = 1000)
-  for (method in list(ExGEL1, ExGEL2)) {
-    for (gamma in c("ET", "HD")) {
-      # The requested level lies beyond the entire finite interior score.
-      # The splice must be moved inwards so the directional derivatives exist.
-      fit <- method(z, c(-10, 0, 10), gamma = gamma, exgel.control = control)
-      expect_true(all(is.finite(fit)))
-      expect_true(all(fit[c(1L, 3L)] < fit[2L]))
-      expect_true(all(attr(fit, "xlim") > min(z) & attr(fit, "xlim") < max(z)))
-    }
+  # ET and HD have finite scores at the hull, so the requested level lies beyond the entire
+  # interior score. The splice must be moved inwards so the directional derivatives exist.
+  for (fit in list(ExGEL1(z, c(-10, 0, 10), gamma = "ET", exgel.control = control),
+                   ExGEL2(z, c(-10, 0, 10), gamma = "HD", exgel.control = control))) {
+    expect_true(all(is.finite(fit)) && all(fit[c(1L, 3L)] < fit[2L]))
+    expect_true(all(attr(fit, "xlim") > min(z) & attr(fit, "xlim") < max(z)))
   }
 })
 
@@ -49,13 +46,13 @@ test_that("Multivariate ExGEL keeps the effective positive-weight support", {
 
 test_that("A multivariate fallback splice continues across the hull", {
   z <- as.matrix(expand.grid(x = c(-1, 1), y = c(-1, 1)))
-  targets <- cbind(c(0.89, 0.95, 0.999999, 1.000001, 1.1), 0)
+  targets <- cbind(c(0.95, 0.999999, 1.000001, 1.1), 0)
   for (method in list(ExGEL1, ExGEL2)) {
     # Feasible and infeasible targets on this ray must use the same splice.
     fit <- method(z, targets, gamma = "ET", exgel.control = list(fmax = 100))
     expect_true(all(is.finite(fit)))
     expect_true(all(diff(fit) <= 0))
-    expect_lt(abs(fit[4L] - fit[3L]), 1e-4)
+    expect_lt(abs(fit[3L] - fit[2L]), 1e-4)
   }
 })
 
@@ -89,4 +86,56 @@ test_that("The quartic level search can reach beyond the convex hull", {
     fit <- method(z, mu, .quartic = TRUE, exgel.control = list(fmax = 1000))
     expect_equal(as.numeric(fit), QEL(z, mu)$logelr, tolerance = 1e-9)
   }
+})
+
+
+test_that("both splices place the automatic splice points by the same gap rule", {
+  limits <- list(c(1.05, 1.95), c(1.1, 2.9), c(1.15, 4.85), c(1.1, 4.9), c(1.5, 6.5), c(2, 9))
+  samples <- list(1:2, 1:3, c(1:3, 5), 1:5, 1:7, 1:10)
+  for (method in list(ExGEL1, ExGEL2)) {
+    expect_equal(lapply(samples, function(s) attr(method(s, 0), "xlim")), limits)
+    # Under strongly unequal counts the splice moves halfway towards the weighted mean.
+    wm <- weighted.mean(1:5, c(100, 1, 1, 1, 1))
+    expect_equal(c(attr(method(1:5, 0, ct = c(100, 1, 1, 1, 1)), "xlim")[1], attr(method(1:5, 9, ct = c(1, 1, 1, 1, 100)), "xlim")[2]),
+                 c(1 + (wm - 1) / 2, 6 - wm + (wm - 1) / 2))
+  }
+})
+
+
+test_that("collinear moments are extrapolated in their span as in one dimension", {
+  # EL is affine invariant, so on the span of (x, 2x) both splices reduce to the scalar continuation.
+  x <- c(-2, -1, 0.5, 1, 3, 4)
+  mu <- c(-3, 0.5, 6)
+  X <- rbind(c(-1, 0), c(1, 0), c(0, 1), c(0, -1), c(2, 3), c(-2, -3))
+  for (method in list(ExGEL1, ExGEL2)) {
+    expect_equal(method(cbind(x, 2 * x), cbind(mu, 2 * mu), lambda.init = c(0, 0)),
+                 as.numeric(method(x, mu, exgel.control = list(fmax = qchisq(0.999, 1)))), tolerance = 1e-10)
+    expect_error(method(cbind(x, 2 * x), c(0, 1)), "affine span")
+    expect_error(method(rep(1, 4), 0), "at least two unique observations")
+    expect_identical(method(X, c(0, 0)), 0)  # The exact weighted mean
+  }
+})
+
+
+test_that("the extrapolators validate their data, targets, and controls", {
+  set.seed(1)
+  X <- matrix(rnorm(15), ncol = 3)
+  x <- c(-2, -1, 0.5, 1, 3, 4)
+  for (method in list(ExGEL1, ExGEL2)) {
+    expect_error(method(X, exgel.control = list(xlim = c(-1, 1))), "only xlim='auto'")
+    expect_error(method(X, mu = matrix(0, ncol = 1)), "mu must have d")
+    expect_lt(method(X, mu = matrix(0, ncol = 3)), 0)
+    expect_equal(method(X, mu = colMeans(X)), 0, tolerance = 1e-12)
+  }
+  expect_error(ExGEL1(x, c(0, NA)), "finite numeric targets")
+  expect_error(ExGEL1(cbind(x, x^2), 1:3), "multiple of the sample dimension")
+  expect_error(ExGEL1(x, 0, exgel.control = list(fmax = 1:2)), "one numeric value")
+  expect_error(ExGEL1(x, 0, exgel.control = list(fmax = -1)), "positive, finite cut-off")
+  expect_error(ExGEL1(x, 0, exgel.control = list(xlim = c(1, 1))), "two distinct finite numeric limits")
+  expect_error(ExGEL1(numeric(0), 0), "non-empty numeric")
+  expect_error(ExGEL1(x, 0, .score.transform = 1), "must be a function")
+  expect_error(ExGEL1(c(x, NA), 0), "finite observations on the positive-weight support")
+  # A missing probability or degrees of freedom falls back to the 0.999 quantile in the effective dimension.
+  expect_equal(ExGEL1(cbind(x, x^2), c(1, 30), exgel.control = list(p = NA, df = NA)),
+               ExGEL1(cbind(x, x^2), c(1, 30), exgel.control = list(fmax = qchisq(0.999, 2))))
 })

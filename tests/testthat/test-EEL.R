@@ -146,6 +146,13 @@ test_that("the extension rejects unsupported estimators, invalid controls, and d
   expect_equal(messages, c("The positive-count observations must affinely span the moment space.",
                            "Second-order EEL requires a positive finite Bartlett correction constant.",
                            "Unknown eel.control entries: unknown."))
+  expect_error(GEL(z, chull.fail = "extended", eel.control = list(2)), "named list")
+  expect_error(GEL(z, chull.fail = "extended", log.control = list(order = 4)), "ordinary EL logarithm")
+  expect_error(EEL(z, order = 3), "order must be 1 or 2")
+  expect_error(EEL(z, expansion = -1), "positive finite number")
+  expect_error(EEL(z, bartlett = 2), "requires order = 2")
+  expect_error(EEL(z, fixed.factor = 0.5), "at least one")
+  expect_error(EEL(c(z, NA), ct = rep(1, 6)), "finite observations on the positive-count support")
 })
 
 test_that("SGEL maps the exact local discrepancies before aggregating scores", {

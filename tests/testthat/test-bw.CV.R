@@ -1,52 +1,16 @@
-test_that("LSCV works for least-squares cross-validation", {
+test_that("bw.CV minimises the cross-validation criterion from any start", {
   set.seed(1)
-  n.uniq <- 25
-  n <- 100
-  inds <- sort(ceiling(runif(n, 0, n.uniq)))
-  x.uniq <- sort(rnorm(n.uniq))
-  y.uniq <- 1 + 0.1*x.uniq + sin(x.uniq) + rnorm(n.uniq)
-  x <- x.uniq[inds]
-  y <- y.uniq[inds]
-  w <- 1 + runif(n, 0, 2) # Relative importance
-  bw.grid <- seq(0.1, 1.3, 0.2)
-  CV2 <- LSCV(x, y = y, bw = bw.grid, weights = w)
-  # plot(bw.grid, CV2)
-  expect_true(all(is.finite(CV2)))
-})
-
-test_that("LSCV handles multivariate inputs with unique and distinct bws, finding an improvement", {
-  set.seed(1)
-  x <- matrix(rlnorm(90), ncol = 3)
-  y <- round(100 * x[, 1] + 200 * x[, 2] + 300 * x[, 3]) + rt(30, 1)
-  x <- round(x, 1)
-
-  system.time(expect_true(all(is.finite(suppressWarnings(
-    b1 <- bw.CV(x = x, y = y, kernel = "epanechnikov", PIT = TRUE, tol = 1e-3, try.grid = FALSE, same = TRUE))))))
-  system.time(expect_true(all(is.finite(suppressWarnings(
-    b2 <- bw.CV(x = x, y = y, kernel = "epanechnikov", PIT = TRUE, tol = 1e-1, try.grid = FALSE, start.bw = rep(b1, 3)))))))
-  res.bw <- LSCV(x = x, y = y, kernel = "epanechnikov", PIT = TRUE, bw = rbind(rep(b1, 3), b2))
-  expect_gt(res.bw[1], res.bw[2])
-})
-
-test_that("bw.CV de-duplicates correctly and minimises the CV criterion", {
-  set.seed(1)
-  n.uniq <- 25
-  n <- 100
-  inds <- sort(ceiling(runif(n, 0, n.uniq)))
-  x.uniq <- sort(rnorm(n.uniq, sd = 2))
-  y.uniq <- 1 + 0.1*x.uniq + sin(x.uniq) + rnorm(n.uniq)
-  x <- x.uniq[inds]
-  y <- y.uniq[inds]
-  w <- 1 + runif(n, 0, 2)
-  bw.grid <- seq(0.2, 1.3, 0.1)
-  CV <- LSCV(x, y, bw.grid, weights = w)
-  min.ind <- which.min(CV)
-  system.time(bw.opt  <- suppressWarnings(bw.CV(x, y, w, attach.attributes = TRUE)))
-  system.time(bw.opt1 <- suppressWarnings(bw.CV(x, y, w, degree = 1, attach.attributes = TRUE)))
-  expect_gt(bw.opt1, bw.opt)
-
-  # The optimal bandwidth must be close to the grid minimum
-  # plot(bw.grid, CV)
-  expect_gt(bw.opt, bw.grid[min.ind-1])
-  expect_lt(bw.opt, bw.grid[min.ind+1])
+  x <- sort(rnorm(25, sd = 2))
+  y <- 1 + 0.1*x + sin(x) + rnorm(25)
+  w <- 1 + runif(25, 0, 2)
+  b <- bw.CV(x, y, w, attach.attributes = TRUE)
+  expect_equal(attr(b, "optim")$convergence, 0)
+  expect_equal(b, optimise(function(h) LSCV(x, y, h, weights = w), c(0.1, 1))$minimum, tolerance = 1e-2, ignore_attr = TRUE)
+  # Starting below the step size, the search first widens the bandwidth
+  invisible(capture.output(b0 <- suppressMessages(suppressWarnings(bw.CV(x, y, w, start.bw = 1e-6, try.grid = FALSE, verbose = TRUE))), type = "output"))
+  expect_equal(b0, b, tolerance = 1e-2, ignore_attr = TRUE)
+  expect_equal(bw.CV(x), optimise(function(h) DCV(x, h), c(0.2, 5))$minimum, tolerance = 1e-2)
+  X <- cbind(x, runif(25))
+  expect_equal(bw.CV(X, y, same = TRUE, try.grid = FALSE, tol = 1e-3),
+               suppressWarnings(optimise(function(h) LSCV(X, y, h, same = TRUE), c(0.05, 3)))$minimum, tolerance = 1e-2, ignore_attr = TRUE)
 })

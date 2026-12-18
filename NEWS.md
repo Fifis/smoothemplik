@@ -40,10 +40,8 @@ These bug fixes and features are scheduled for the upcoming releases.
 - DEV: Check all instances of `kernelSmooth()`, `kernelDensity()`, `kernelWeights()`, and everything that used obsolete arguments in the examples
 - DEV: Too much CPU time in the examples for `kernelDensity` and `kernelSmooth` (>5 s) (make dontrun?)
 - DEV: Add `RcppParallel::setThreadOptions(numThreads = "auto")` as the 1st line of parallel-capable functions, use `setDTthreads` also (check how `data.table` does it)
-- DEV: Write test cases for C++ functions with and without speed-ups
 - DEV: Check compatibility with R 3.0.0
 - DEV: Always try to minimise the number of unit tests whilst maximising coverage; try varying combinations of arguments at once
-- DEV: Add tests reproducing simple hard-coded examples
 - DEV: Check the release with `todor::todor_package()`, `lintr::lint_package()`, `R CMD check --as-cran`, and `goodpractice::gp()`
 
 # smoothemplik 0.1.0
@@ -52,6 +50,7 @@ These bug fixes and features are scheduled for the upcoming releases.
 - Added the Hellinger Distance  (HD) estimator
 - Added the Quartic Empirical Likelihood (QEL) estimator
 - Added the Exponential Tilting (ET) estimator
+- Added the Extented Empirical Likelihood (EEL) estimator
 - Added the Generaliesd Empirical Likelihood (GEL) estimator for arbitrary powers in the Cressie--Read discrepancy
 - Implemented the Smoothed Generalised Empirical Likelihood (SGEL) for all methods and their arguments; now the key function of the package is `SGEL()`
 - Breaking change. Use `SGEL()` with the same arguments as the previous smoothed likelihood function. Empirical likelihood remains the default.

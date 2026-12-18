@@ -32,6 +32,9 @@ test_that("GEL preconditions mixed units and returns multipliers and derivatives
   residual <- crossprod(sweep(z, 2L, target, "-"), loose$wts)
   expect_equal(loose$gradnorm, norm(residual, "F"), tolerance = 1e-9)
   expect_null(GEL(z, mu = target, ct = ct, type = "ET", newton.control = list(gradtol = 1))$wts)
+
+  # At the weighted mean the ray has zero length, and the slope in data units is still zero.
+  expect_equal(GEL(z, mu = drop(crossprod(ct / sum(ct), z)), ct = ct, deriv = TRUE)$deriv[1], 0, tolerance = 1e-12)
 })
 
 test_that("GEL restores the scalar multiplier bracket and chooses scales from the original observations", {
@@ -83,18 +86,4 @@ test_that("Scaled Euclidean fits retain the variance-weight support", {
                list(0L, reference$logelr, reference$wts, reference$lam), tolerance = 1e-9)
   expect_equal(fit[c("logelr", "wts", "lam", "f.root")], special[c("logelr", "wts", "lam", "f.root")])
   expect_true(fit$wts[3L] != 0 && fit$wts[6L] == 0)
-})
-
-test_that("SGEL forwards the outer scaling switch to each local fit", {
-  z <- as.matrix(expand.grid(x = c(0, 0.5, 1), y = c(-1, 0, 1) * 1e5))
-  theta <- c(0.65, 2e4)
-  rho <- function(theta, data) sweep(data, 2L, theta, "-")
-  weights <- matrix(1 / nrow(z), nrow(z), nrow(z))
-  control <- list(renormalise = TRUE, tolerance = 0, truncate.to = 0)
-  for (scale in c(TRUE, FALSE)) {
-    row <- GEL(rho(theta, z), ct = weights[1L, ], type = "ET", weight.control = control, scale = scale)
-    sel <- SGEL(rho, theta, z, sel.weights = weights, type = "ET", scale = scale, attach.attributes = c("ELRs", "lam"))
-    expect_equal(attr(sel, "ELRs"), rep(row$logelr, nrow(z)))
-    expect_equal(attr(sel, "lam"), rep(row$lam, nrow(z)))
-  }
 })

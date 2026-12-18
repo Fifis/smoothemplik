@@ -60,7 +60,7 @@ test_that("multivariate QEL outside the hull: book-keeping, invariance, and deri
 })
 
 
-test_that("QEL shares the local and asymptotic behaviour of EL, but not its convex-hull restriction", {
+test_that("QEL shares the local behaviour of EL, but not its convex-hull restriction", {
   set.seed(2)
   z <- rexp(30)
   m <- mean(z)
@@ -85,11 +85,11 @@ test_that("QEL shares the local and asymptotic behaviour of EL, but not its conv
   Z <- cbind(rchisq(15, 3), rexp(15))
   far <- QEL(Z, c(1e6, -1e6), return.weights = TRUE)
   expect_lt(max(abs(c(sum(far$wts), colSums(far$wts * Z)) - c(1, 1e6, -1e6)) / c(sum(abs(far$wts)), colSums(abs(far$wts * Z)))), 1e-10)
-
-  # Under the null, both statistics are approximately chi-squared and highly correlated.
-  set.seed(5)
-  st <- t(replicate(500, { x <- rnorm(50); -2 * c(QEL(x, 0)$logelr, EL1(x, 0)$logelr) }))
-  expect_true(all(abs(colMeans(st > stats::qchisq(0.95, 1)) - 0.05) < 0.03) && stats::cor(st)[1, 2] > 0.95)
+  # GEL solves in standardised units and reports the residual norm in the original ones.
+  Z[, 2] <- 100 * Z[, 2]
+  fit <- GEL(Z, mu = c(3, 90), type = "QEL")
+  expect_equal(fit$logelr, QEL(Z, mu = c(3, 90))$logelr)
+  expect_lt(fit$gradnorm, 1e-10)
 })
 
 

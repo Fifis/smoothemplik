@@ -137,6 +137,9 @@ test_that("CR delegates the special powers to the established estimators", {
                list(default = EuL(z, ct = ct, vt = ct, return.weights = TRUE), signed = TRUE,
                     explicit = EuL(z, ct = ct, return.weights = TRUE)))
 
+  routed <- GEL(z, ct = ct, type = "CR", gamma = 1, return.weights = TRUE)
+  expect_equal(routed[c("logelr", "wts", "lam")], quadratic[c("logelr", "wts", "lam")])
+
   # The family dispatcher preserves the selected method alongside the backend result.
   global <- CR(z, ct = ct, gamma = 0.6, return.weights = TRUE)
   routed.hd <- GEL(z, ct = ct, type = "HD", return.weights = TRUE)
@@ -228,14 +231,15 @@ test_that("conditional CR profiles compact multivariate moment rows", {
 test_that("SGEL forwards model-specific gamma and criterion arguments", {
   z <- c(-2, -1, 1, 2)
   w <- matrix(0.25, 4L, 4L)
-  rho <- function(theta, data, gamma, criterion) {
+  rho <- function(theta, data, gamma = 0.25, criterion = "shift") {
     stopifnot(identical(criterion, "shift"))
     data - theta + gamma
   }
-  reference <- function(theta, data) data - theta + 0.25
-  expect_equal(SGEL(rho, theta = 0.4, data = z, sel.weights = w, type = "EL0",
-                            gamma = 0.25, criterion = "shift"),
-               SGEL(reference, theta = 0.4, data = z, sel.weights = w, type = "EL0"))
+  reference <- SGEL(function(theta, data) data - theta + 0.25, theta = 0.4, data = z, sel.weights = w, type = "EL0")
+  forwarded <- list(SGEL(rho, theta = 0.4, data = z, sel.weights = w, type = "EL0", gamma = 0.25, criterion = "shift"),
+                    SGEL(rho, theta = 0.4, data = z, sel.weights = w, type = "EL0", gamma = 0.25),
+                    SGEL(rho, theta = 0.4, data = z, sel.weights = w, type = "EL0", criterion = "shift"))
+  expect_equal(forwarded, rep(list(reference), 3))
 })
 
 test_that("Standalone CR validates its power, moment data, counts, and extra controls", {
@@ -245,5 +249,11 @@ test_that("Standalone CR validates its power, moment data, counts, and extra con
   expect_error(CR(z, ct = c(1, 2), gamma = 0.6), "length of ct")
   expect_error(CR(z, gamma = 0.6, extra = TRUE), "Unused CR arguments")
   expect_error(CR(z, gamma = 0.6, deriv = FALSE, deriv = TRUE), "Duplicated extra arguments")
+  expect_error(CR(z, gamma = 0.6, lambda.init = 1:2), "length of lambda.init")
+
+  # Negative powers need positive masses, so a target on a face is infeasible.
+  corners <- rbind(c(0, 0), c(2, 0), c(0, 2))
+  expect_warning(CR(corners, mu = c(0, 0.5), gamma = -0.7, newton.control = list(verbose = TRUE)), "on a boundary")
+  expect_warning(CR(corners, mu = c(3, 0.5), gamma = 0.6, newton.control = list(verbose = TRUE)), "coordinate bounds")
 })
 

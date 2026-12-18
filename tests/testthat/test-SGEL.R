@@ -1,87 +1,81 @@
-test_that("SGEL works for a simple linear model", {
-  set.seed(1)
-  x <- sort(rlnorm(50))
-  # Heteroskedastic DGP
-  y <- 1 + 1*x + rnorm(50) * (1 + x + sin(x))
-  mod.OLS <- lm(y ~ x)
-  rho <- function(theta, ...) y - theta[1] - theta[2]*x  # Moment function
-  w <- kernelWeights(x, PIT = TRUE, bw = 0.25, kernel = "epanechnikov")
-  w <- w / rowSums(w)
-  objective <- function(b) SGEL(rho = rho, theta = b, sel.weights = w)
-  expect_type(objective(coef(mod.OLS)), "double")
-  gradient <- function(b) c(objective(b + c(1e-5, 0)) - objective(b - c(1e-5, 0)),
-                           objective(b + c(0, 1e-5)) - objective(b - c(0, 1e-5)))/2e-5
-  fit <- optim(coef(mod.OLS), objective, gr = gradient, method = "BFGS", control = list(fnscale = -1, reltol = 1e-6))
-  expect_equal(fit$convergence, 0)
-  expect_lt(fit$value, 0)
+test_that("with flat kernel weights the smoothed GEL of a location model is the unconditional GEL", {
+  # An infinite bandwidth gives every local fit the whole sample with equal weights.
+  y <- c(-1.2, 0.3, 2.1, -0.4, 1.5, 0.8, -2, 0.1)
+  rho <- function(theta, data) data - theta
+  w <- matrix(1, length(y), length(y))
+  for (type in c("EL0", "ET", "HD")) {
+    s <- SGEL(rho, 0.2, y, sel.weights = w, type = type, attach.attributes = TRUE)
+    expect_equal(c(as.numeric(s), attr(s, "ELRs")), c(1, rep(1 / 8, 8)) * GEL(y, mu = 0.2, type = type)$logelr)
+  }
+  expect_identical(SGEL(rho, 0.2, y, sel.weights = w, type = "HD", minus = TRUE), -as.numeric(s))
 
-  diagnostics <- SGEL(rho = rho, theta = fit$par, sel.weights = w, type = "EL0", attach.attributes = "all")
-  a <- attributes(diagnostics)
-  expect_equal(names(a), c("ELRs", "residuals", "lam", "nabla", "exitcode", "probabilities"))
-  r <- rho(fit$par)
+  # With kernel weights every local dual first-order condition and moment condition holds.
+  set.seed(1)
+  x <- sort(rlnorm(12))
+  y <- 1 + x + rnorm(12) * (1 + x)
+  b <- coef(lm(y ~ x))
+  rho <- function(theta, ...) y - theta[1] - theta[2] * x
+  w <- kernelWeights(x, PIT = TRUE, bw = 0.4, kernel = "epanechnikov")
+  w <- w / rowSums(w)
+  a <- attributes(SGEL(rho, b, sel.weights = w, type = "EL0", attach.attributes = "all"))
+  r <- rho(b)
+  expect_named(a, c("ELRs", "residuals", "lam", "nabla", "exitcode", "probabilities"))
   expect_equal(a$residuals, r)
-  expect_equal(a$exitcode, rep(0, 50))
-  expect_lt(max(abs(sapply(1:50, function(i) sum(w[i, ]*r / (1 + a$lam[i]*r))))), 1e-14)
-
-  # Testing alternative calls
-  diagnostics.logical <- SGEL(rho = rho, theta = fit$par, sel.weights = w, type = "EL0", attach.attributes = TRUE)
-  expect_identical(diagnostics, diagnostics.logical)
+  expect_lt(max(abs(vapply(1:12, function(i) sum(w[i, ] * r / (1 + a$lam[i] * r)), 0))), 1e-12)
+  expect_equal(t(vapply(a$probabilities, function(p) c(sum(p), sum(p * r)), c(0, 0))), cbind(rep(1, 12), 0))
 })
 
-test_that("SGEL handles bad inputs", {
-  set.seed(1)
-  x <- sort(rlnorm(50))
-  # Heteroskedastic DGP
-  y <- 1 + 1*x + rnorm(50) * (1 + x + sin(x))
-  mod.OLS <- lm(y ~ x)
-  rho <- function(theta, ...) x*NA  # Bad moment function
-  w <- kernelWeights(x, PIT = TRUE, bw = 0.25, kernel = "epanechnikov")
-  w <- w / rowSums(w)
-  objective <- function(b) SGEL(rho = rho, theta = b, sel.weights = w)
-  expect_identical(objective(c(1, 1)), -Inf)
 
-  rho <- function(theta, ...) y - theta[1] - theta[2]*x  # Restoring the moment function
-  w <- w[-1, ]  # Non-square weight matrix
-  expect_error(objective(c(1, 1)), "matrix with incompatible dimensions")
-
-  # Ruining the weight function
-  wfun <- function(ii, data) return("Failure")
-  expect_error(SGEL(rho, theta = c(1, 1), data = d, sel.weights = wfun),
-               "returned an unsupported type")
+test_that("the local GEL criterion inverts the Cressie--Read discrepancy", {
+  # For a local discrepancy D, the centred GEL score is N (S - 1) / (gamma + 1) with S^-gamma = 1 + gamma (gamma + 1) D.
+  score <- function(D, gamma, N) crLocalGELScore(-N * D, gamma, N)
+  D <- c(0, 0.3, 2)
+  expect_equal(vapply(D, score, 0, gamma = 0.6, N = 5), 5 * ((1 + 0.96 * D)^(-1/0.6) - 1) / 1.6)
+  expect_equal(c(score(1, 0, 5), score(1e308, 0.6, 1)), c(5 * expm1(-1), -1 / 1.6))  # ET, and the lower bound
 })
 
-test_that("Chunking of weight matrices works", {
+
+test_that("weight matrices, lists, and chunked weight functions give identical results", {
   set.seed(1)
-  x <- sort(rlnorm(50))
-  y <- rlnorm(50) - 1
+  n <- 20
+  x <- sort(rlnorm(n))
+  y <- rlnorm(n) - 1
   w <- kernelWeights(pit(x), bw = 0.2, kernel = "epanechnikov")
   w <- w / rowSums(w)
   d <- data.frame(x = x, y = y)
-  wfun <- function(ii, data) {
-    px <- pit(data$x)
-    k <- kernelWeights(x = px, xout = px[ii], bw = 0.2, kernel = "epanechnikov")
-  }
-  wlst <- sparseMatrixToList(w)
-  rho <- function(theta, ...) y - theta  # For mean estimation
+  wfun <- function(ii, data) kernelWeights(x = pit(data$x), xout = pit(data$x)[ii], bw = 0.2, kernel = "epanechnikov")
+  wlist <- function(ii, data) if (length(ii) == 1) sparseVectorToList(w[ii, ]) else sparseMatrixToList(w[ii, , drop = FALSE])
+  rho <- function(theta, ...) y - theta
+  a <- SGEL(rho, theta = 0, data = NULL, sel.weights = w, chunks = 1)
+  invisible(capture.output(verbose <- SGEL(rho, theta = 0, data = d, sel.weights = wlist, chunks = n, verbose = TRUE)))
+  expect_equal(list(SGEL(rho, theta = 0, data = d, sel.weights = wfun, chunks = 5),
+                    SGEL(rho, theta = 0, data = d, sel.weights = wfun, chunks = 5, sparse = TRUE),
+                    SGEL(rho, theta = 0, data = d, sel.weights = w, sparse = TRUE)), rep(list(a), 3), tolerance = 1e-14)
+  # Lists drop weights below 2 eps. Kernel round-off leaves some at the window edges, and even such
+  # weights enter the support and hence the convex hull, so the matrix must be trimmed to agree.
+  trimmed <- SGEL(rho, theta = 0, data = d, sel.weights = w * (w >= 2 * .Machine$double.eps))
+  expect_gt(abs(trimmed - a), 0.05)
+  expect_equal(c(SGEL(rho, theta = 0, data = d, sel.weights = sparseMatrixToList(w)), verbose), rep(trimmed, 2), tolerance = 1e-14)
 
-  a1 <- SGEL(rho, theta = 0, data = NULL, sel.weights = w, chunks = 1)
-  # Weights as a function with chunks
-  a2 <- SGEL(rho, theta = 0, data = d, sel.weights = wfun, chunks = 5)
-  expect_identical(a1, a2)
-  # Weights as a function with chunks and sparsification
-  a3 <- SGEL(rho, theta = 0, data = d, sel.weights = wfun, chunks = 5, sparse = TRUE)
-  expect_identical(a1, a3)
-  # Weights in a list
-  a4 <- SGEL(rho, theta = 0, data = d, sel.weights = wlst)
-  expect_identical(a1, a4)
+  # Trimming drops small weights from the compact rows.
+  m <- rbind(rep(0, 5), c(1, 0, 1, 0, 0), c(0, 0.0001, 0, 0, 0))
+  expect_identical(lengths(lapply(sparseMatrixToList(m), `[[`, "ct")), c(0L, 2L, 1L))
+  expect_length(sparseMatrixToList(m, trim = function(x) rep(0.01, length(x)))[[3]]$ct, 0)
+
+  expect_error(SGEL(rho, theta = 0, data = d, sel.weights = wfun, chunks = 1000), "'chunks' must be an integer")
+  expect_error(SGEL(rho, theta = 0, data = d, sel.weights = w, chunks = 5), "must be a function returning")
+  expect_error(SGEL(rho, theta = 0, data = d, sel.weights = "weights"), "must be a function, a list")
+  expect_error(SGEL(rho, theta = 0, data = d, sel.weights = function(ii, data) list(1), chunks = 2), "list of wrong length")
+  expect_error(SGEL(rho, theta = 0, data = d, sel.weights = function(ii, data) w[-1, ]), "incompatible dimensions")
+  expect_error(SGEL(rho, theta = 0, data = d, sel.weights = function(ii, data) "Failure"), "returned an unsupported type")
+})
 
 
-  expect_error(SGEL(rho, theta = 0, data = d, sel.weights = wfun, chunks = 1000),
-               "'chunks' must be an integer")
-  expect_error(SGEL(rho, theta = 0, data = d, sel.weights = w, chunks = 5),
-               "must be a function returning")
-  expect_error(SGEL(rho, theta = 0, data = d, sel.weights = "weights"),
-               "must be a function, a list")
+test_that("SGEL returns the bad value for non-finite moments and rejects an incompatible adjustment early", {
+  rho <- function(theta, data) data * NA
+  expect_identical(c(SGEL(rho, 0, 1:4, sel.weights = diag(4)), SGEL(rho, 0, 1:4, sel.weights = diag(4), minus = TRUE)), c(-Inf, Inf))
+  rho <- function(theta, data) stop("The moment function was evaluated.")
+  expect_error(SGEL(rho, 0, type = "CR", gamma = 1, chull.fail = "adjusted"), "Euclidean likelihood")
 })
 
 test_that("SGEL profiles weighted CR tails with Taylor and Wald controls", {
@@ -109,6 +103,7 @@ test_that("SGEL profiles weighted CR tails with Taylor and Wald controls", {
                  list(total = sum(expected), rows = expected), tolerance = 1e-10)
   }
 })
+
 
 test_that("SGEL continues the local GEL score itself beyond the HD discrepancy range", {
   z <- c(-2, -1, 0, 1, 3)
@@ -143,25 +138,6 @@ test_that("SGEL continues the local GEL score itself beyond the HD discrepancy r
   expect_true(all(wald[, 2L] < wald[, 1L]))
 })
 
-test_that("The parabola calculator is working", {
-  expect_equal(getParabola3(c(-1, 0, 2), c(-5, -4, 10)), c(2, 3, -4), tolerance = 1e-12)
-  expect_equal(getParabola(3, 23, 15, 4), c(2, 3, -4), tolerance = 1e-12)
-})
-
-test_that("Sparse matrix to list conversion is working", {
-  a <- rbind(rep(0,5), c(1,0,1,0,0), c(0,0.0001,0,0,0), c(0,1,0,1,1), c(1, 1, 1, 1, 1))
-  al <- sparseMatrixToList(a)
-  al2 <- sparseMatrixToList(a, trim = function(x) rep(0.01, length(x)))
-  expect_length(al, 5)
-  expect_length(al[[3]]$ct, 1)
-  expect_length(al2[[3]]$ct, 0)
-})
-
-test_that("SGEL rejects an incompatible adjustment before evaluating moments", {
-  rho <- function(theta, data) stop("The moment function was evaluated.")
-  expect_error(SGEL(rho, 0, type = "CR", gamma = 1, chull.fail = "adjusted"), "Euclidean likelihood")
-})
-
 
 test_that("SGEL validates local weights and missing rows introduced by subscripts", {
   z <- c(-2, -1, 1, 3)
@@ -175,5 +151,3 @@ test_that("SGEL validates local weights and missing rows introduced by subscript
   compact[[1L]]$idx[1L] <- length(z) + 1L
   expect_error(SGEL(rho, 0, z, sel.weights = compact, type = "CR", gamma = 0.6), "Non-finite observations")
 })
-
-

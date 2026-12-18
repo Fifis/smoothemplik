@@ -1,56 +1,32 @@
-test_that("Extrapolation works for uni-variate data", {
-  z <- c(1, 4, 5, 5, 6, 6)
-  ct <- 1:6
-  e0 <- ExGEL1(z, 0.5)
-  e1 <- ExGEL1(z, 0.5, ct = ct)
-  e2 <- ExGEL2(z, 0.5, ct = ct)
-  expect_lt(e1, 0)
-  expect_lt(e1, e2)  # Higher weights on larger obs --> worse for the opposite hypothesis
-  expect_lt(e2, 0)
-
-  # The values in the middle must coincide
-  xseq <- seq(0, 7, 0.2)
-  ctrl0 <- list(xlim = c(-1, 8))  # No extrapolation
-  ctrl1 <- list(xlim = c(2.5, 5.5))
-  e0 <- ExGEL1(z, xseq, ct = ct, exgel.control = ctrl0)
-  e1 <- ExGEL1(z, xseq, ct = ct, exgel.control = ctrl1)
-  expect_identical(sum(e0 == e1), 15L)
-
-  # Root searching
-  ctrl2 <- list(fmax = qchisq(0.999, 1))
-  e2 <- ExGEL1(z, xseq, ct = ct, exgel.control = ctrl2)
-  xlim <- attr(e2, "xlim")
-  cond <- xseq > xlim[1] & xseq < xlim[2]
-  expect_identical(e0[cond], e2[cond])
-
-})
-
-test_that("Extrapolation works with EL0 and EL1 similarly", {
+test_that("ExGEL1 is the exact log-ratio between the splice points and the recorded Taylor parabola beyond them", {
   z <- c(1, 4, 5, 5, 6, 6)
   ct <- 1:6
   xseq <- seq(0, 7, 0.2)
-  e1 <- ExGEL1(z, xseq, ct = ct, type = "EL0")
-  e2 <- ExGEL1(z, xseq, ct = ct, type = "EL1")
-  # cbind(mu = xseq, e1, e2, diff = e1 - e2)
-  expect_lt(max(abs((e1 - e2)/e1)), sqrt(.Machine$double.eps))
+  exact <- ExGEL1(z, xseq, ct = ct, exgel.control = list(xlim = c(-1, 8)))  # No extrapolation
+  fit <- ExGEL1(z, xseq, ct = ct, exgel.control = list(xlim = c(2.5, 5.5)))
+  inside <- xseq >= 2.5 & xseq <= 5.5
+  expect_identical(fit[inside], exact[inside])
+  expect_true(all(is.finite(fit)) && all(fit[!inside] > exact[!inside]))
+  for (side in c("left", "right")) {
+    abc <- attr(fit, paste0("parabola.", side))
+    tail <- if (side == "left") xseq < 2.5 else xseq > 5.5
+    expect_equal(as.numeric(fit[tail]), abc[1] * xseq[tail]^2 + abc[2] * xseq[tail] + abc[3])
+    expect_equal(getParabola3(xseq[tail][1:3], fit[tail][1:3]), abc)
+  }
+  # The scalar and vector solvers give the same continuation; a cut level fixes the splice points.
+  expect_equal(ExGEL1(z, xseq, ct = ct, type = "EL0"), ExGEL1(z, xseq, ct = ct, type = "EL1"), tolerance = 1e-8)
+  searched <- ExGEL1(z, xseq, ct = ct, exgel.control = list(fmax = qchisq(0.999, 1)))
+  xlim <- attr(searched, "xlim")
+  expect_equal(-2 * ExGEL1(z, xlim, ct = ct, exgel.control = list(xlim = c(-1, 8))), rep(qchisq(0.999, 1), 2), ignore_attr = TRUE)
+  expect_identical(searched[xseq > xlim[1] & xseq < xlim[2]], exact[xseq > xlim[1] & xseq < xlim[2]])
 })
 
-test_that("Errors are caught in ExGEL1", {
-  set.seed(1)
-  X <- matrix(rnorm(15), ncol = 3)
-  expect_error(ExGEL1(X, exgel.control = list(xlim = c(-1, 1))), "only xlim='auto'")
-  expect_error(ExGEL1(X, mu = matrix(0, ncol = 1)), "mu must have d")
-  expect_lt(ExGEL1(X, mu = matrix(0, ncol = 3)), 0)
-  Xbar <- colMeans(X)
-  expect_equal(ExGEL1(X, mu = Xbar), 0, tolerance = 1e-12)  # Actually should be around MachEps
-})
 
-test_that("The cut-off size depends on the sample size in 1D ExGEL", {
-  expect_identical(attr(ExGEL1(1:2, 0), "xlim"), c(1.05, 1.95))
-  expect_identical(attr(ExGEL1(1:3, 0), "xlim"), c(1.1, 2.9))
-  expect_identical(attr(ExGEL1(c(1:3, 5), 0), "xlim"), c(1.15, 4.85))
-  expect_identical(attr(ExGEL1(1:5, 0), "xlim"), c(1.1, 4.9))
-  expect_identical(attr(ExGEL1(1:7, 0), "xlim"), c(1.5, 6.5))
-  expect_identical(attr(ExGEL1(1:10, 0), "xlim"), c(2L, 9L))
+test_that("the parabola helpers reject degenerate abscissae", {
+  expect_equal(getParabola(3, 23, 15, 4), c(2, 3, -4), tolerance = 1e-12)
+  expect_identical(getParabola(NA, 1, 1, 1), rep(NA_real_, 3))
+  expect_identical(getParabola3(c(-1, 0, NA), 1:3), rep(NA_real_, 3))
+  expect_error(getParabola3(1:2, 1:2), "length 3")
+  expect_error(getParabola3(c(0, 0, 1), 1:3), "must be distinct")
+  expect_warning(getParabola3(c(0, 1e-9, 2e-9), c(0, 1, 3)), "Poor quality")
 })
-

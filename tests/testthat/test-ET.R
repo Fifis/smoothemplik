@@ -151,7 +151,8 @@ test_that("ET handles unsuccessful convergence and singular covariance matrices"
   # Redundant moment restriction: probabilities are still identified
   p <- c(1-mu, 1+mu)/2
   lam <- log(5)/2
-  a <- suppressWarnings(ET(cbind(z, 0), mu = c(mu, 0), ct = ct, lambda.init = c(lam, 0), return.weights = TRUE, deriv = TRUE))
+  expect_warning(capture.output(a <- ET(cbind(z, 0), mu = c(mu, 0), ct = ct, lambda.init = c(lam, 0), return.weights = TRUE,
+                                        deriv = TRUE, newton.control = list(verbose = TRUE))), "second directional derivative")
 
   expect_equal(a[c("exitcode", "logelr", "wts", "deriv")],
     list(exitcode = 0L, logelr = -sum(ct)*sum(p*log(p/(ct/sum(ct)))), wts = p, deriv = c(-sum(ct)*lam, NA_real_))
