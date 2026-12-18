@@ -1097,6 +1097,285 @@ QEL <- function(z, mu = NULL, ct = NULL, shift = NULL, lambda.init = NULL,
 }
 
 
+#' Extended empirical likelihood (EEL) for a mean
+#'
+#' Evaluate the empirical likelihood at the inverse image of a hypothesised
+#' mean under a similarity mapping centred at the sample mean. Use [GEL()]
+#' with `chull.fail = "extended"` to map the selected GEL criterion.
+#'
+#' @inheritParams EL
+#' @inheritParams EL1
+#' @param order `1L` for first-order EEL or `2L` for Bartlett-based EEL.
+#' @param expansion Positive multiplier of the count total in the denominator
+#'   of the composite expansion factor. The default is `2`. Figure 1 of
+#'   \insertCite{tsao2013empirical;textual}{smoothemplik} also uses `3` and `1`.
+#' @param bartlett Positive Bartlett correction constant for `order = 2L`.
+#'   By default, it is estimated with [bartlettFactor()]. The estimate uses
+#'   bias adjustment when the total processed count exceeds four. Fractional
+#'   frequency counts contribute their full value to this total.
+#' @param fixed.factor Optional constant expansion factor, at least one, for
+#'   the bounded-domain extension of \insertCite{tsao2013extending;textual}{smoothemplik}.
+#'   It replaces the composite mapping.
+#' @param deriv Logical. Return the first two derivatives of the extended log ratio.
+#'   With [EL0()] these are with respect to the scalar target. With
+#'   [EL1()] they are along the outward unit ray. At the multivariate
+#'   centre, only the first derivative is reported.
+#'
+#' @details
+#' Write \eqn{m} for the count-weighted centre and \eqn{N=\sum_i ct_i}. The
+#' original deviance is \eqn{\ell(u)=-2\log R(u)}. The composite mapping sends
+#' \eqn{u} to \eqn{m+\gamma\{\ell(u)\}(u-m)}. For `order = 1L`, the
+#' factor is \eqn{\gamma(\ell)=1+\ell/(kN)}, where \eqn{k} is `expansion`.
+#' For `order = 2L`, it is \eqn{1+b\ell^{N^{-1/2}}/(kN)}. The
+#' Bartlett-calibrated choice is \eqn{k=2}. With `fixed.factor`, the
+#' factor is constant and the image of the original domain is bounded.
+#'
+#' For the composite mapping, the inverse image has the form
+#' \eqn{u=m+t(\mu-m)}, where \eqn{t\gamma\{\ell(u)\}=1} and \eqn{0<t\le1}.
+#' The positive-count observations must affinely span the moment space.
+#' This interface covers mean restrictions \eqn{z_i-\mu}. For general
+#' estimating equations, \insertCite{tsao2014extended;textual}{smoothemplik} map
+#' the parameter space around the maximum empirical likelihood estimate.
+#' Non-integer counts use the same weighted criterion and expansion. The
+#' papers' coverage results concern ordinary empirical likelihood.
+#'
+#' When [GEL()] or [SGEL()] uses `chull.fail = "extended"`, the deviance is
+#' minus twice the log ratio returned by the selected estimator. The default
+#' composite map can cover the whole affine moment space when this deviance
+#' diverges at the hull. This holds for EL and for Cressie--Read powers below
+#' `-1`. The finite boundary deviances of ET, HD, and the remaining
+#' probability-based CR powers give a bounded image. Euclidean and quartic
+#' empirical likelihood already have a criterion on the full affine moment
+#' space, so the extension is unavailable for either. The Bartlett calibration
+#' applies to EL. The mapping uses the unshifted criterion and, for EL, the
+#' ordinary logarithm.
+#'
+#' The inverse search checks the mass and moment constraints of the fitted
+#' probabilities. In finite precision, an extreme target can have an inverse
+#' image indistinguishable from the hull boundary. If the forward mapping
+#' cannot be verified numerically, the fit has exit code `4L`.
+#'
+#' @return A fit list with `logelr` on the package's log-ratio scale,
+#'   the original EL multiplier `lam` and optional probabilities
+#'   `wts` at `preimage`, the applied `expansion` factor, and
+#'   solver diagnostics. The probabilities sum to one and their weighted
+#'   mean of `z` is the inverse image.
+#' @references
+#' \insertAllCited{}
+#' @seealso [EL()], [GEL()], [bartlettFactor()]
+#' @export
+#' @examples
+#' # Eleven observations read from Figure 1 of Tsao and Wu (2013).
+#' z <- cbind(c(1, 3, 3, 4, 4, 6, 6, 6, 7, 8, 10),
+#'            c(3, 3, 7, 1, 5, 4, 6, 9, 3, 6, 7))
+#' centre <- colMeans(z)
+#' target <- c(2, 8)
+#' diff(target) > max(z[, 2L] - z[, 1L]) # The target is outside the convex hull.
+#' EEL(z, mu = target, return.weights = TRUE)
+#'
+#' # Reproduce the four panels' 95% contours on a common plot.
+#' level <- qchisq(0.95, df = 2)
+#' angle <- seq(0, 2 * pi, length.out = 41L)
+#' contour <- t(vapply(angle, function(a) {
+#'   direction <- c(cos(a), sin(a))
+#'   objective <- function(r) {
+#'     value <- -2 * EL1(z, mu = centre + r * direction)$logelr
+#'     if (is.finite(value)) value - level else level
+#'   }
+#'   radius <- brentZero(objective, c(0, 10), f_lower = -level)$root
+#'   radius * direction
+#' }, numeric(2L)))
+#' plot(z, xlim = c(0, 11), ylim = c(0, 11), asp = 1, xlab = "Mean 1", ylab = "Mean 2")
+#' points(rbind(centre), pch = 8)
+#' factors <- c(1, 1 + level / (c(3, 2, 1) * nrow(z)))
+#' for (i in seq_along(factors)) lines(sweep(factors[i] * contour, 2L, centre, "+"), col = i)
+#' legend("topleft", c("EL", "3N", "2N", "N"), col = seq_along(factors), lty = 1, bty = "n")
+EEL <- function(z, mu = NULL, ct = NULL, return.weights = FALSE, deriv = FALSE,
+                type = c("EL", "EL1", "EL0"), order = 1L, expansion = 2, bartlett = NULL, fixed.factor = NULL,
+                verbose = FALSE, weight.control = list(), newton.control = list()) {
+  data <- gelData(z, mu, match.arg(type))
+  control <- eelControls(list(order = order, expansion = expansion, bartlett = bartlett, fixed.factor = fixed.factor))
+  weights <- gelSolverWeights(ct, nrow(data$z), verbose, weight.control)
+  backend <- if (data$type == "EL0") EL0 else EL1
+  settings <- newtonFitArguments(newton.control, verbose, uses.newton = data$type == "EL1")
+  evaluate <- function(z, mu, ct, deriv) {
+    do.call(backend, c(list(z = z, mu = mu, ct = ct, weight.control = gelPreparedCounts,
+                           return.weights = TRUE, deriv = deriv), settings))
+  }
+  fit <- eelFit(data$z, data$mu, weights$ct, evaluate, control, return.weights, deriv, verbose,
+                positive.weights = TRUE, scalar.deriv = data$type == "EL0", strict = TRUE)
+  attr(fit, "method") <- "EEL"
+  attr(fit, "total.count") <- sum(weights$ct)
+  fit
+}
+
+
+eelControls <- function(control) {
+  defaults <- list(order = 1L, expansion = 2, bartlett = NULL, fixed.factor = NULL)
+  keys <- names(control)
+  if (!is.list(control) || (length(control) && (is.null(keys) || anyNA(keys) || any(keys == "") || anyDuplicated(keys))))
+    stop("eel.control must be a named list with unique names.", call. = FALSE)
+  unknown <- setdiff(keys, names(defaults))
+  if (length(unknown)) stop("Unknown eel.control entries: ", paste(unknown, collapse = ", "), ".", call. = FALSE)
+  defaults[keys] <- control
+  order <- defaults$order
+  expansion <- defaults$expansion
+  bartlett <- defaults$bartlett
+  fixed.factor <- defaults$fixed.factor
+  if (!is.numeric(order) || is.complex(order) || length(order) != 1L || !order %in% c(1L, 2L))
+    stop("order must be 1 or 2.", call. = FALSE)
+  if (!is.numeric(expansion) || is.complex(expansion) || length(expansion) != 1L || !is.finite(expansion) || expansion <= 0)
+    stop("expansion must be a positive finite number.", call. = FALSE)
+  if (!is.null(bartlett)) {
+    if (order != 2L) stop("bartlett requires order = 2.", call. = FALSE)
+    if (!is.numeric(bartlett) || is.complex(bartlett) || length(bartlett) != 1L || !is.finite(bartlett) || bartlett <= 0)
+      stop("Second-order EEL requires a positive finite Bartlett correction constant.", call. = FALSE)
+  }
+  if (!is.null(fixed.factor) && (order != 1L || !is.numeric(fixed.factor) || is.complex(fixed.factor) ||
+                                 length(fixed.factor) != 1L || !is.finite(fixed.factor) || fixed.factor < 1))
+    stop("fixed.factor must be a finite number at least one, used with order = 1.", call. = FALSE)
+  defaults
+}
+
+
+eelFit <- function(z, mu, ct, evaluate, control, return.weights, deriv, verbose, positive.weights, scalar.deriv, strict = FALSE) {
+  # Use the same positive-count support for the mapping and the fit.
+  if (any(ct < 0)) stop("The similarity mapping requires non-negative counts.", call. = FALSE)
+  active <- which(ct > 0)
+  counts <- ct[active]
+  observations <- z[active, , drop = FALSE]
+  if (any(!is.finite(observations))) stop("The similarity mapping requires finite observations on the positive-count support.", call. = FALSE)
+
+  failed <- function(message) {
+    fit <- momentBoxFailure(nrow(z), ncol(z), rownames(z), return.weights, deriv, FALSE)
+    fit$exitcode <- 4L
+    fit$message <- message
+    fit$preimage <- rep(NA_real_, ncol(z))
+    fit$expansion <- NA_real_
+    if (verbose) warning(message, call. = FALSE)
+    fit
+  }
+  total <- sum(counts)
+  centre <- drop(crossprod(counts / total, observations))
+  centred <- sweep(observations, 2L, centre, "-")
+  ray <- mu - centre
+  if (any(!is.finite(centred)) || any(!is.finite(ray))) stop("The centred observations and target must be finite.", call. = FALSE)
+  magnitude <- apply(abs(centred), 2L, max)
+  if (nrow(observations) <= ncol(observations) || any(magnitude == 0) ||
+      qr(sweep(centred, 2L, magnitude, "/"), tol = 1e-12)$rank < ncol(observations)) {
+    message <- "The positive-count observations must affinely span the moment space."
+    if (strict) stop(message, call. = FALSE)
+    return(failed(message))
+  }
+  at.centre <- all(abs(ray) <= 8 * .Machine$double.eps * magnitude)
+  if (at.centre) ray[] <- 0
+
+  # Cache the sample-dependent terms in the expansion factor.
+  power <- 1
+  bartlett <- control$bartlett
+  if (control$order == 2L) {
+    if (is.null(bartlett)) {
+      bartlett <- bartlettFactor(centred, weights = counts, centre = FALSE, bias.adj = total > 4)
+      if (!is.finite(bartlett) || bartlett <= 0) {
+        message <- "Second-order EEL requires a positive finite Bartlett correction constant."
+        if (strict) stop(message, call. = FALSE)
+        return(failed(message))
+      }
+    }
+    power <- total^(-0.5)
+  }
+  increment <- if (control$order == 1L) {
+    function(score) (max(0, -score) / total) * (2 / control$expansion)
+  } else {
+    function(score) ((bartlett / control$expansion) / total) * (2 * max(0, -score))^power
+  }
+  growth <- function(score) 1 + increment(score)
+
+  # Centre once, then evaluate the selected criterion along the ray.
+  profile <- function(t, final = FALSE) {
+    target <- t * ray
+    fit <- evaluate(centred, target, counts, final && deriv)
+    # A small dual gradient alone can occur outside the hull when the
+    # unnormalised probabilities all tend to zero.
+    if (is.finite(fit$logelr)) {
+      probabilities <- fit$wts
+      valid <- length(probabilities) == nrow(centred) && all(is.finite(probabilities)) &&
+        all(if (positive.weights) probabilities > 0 else probabilities >= 0) &&
+        abs(sum(probabilities) - 1) <= 1e-7 &&
+        isTRUE(all(abs(drop(crossprod(probabilities, centred)) - target) / magnitude <= 1e-7))
+      if (!valid) {
+        fit$logelr <- -Inf
+        fit$exitcode <- 4L
+        fit$message <- "The fitted weights did not satisfy the mass and moment constraints."
+        if (final) {
+          fit$lam <- rep(NA_real_, ncol(centred))
+          if (deriv) fit$deriv <- rep(NA_real_, 2L)
+          if (verbose) warning(fit$message, call. = FALSE)
+        }
+      }
+    }
+    fit
+  }
+  fixed.factor <- control$fixed.factor
+  if (!is.null(fixed.factor)) {
+    fraction <- 1 / fixed.factor
+  } else if (at.centre) {
+    fraction <- 1
+  } else {
+    # Put infeasible trials on the upper side of the bracket. For a finite
+    # boundary deviance this can create a jump, so verify the forward map below.
+    objective <- function(t) {
+      score <- profile(t)$logelr
+      if (is.finite(score)) t - 1 / growth(score) else t
+    }
+    root <- brentZero(objective, c(0, 1), f_lower = -1, extendInt = "no",
+                      tol = 8 * .Machine$double.eps, maxiter = 100L, trace = 2L * verbose)
+    if (root$exitcode != 0L) return(failed("The inverse likelihood root search did not converge."))
+    fraction <- root$root
+  }
+
+  fit <- profile(fraction, final = TRUE)
+  factor <- if (is.null(fixed.factor)) growth(fit$logelr) else fixed.factor
+  # Verify the forward map at the returned fit. An inner solver failure can
+  # resemble a hull boundary to the inverse search.
+  if (is.null(fixed.factor) && (!is.finite(fit$logelr) || !is.finite(factor) || abs(fraction * factor - 1) > 1e-7)) {
+    return(failed("Could not verify the inverse likelihood mapping."))
+  }
+  fit$preimage <- centre + fraction * ray
+  fit$expansion <- factor
+  if (return.weights && !is.null(fit$wts)) {
+    probabilities <- stats::setNames(numeric(nrow(z)), rownames(z))
+    if (is.finite(fit$logelr)) probabilities[active] <- fit$wts
+    fit["wts"] <- list(probabilities)
+  } else {
+    fit["wts"] <- list(NULL)
+  }
+
+  # Differentiate the inverse map in the original coordinates of the ray.
+  if (deriv && is.finite(fit$logelr)) {
+    deviance <- max(0, -2 * fit$logelr)
+    if (at.centre) {
+      curvature <- if (ncol(centred) == 1L) -total / sum((counts / total) * centred[, 1L]^2) else NA_real_
+      fit$deriv <- c(0, curvature / factor^2)
+    } else if (!is.null(fixed.factor)) {
+      fit$deriv <- fit$deriv / factor^c(1L, 2L)
+    } else if (deviance > 0 && length(fit$deriv) == 2L && is.finite(fit$deriv[1L])) {
+      radius <- norm(as.matrix(fraction * ray), "F")
+      direction <- if (scalar.deriv) sign(ray[1L]) else 1
+      slope <- direction * fit$deriv[1L]
+      curvature <- fit$deriv[2L]
+      factor.slope <- -2 * power * (increment(fit$logelr) / deviance) * slope
+      factor.curvature <- -2 * power * (increment(fit$logelr) / deviance) *
+        (curvature - 2 * (power - 1) * (slope / deviance) * slope)
+      map.slope <- factor + radius * factor.slope
+      map.curvature <- 2 * factor.slope + radius * factor.curvature
+      fit$deriv <- c(direction * slope / map.slope, (curvature - slope / map.slope * map.curvature) / map.slope^2)
+    }
+  }
+  fit
+}
+
+
 
 #' Weighted empirical Cressie--Read likelihood
 #'
@@ -1274,8 +1553,8 @@ EL <- function(z, ct = NULL, mu = NULL, shift = NULL,
 
 #' Generalised empirical likelihood
 #'
-#' Selects a mean estimator from the GEL family and optionally extrapolates
-#' the score or augments the sample to address a convex-hull failure.
+#' Selects a mean estimator from the GEL family and can extend the domain,
+#' extrapolate the score, or augment the sample to address a convex-hull failure.
 #'
 #' @inheritParams EL1
 #' @param type Estimator. The default `"EL"` chooses [EL0()] for a scalar moment
@@ -1283,7 +1562,9 @@ EL <- function(z, ct = NULL, mu = NULL, shift = NULL,
 #'   `"EuL"`, `"ET"`, `"HD"`, `"CR"`, and `"QEL"`.
 #' @param chull.fail Convex-hull treatment. `"none"` uses the original
 #'   score. `"taylor"` and `"wald"` continue it with
-#'   [ExGEL1()] and [ExGEL2()], respectively.
+#'   [ExGEL1()] and [ExGEL2()], respectively. `"extended"` maps the target
+#'   towards the weighted mean and fits the selected estimator at the inverse
+#'   image, using the similarity mapping of [EEL()].
 #'   `"adjusted"` adds one point following
 #'   \insertCite{chen2008adjusted}{smoothemplik}. `"adjusted2"` adds one
 #'   point for a scalar moment or two for vector moments following
@@ -1292,6 +1573,8 @@ EL <- function(z, ct = NULL, mu = NULL, shift = NULL,
 #'   the target differs from the weighted sample mean.
 #' @param exgel.control Splice controls passed to [ExGEL1()]
 #'   or [ExGEL2()] when extrapolation is selected.
+#' @param eel.control Named controls for `chull.fail = "extended"`.
+#'   See `order`, `expansion`, `bartlett`, and `fixed.factor` in [EEL()].
 #' @param verbose Logical. Report weight processing and set the default solver verbosity.
 #' @param newton.control Newton settings described in [EL1()]. An explicit
 #'   `newton.control$verbose` overrides `verbose` for the selected solver.
@@ -1302,8 +1585,8 @@ EL <- function(z, ct = NULL, mu = NULL, shift = NULL,
 #'   percentile is zero, use the smallest non-zero absolute value, or one for
 #'   an identically zero column. Use `FALSE` to bypass this scaling.
 #' @param ... Named arguments passed to the selected estimator.
-#'   For `type = "CR"`, supply the power as `gamma`. With extrapolation,
-#'   `gamma` also accepts `"EL"`, `"ET"`, and `"HD"` as aliases for their usual powers.
+#'   For `type = "CR"`, supply the power as `gamma`. With extrapolation or
+#'   similarity mapping, `gamma` also accepts `"EL"`, `"ET"`, and `"HD"` as aliases for their usual powers.
 #' @details
 #' Euclidean likelihood, including `type = "CR", gamma = 1`, does
 #' not accept convex-hull adjustments or extrapolation because they are unnecessary.
@@ -1327,10 +1610,15 @@ EL <- function(z, ct = NULL, mu = NULL, shift = NULL,
 #'   scale the score. With Taylor or Wald extrapolation, the result gives
 #'   the continued score in `logelr`; fitted probabilities, multipliers,
 #'   and optimiser diagnostics are unavailable for this mode.
+#'   With `"extended"`, `preimage` gives the fitted mean in the original
+#'   coordinates and `expansion` gives the applied factor. Returned weights
+#'   and multipliers correspond to the inverse image. A failed composite
+#'   inversion returns `logelr = -Inf` and `exitcode = 4L`.
 #' @references
 #' \insertAllCited{}
-#' @seealso [EL()], [CR()], [ExGEL1()], [ExGEL2()]
+#' @seealso [EL()], [CR()], [EEL()], [ExGEL1()], [ExGEL2()]
 #' @examples
+#' GEL(1:9, mu = 12, chull.fail = "extended")
 #' GEL(1:9, mu = 12, chull.fail = "adjusted")
 #' GEL(1:9, mu = 12, type = "HD", chull.fail = "balanced")
 #' GEL(1:9, mu = 4, type = "CR", gamma = 0.5)
@@ -1338,14 +1626,14 @@ EL <- function(z, ct = NULL, mu = NULL, shift = NULL,
 #'     exgel.control = list(xlim = c(2, 8)))
 #' @export
 GEL <- function(z, ct = NULL, mu = NULL, shift = NULL, type = c("EL", "EL1", "EL0", "EuL", "ET", "HD", "CR", "QEL"),
-                chull.fail = c("none", "taylor", "wald", "adjusted", "adjusted2", "balanced"),
+                chull.fail = c("none", "taylor", "wald", "adjusted", "adjusted2", "balanced", "extended"),
                 return.weights = FALSE, verbose = FALSE, ..., weight.control = list(), exgel.control = list(), scale = TRUE,
-                newton.control = list()) {
+                newton.control = list(), eel.control = list()) {
   type <- match.arg(type)
   chull.fail <- match.arg(chull.fail)
   args <- gelArguments(list(...))
   gamma <- if ("gamma" %in% names(args)) args[["gamma"]] else -1
-  options <- gelOptions(type, chull.fail, scale, gamma)
+  options <- gelOptions(type, chull.fail, scale, gamma, eel.control)
   if (type == "CR") args$gamma <- NULL
   gelFit(z, ct, mu, options, args, shift, return.weights, verbose, weight.control, exgel.control, newton.control = newton.control)
 }
@@ -1359,6 +1647,7 @@ gelFit <- function(z, ct, mu, options, args = list(), shift = NULL, return.weigh
   gamma <- options$gamma
   euclidean <- options$euclidean
   extrapolate <- options$extrapolate
+  extended <- !is.null(options$eel.control)
 
   # EuL prepares the data, count weights, and variance weights together so
   # the counts are processed on the variance support.
@@ -1434,6 +1723,9 @@ gelFit <- function(z, ct, mu, options, args = list(), shift = NULL, return.weigh
     weight.control <- gelPreparedCounts
   }
 
+  # The map is anchored at the minimum of the unshifted criterion.
+  if (extended && !is.null(shift) && (any(!is.finite(shift)) || any(shift != 0)))
+    stop("Non-zero shift is unavailable with the similarity mapping.", call. = FALSE)
   # A zero shift is equivalent to leaving it out for the solvers without a shift.
   if (!is.null(shift)) {
     has.shift <- type %in% c("EL0", "EL1", "EuL", "QEL") || (type == "CR" && gamma %in% c(-1, 1))
@@ -1486,6 +1778,7 @@ gelFit <- function(z, ct, mu, options, args = list(), shift = NULL, return.weigh
     }
     if (extrapolate && length(scales) == 1L && is.list(exgel.control) && is.numeric(exgel.control$xlim))
       exgel.control$xlim <- (exgel.control$xlim - mu) / scales
+    if (extended) original.mu <- mu
     z[active, ] <- sweep(centred, 2L, scales, "/")
     mu <- numeric(ncol(z))
   }
@@ -1513,8 +1806,25 @@ gelFit <- function(z, ct, mu, options, args = list(), shift = NULL, return.weigh
       backend <- switch(type, EL0 = EL0, EL1 = EL1, ET = ET, HD = HD, CR = CR, QEL = QEL)
       if (type == "CR") args <- c(args, list(gamma = gamma, .cr.checked = gelPreparedCounts))
       settings <- newtonFitArguments(newton.control, verbose, uses.newton = type != "EL0")
-      res <- do.call(backend, c(list(z = z, ct = ct, mu = mu, return.weights = fit.weights,
-                                    weight.control = weight.control), settings, args))
+      if (extended) {
+        # The map reuses the ordinary backend at each candidate inverse image.
+        el <- type %in% c("EL0", "EL1") || (type == "CR" && gamma == -1)
+        log.order <- if (el) args$log.control$order
+        if (isTRUE(is.finite(log.order)) && log.order != 0)
+          stop("The similarity mapping requires the ordinary EL logarithm.", call. = FALSE)
+        deriv <- isTRUE(args$deriv)
+        args$deriv <- NULL
+        evaluate <- function(z, mu, ct, deriv) {
+          do.call(backend, c(list(z = z, ct = ct, mu = mu, return.weights = TRUE,
+                                 weight.control = weight.control, deriv = deriv), settings, args))
+        }
+        positive.weights <- el || type == "HD" || (type == "CR" && gamma < 0)
+        scalar.deriv <- type == "EL0" || (type == "CR" && gamma == -1 && ncol(z) == 1L)
+        res <- eelFit(z, mu, ct, evaluate, options$eel.control, fit.weights, deriv, verbose, positive.weights, scalar.deriv)
+      } else {
+        res <- do.call(backend, c(list(z = z, ct = ct, mu = mu, return.weights = fit.weights,
+                                     weight.control = weight.control), settings, args))
+      }
     }
     if (restore.units) {
       # Restore the multiplier and the scalar solver diagnostics to data units.
@@ -1536,7 +1846,9 @@ gelFit <- function(z, ct, mu, options, args = list(), shift = NULL, return.weigh
       diagnostic <- if (is.null(res$gradnorm)) res$f.root else res$gradnorm
       if ((!scalar || quartic) && !is.null(diagnostic) && is.finite(diagnostic)) {
         probabilities <- res$wts[active]
-        residual <- crossprod(z[active, , drop = FALSE], probabilities) * scales
+        fitted.moments <- z[active, , drop = FALSE]
+        if (extended) fitted.moments <- sweep(fitted.moments, 2L, res$preimage, "-")
+        residual <- crossprod(fitted.moments, probabilities) * scales
         if (is.null(res$gradnorm)) {
           res$f.root <- max(abs(residual))
         } else {
@@ -1560,6 +1872,7 @@ gelFit <- function(z, ct, mu, options, args = list(), shift = NULL, return.weigh
       if (need.weights && !return.weights) res["wts"] <- list(NULL)
     }
   }
+  if (scale && extended) res$preimage <- original.mu + scales * res$preimage
   if (!is.null(points)) {
     attr(res, "point1") <- drop(points[1L, ])
     if (nrow(points) == 2L) attr(res, "point2") <- drop(points[2L, ])
@@ -1600,12 +1913,16 @@ validateCRGamma <- function(gamma, extrapolate = FALSE) {
   gamma
 }
 
-gelOptions <- function(type, chull.fail, scale, gamma) {
+gelOptions <- function(type, chull.fail, scale, gamma, eel.control = list()) {
   if (!is.logical(scale) || length(scale) != 1L || is.na(scale)) stop("scale must be TRUE or FALSE.")
   extrapolate <- chull.fail %in% c("taylor", "wald")
-  gamma <- if (type == "CR") validateCRGamma(gamma, extrapolate) else NULL
+  extended <- chull.fail == "extended"
+  gamma <- if (type == "CR") validateCRGamma(gamma, extrapolate || extended) else NULL
   euclidean <- type == "EuL" || (type == "CR" && gamma == 1)
   if (euclidean && chull.fail != "none")
     stop("Convex-hull adjustments are unavailable for Euclidean likelihood.", call. = FALSE)
-  list(type = type, chull.fail = chull.fail, scale = scale, gamma = gamma, euclidean = euclidean, extrapolate = extrapolate)
+  if (extended && type == "QEL")
+    stop("Similarity mapping is unavailable for quartic empirical likelihood (QEL).", call. = FALSE)
+  list(type = type, chull.fail = chull.fail, scale = scale, gamma = gamma, euclidean = euclidean, extrapolate = extrapolate,
+       eel.control = if (extended) eelControls(eel.control))
 }

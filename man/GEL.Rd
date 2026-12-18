@@ -10,14 +10,16 @@ GEL(
   mu = NULL,
   shift = NULL,
   type = c("EL", "EL1", "EL0", "EuL", "ET", "HD", "CR", "QEL"),
-  chull.fail = c("none", "taylor", "wald", "adjusted", "adjusted2", "balanced"),
+  chull.fail = c("none", "taylor", "wald", "adjusted", "adjusted2", "balanced",
+    "extended"),
   return.weights = FALSE,
   verbose = FALSE,
   ...,
   weight.control = list(),
   exgel.control = list(),
   scale = TRUE,
-  newton.control = list()
+  newton.control = list(),
+  eel.control = list()
 )
 }
 \arguments{
@@ -36,7 +38,9 @@ and \code{\link[=EL1]{EL1()}} for vector moments. The other choices are \code{"E
 
 \item{chull.fail}{Convex-hull treatment. \code{"none"} uses the original
 score. \code{"taylor"} and \code{"wald"} continue it with
-\code{\link[=ExGEL1]{ExGEL1()}} and \code{\link[=ExGEL2]{ExGEL2()}}, respectively.
+\code{\link[=ExGEL1]{ExGEL1()}} and \code{\link[=ExGEL2]{ExGEL2()}}, respectively. \code{"extended"} maps the target
+towards the weighted mean and fits the selected estimator at the inverse
+image, using the similarity mapping of \code{\link[=EEL]{EEL()}}.
 \code{"adjusted"} adds one point following
 \insertCite{chen2008adjusted}{smoothemplik}. \code{"adjusted2"} adds one
 point for a scalar moment or two for vector moments following
@@ -50,8 +54,8 @@ Default is memory-saving (\code{FALSE}).}
 \item{verbose}{Logical. Report weight processing and set the default solver verbosity.}
 
 \item{...}{Named arguments passed to the selected estimator.
-For \code{type = "CR"}, supply the power as \code{gamma}. With extrapolation,
-\code{gamma} also accepts \code{"EL"}, \code{"ET"}, and \code{"HD"} as aliases for their usual powers.}
+For \code{type = "CR"}, supply the power as \code{gamma}. With extrapolation or
+similarity mapping, \code{gamma} also accepts \code{"EL"}, \code{"ET"}, and \code{"HD"} as aliases for their usual powers.}
 
 \item{weight.control}{List of arguments passed to \code{\link[=processWeights]{processWeights()}}.}
 
@@ -67,6 +71,9 @@ an identically zero column. Use \code{FALSE} to bypass this scaling.}
 \item{newton.control}{Newton settings described in \code{\link[=EL1]{EL1()}}. An explicit
 \code{newton.control$verbose} overrides \code{verbose} for the selected solver.
 The Brent and Euclidean solvers accept only \code{verbose} in this list.}
+
+\item{eel.control}{Named controls for \code{chull.fail = "extended"}.
+See \code{order}, \code{expansion}, \code{bartlett}, and \code{fixed.factor} in \code{\link[=EEL]{EEL()}}.}
 }
 \value{
 The selected estimator's result, with its name in the \code{"method"}
@@ -76,10 +83,14 @@ The \code{"total.count"} attribute records the processed count used to
 scale the score. With Taylor or Wald extrapolation, the result gives
 the continued score in \code{logelr}; fitted probabilities, multipliers,
 and optimiser diagnostics are unavailable for this mode.
+With \code{"extended"}, \code{preimage} gives the fitted mean in the original
+coordinates and \code{expansion} gives the applied factor. Returned weights
+and multipliers correspond to the inverse image. A failed composite
+inversion returns \code{logelr = -Inf} and \code{exitcode = 4L}.
 }
 \description{
-Selects a mean estimator from the GEL family and optionally extrapolates
-the score or augments the sample to address a convex-hull failure.
+Selects a mean estimator from the GEL family and can extend the domain,
+extrapolate the score, or augment the sample to address a convex-hull failure.
 }
 \details{
 Euclidean likelihood, including \verb{type = "CR", gamma = 1}, does
@@ -99,6 +110,7 @@ Multipliers, derivatives, diagnostics, and splice limits use the original
 units at the interface. Optimiser tolerances apply in the solver's coordinates.
 }
 \examples{
+GEL(1:9, mu = 12, chull.fail = "extended")
 GEL(1:9, mu = 12, chull.fail = "adjusted")
 GEL(1:9, mu = 12, type = "HD", chull.fail = "balanced")
 GEL(1:9, mu = 4, type = "CR", gamma = 0.5)
@@ -109,5 +121,5 @@ GEL(1:9, mu = 12, type = "CR", gamma = 0.5, chull.fail = "taylor",
 \insertAllCited{}
 }
 \seealso{
-\code{\link[=EL]{EL()}}, \code{\link[=CR]{CR()}}, \code{\link[=ExGEL1]{ExGEL1()}}, \code{\link[=ExGEL2]{ExGEL2()}}
+\code{\link[=EL]{EL()}}, \code{\link[=CR]{CR()}}, \code{\link[=EEL]{EEL()}}, \code{\link[=ExGEL1]{ExGEL1()}}, \code{\link[=ExGEL2]{ExGEL2()}}
 }

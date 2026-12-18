@@ -13,7 +13,7 @@
 #'   for convex hull failure. Use `"ET"`, `"HD"`, or `"CR"` for
 #'   exponential tilting, Hellinger distance, or general Cressie--Read likelihood.
 #' @param gamma Power passed to [CR()] when `type = "CR"`.
-#'   With extrapolation, `"EL"`, `"ET"`, and `"HD"` also stand for
+#'   With extrapolation or similarity mapping, `"EL"`, `"ET"`, and `"HD"` also stand for
 #'   their powers. For other types, an explicitly supplied `gamma` is passed to the moment function.
 #' @param criterion Score to aggregate for `type = "CR"`. The default
 #'   `"discrepancy"` uses the exact local Cressie--Read discrepancy.
@@ -22,8 +22,10 @@
 #' @param sel.weights Either a matrix with valid kernel smoothing weights with rows adding up to 1,
 #'   or a function that computes the kernel weights based on the `data` argument passed to `...`.
 #' @param weight.control Passed to [GEL()].
-#' @param chull.fail Passed to [GEL()].
+#' @param chull.fail Passed to [GEL()]. For `"extended"`, the similarity
+#'   mapping acts on the local moment means for each kernel row.
 #' @param exgel.control Splice controls passed to [GEL()] for Taylor or Wald extrapolation.
+#' @param eel.control Similarity mapping controls passed to [GEL()] for `chull.fail = "extended"`.
 #' @param newton.control Newton settings passed to [GEL()] for each local fit.
 #' @param scale Logical. Apply [GEL()]'s moment scaling separately to each local fit.
 #'   If `rho` also takes an argument named `scale`, supply it through the moment function itself.
@@ -65,6 +67,11 @@
 #' row scores are summed. In this mode, fitted probabilities and optimiser
 #' diagnostics are unavailable.
 #'
+#' With `"extended"`, each row's exact discrepancy determines its own
+#' inverse image. Fitted probabilities and multipliers correspond to that
+#' inverse image. For `criterion = "gel"`, the fitted discrepancy is
+#' converted to the local GEL score before summing the rows. If a local
+#' inverse cannot be verified, its score is replaced with `bad.value`.
 #'
 #' @return The sum of the local criterion values, with diagnostic attributes if requested.
 #'
@@ -153,7 +160,7 @@
 #' }
 SGEL <- function(rho, theta, data, sel.weights = NULL,
                  type = c("EL", "EL0", "EL1", "EuL", "ET", "HD", "CR", "QEL"),
-                 chull.fail = c("none", "taylor", "wald", "adjusted", "adjusted2", "balanced"),
+                 chull.fail = c("none", "taylor", "wald", "adjusted", "adjusted2", "balanced", "extended"),
                  kernel.args = list(bw = NULL, kernel = "epanechnikov", order = 2, PIT = TRUE, sparse = TRUE),
                  weight.control = list(renormalise = TRUE, tolerance = 0, truncate.to = 0),
                  minus = FALSE,
@@ -161,11 +168,11 @@ SGEL <- function(rho, theta, data, sel.weights = NULL,
                  bad.value = -Inf,
                  attach.attributes = c("none", "all", "ELRs", "residuals", "lam", "nabla", "exitcode", "probabilities"),
                  ..., gamma = -1, criterion = c("discrepancy", "gel"), exgel.control = list(), scale = TRUE,
-                 newton.control = list()
+                 newton.control = list(), eel.control = list()
 ) {
   type       <- match.arg(type)
   chull.fail <- match.arg(chull.fail)
-  options <- gelOptions(type, chull.fail, scale, gamma)
+  options <- gelOptions(type, chull.fail, scale, gamma, eel.control)
   extrapolate <- options$extrapolate
   # Reserve the new controls for CR while preserving existing moment-function arguments.
   if (type == "CR") {

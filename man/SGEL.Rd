@@ -10,7 +10,8 @@ SGEL(
   data,
   sel.weights = NULL,
   type = c("EL", "EL0", "EL1", "EuL", "ET", "HD", "CR", "QEL"),
-  chull.fail = c("none", "taylor", "wald", "adjusted", "adjusted2", "balanced"),
+  chull.fail = c("none", "taylor", "wald", "adjusted", "adjusted2", "balanced",
+    "extended"),
   kernel.args = list(bw = NULL, kernel = "epanechnikov", order = 2, PIT = TRUE, sparse =
     TRUE),
   weight.control = list(renormalise = TRUE, tolerance = 0, truncate.to = 0),
@@ -27,7 +28,8 @@ SGEL(
   criterion = c("discrepancy", "gel"),
   exgel.control = list(),
   scale = TRUE,
-  newton.control = list()
+  newton.control = list(),
+  eel.control = list()
 )
 }
 \arguments{
@@ -48,7 +50,8 @@ it searches for the Lagrange multiplier directly and has nice fail-safe options
 for convex hull failure. Use \code{"ET"}, \code{"HD"}, or \code{"CR"} for
 exponential tilting, Hellinger distance, or general Cressie--Read likelihood.}
 
-\item{chull.fail}{Passed to \code{\link[=GEL]{GEL()}}.}
+\item{chull.fail}{Passed to \code{\link[=GEL]{GEL()}}. For \code{"extended"}, the similarity
+mapping acts on the local moment means for each kernel row.}
 
 \item{kernel.args}{A list of arguments passed to \code{kernelWeights()} if
 \code{sel.weights} is a function.}
@@ -84,7 +87,7 @@ otherwise, attaches certain attributes for diagnostics:
 \item{...}{Passed to \code{rho}.}
 
 \item{gamma}{Power passed to \code{\link[=CR]{CR()}} when \code{type = "CR"}.
-With extrapolation, \code{"EL"}, \code{"ET"}, and \code{"HD"} also stand for
+With extrapolation or similarity mapping, \code{"EL"}, \code{"ET"}, and \code{"HD"} also stand for
 their powers. For other types, an explicitly supplied \code{gamma} is passed to the moment function.}
 
 \item{criterion}{Score to aggregate for \code{type = "CR"}. The default
@@ -98,6 +101,8 @@ an explicitly supplied \code{criterion} is passed to the moment function.}
 If \code{rho} also takes an argument named \code{scale}, supply it through the moment function itself.}
 
 \item{newton.control}{Newton settings passed to \code{\link[=GEL]{GEL()}} for each local fit.}
+
+\item{eel.control}{Similarity mapping controls passed to \code{\link[=GEL]{GEL()}} for \code{chull.fail = "extended"}.}
 }
 \value{
 The sum of the local criterion values, with diagnostic attributes if requested.
@@ -119,6 +124,12 @@ by default or \eqn{-\sum_i N_iQ_i} with \code{criterion = "gel"}, where
 Taylor and Wald extrapolation continue the selected criterion before the
 row scores are summed. In this mode, fitted probabilities and optimiser
 diagnostics are unavailable.
+
+With \code{"extended"}, each row's exact discrepancy determines its own
+inverse image. Fitted probabilities and multipliers correspond to that
+inverse image. For \code{criterion = "gel"}, the fitted discrepancy is
+converted to the local GEL score before summing the rows. If a local
+inverse cannot be verified, its score is replaced with \code{bad.value}.
 }
 \examples{
 set.seed(1)

@@ -2,6 +2,7 @@
 
 export(CR)
 export(DCV)
+export(EEL)
 export(EL)
 export(EL0)
 export(EL1)
