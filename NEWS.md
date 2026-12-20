@@ -44,20 +44,25 @@ These bug fixes and features are scheduled for the upcoming releases.
 - DEV: Always try to minimise the number of unit tests whilst maximising coverage; try varying combinations of arguments at once
 - DEV: Check the release with `todor::todor_package()`, `lintr::lint_package()`, `R CMD check --as-cran`, and `goodpractice::gp()`
 
-# smoothemplik 0.1.0
+# smoothemplik 0.1.1 (2026-12-28)
+
+- Added verification of EL probabilities before reporting success to handle convex-hull violations.
+
+# smoothemplik 0.1.0 (2026-12-20)
 
 - Added the Exponential Tilting (ET) estimator
 - Added the Hellinger Distance  (HD) estimator
 - Added the Quartic Empirical Likelihood (QEL) estimator
 - Added the Exponential Tilting (ET) estimator
 - Added the Extented Empirical Likelihood (EEL) estimator
-- Added the Generaliesd Empirical Likelihood (GEL) estimator for arbitrary powers in the Cressie--Read discrepancy
+- Added the Generalised Empirical Likelihood (GEL) estimator for arbitrary powers in the Cressie--Read discrepancy
 - Implemented the Smoothed Generalised Empirical Likelihood (SGEL) for all methods and their arguments; now the key function of the package is `SGEL()`
 - Breaking change. Use `SGEL()` with the same arguments as the previous smoothed likelihood function. Empirical likelihood remains the default.
 - Rewrote the exponential bridge implementation in the Wald extrapolator (`ExGEL2()`) for better numerical stability
-- The columns of the centred moment funcitons are now re-scaled by the 0.95-quantile of their absolute value (or the next smallest non-zero absolute value) to improve the condition numbers and Hessians
+- The columns of the centred moment functions are now re-scaled by the 0.95-quantile of their absolute value
+  (or the next smallest non-zero absolute value) to improve the condition numbers and Hessians
 
-# smoothemplik 0.0.18
+# smoothemplik 0.0.18 (2026-09-20)
 
 - Fixed a failing test by relaxing a tolerance
 

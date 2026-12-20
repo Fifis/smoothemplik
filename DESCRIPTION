@@ -1,7 +1,7 @@
 Package: smoothemplik
 Type: Package
 Title: Smoothed Generalised Empirical Likelihood
-Version: 0.1.0
+Version: 0.1.1
 Authors@R: person(given=c("Andreï", "Victorovitch"), family="Kostyrka",
         role=c("aut", "cre"), email="andrei.kostyrka@gmail.com")
 Maintainer: Andreï Victorovitch Kostyrka <andrei.kostyrka@gmail.com>

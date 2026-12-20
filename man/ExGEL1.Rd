@@ -58,9 +58,13 @@ Extrapolated generalised empirical likelihood
 \code{\link[=ExGEL2]{ExGEL2()}} uses the Mahalanobis ray radius \eqn{s}, with Wald statistic \eqn{s^2}, and
 joins the exact log-ratio to the Wald tail by a tangent line or a convex exponential bridge.
 If the bridge cannot be verified, it uses the Taylor continuation at the same splice.
-When the requested level cannot be reached at a usable interior point on a ray, both
-functions select an interior splice with finite derivatives. This can occur for HD and ET
-because their discrepancies can remain finite at the boundary.
+At a fixed ordinary EL cut-off, both functions retain exact scores at or below
+the specified level. A target that needs continuation raises an error if no
+splice at that level can be verified numerically. An unverified univariate
+limit is recorded as \code{NA} in the \code{xlim} attribute when all requested scores
+on that side can be evaluated exactly.
+For HD and ET, whose discrepancies can remain finite at the boundary, an
+unreachable level can instead use an interior splice with finite derivatives.
 Count weights are processed once. Setting \code{weight.control$renormalise = TRUE}
 uses a unit total for both the exact score and its continuation.
 }

@@ -139,3 +139,42 @@ test_that("the extrapolators validate their data, targets, and controls", {
   expect_equal(ExGEL1(cbind(x, x^2), c(1, 30), exgel.control = list(p = NA, df = NA)),
                ExGEL1(cbind(x, x^2), c(1, 30), exgel.control = list(fmax = qchisq(0.999, 2))))
 })
+
+
+test_that("a high fixed EL cut-off does not move inside the requested agreement region", {
+  z <- c(-1, -1, 2)
+  target <- c(1.99, -0.5, 0, 1.3, 1.8)
+  exact <- vapply(target, function(mu) -2 * EL0(z, mu = mu)$logelr, numeric(1L))
+  square <- as.matrix(expand.grid(x = c(-1, 1), y = c(-1, 1)))
+  expect_gt(exact[1L], 15)
+  for (method in list(ExGEL1, ExGEL2)) {
+    fit <- -2 * method(z, target, exgel.control = list(fmax = 100))
+    expect_equal(as.numeric(fit), exact, tolerance = 1e-10)
+    expect_gt(fit[1L], 15)
+    high <- list(fmax = 1e6)
+    exact.only <- method(z, 1.99, exgel.control = high)
+    expect_equal(-2 * as.numeric(exact.only), exact[1L], tolerance = 1e-10)
+    expect_true(is.na(attr(exact.only, "xlim")[2L]))
+    expect_error(method(z, c(1.99, 2), exgel.control = high), "verify the requested EL cut-off")
+    expect_equal(method(square, c(0.625, 0.125), exgel.control = high), EL1(square, c(0.625, 0.125))$logelr)
+    expect_error(method(square, c(1.5, 0.125), exgel.control = high), "verify the requested EL cut-off")
+  }
+})
+
+
+test_that("both continuations use a verified EL cut and stay above its level in the tail", {
+  z <- c(-1, -1, 2)
+  cut <- -2 * EL0(z, mu = 1.3)$logelr
+  for (method in list(ExGEL1, ExGEL2)) {
+    fit <- method(z, c(1.99, 1.29, 1.3, 1.31, 2.5), exgel.control = list(fmax = cut))
+    expect_equal(attr(fit, "xlim")[2L], 1.3, tolerance = 1e-8)
+    expect_equal(as.numeric(fit[2:3]), vapply(c(1.29, 1.3), function(mu) EL0(z, mu = mu)$logelr, numeric(1L)),
+                 tolerance = 1e-10)
+    expect_true(all(-2 * fit[c(1, 4, 5)] > cut))
+
+    # A change of measurement units preserves the exact score and cut location.
+    transformed <- method(5 + 2^8*z, 5 + 2^8*c(1.99, 1.29, 1.3, 1.31, 2.5), exgel.control = list(fmax = cut))
+    expect_equal(as.numeric(transformed), as.numeric(fit), tolerance = 1e-8)
+    expect_equal((attr(transformed, "xlim")[2L] - 5) / 2^8, 1.3, tolerance = 1e-8)
+  }
+})

@@ -49,7 +49,7 @@ of log-ELR w.r.t. \code{mu} in the direction of the hypothesised value.}
 (positive even integer such that the Taylor approximation of this order to
 \eqn{\log x}{log(x)} is self-concordant; usually 4 or 2) and the
 lower (default \code{1/NROW(z)}) and upper (default \code{Inf}) bounds beyond which it should occur
-(all three are spassed to \code{\link[=logTaylor]{logTaylor()}}).}
+(all three are passed to \code{\link[=logTaylor]{logTaylor()}}). The default uses the ordinary logarithm.}
 
 \item{newton.control}{Named list of optional damped Newton settings.
 \itemize{
@@ -72,9 +72,12 @@ A list with the following values:
 \itemize{
 \item \code{logelr} Log of empirical likelihood ratio (equal to 0 if the hypothesised mean is equal to the sample mean)
 \item \code{lam} Vector of Lagrange multipliers
-\item \code{wts} Observation weights/probabilities (vector of length n)
+\item \code{wts} Observation weights or probabilities (vector of length n). On numerical
+failure the last trial weights may be returned for diagnosis.
 \item \code{deriv} Length-2 vector: directional first and second derivatives along the ray toward mu (if \code{deriv = TRUE})
-\item \code{exitcode} Integer termination code returned by the numerical optimiser. Zero = success.
+\item \code{exitcode} Integer termination code. Zero indicates success, 1 indicates an
+exhausted iteration budget, and 3 indicates an unverified numerical solution.
+Code 5 indicates certified infeasibility of strictly positive weights for ordinary EL.
 \item \code{iter} Number of iterations taken.
 \item \code{ndec} Newton decrement (see Boyd & Vandenberghe).
 \item \code{gradnorm} Norm of the gradient of log empirical likelihood.
@@ -89,10 +92,12 @@ in the context of local likelihoods, they can be kernel observation weights.
 Negative weights are not allowed. They could be useful in some applications, but they can destroy
 convexity or even boundedness. They also make the Newton step fail to be of least squares type.
 
-This function relies on the improved computational strategy for the empirical likelihood.
-The search of the lambda multipliers is carried out via a damped Newton method with guaranteed
-convergence owing to the fact that the log-likelihood is replaced by its Taylor approximation
-of any desired order (default: 4, the minimum value that ensures self-concordance).
+The multipliers are found by damped Newton iteration. For unshifted ordinary EL, a
+successful fit has positive probabilities at every observation with positive
+processed counts, total mass one, and zero centred moments within numerical
+tolerance. The mass and the moment residuals (scaled by their column magnitudes)
+must be within the square root of machine precision. A verified separating
+plane rules out a full-support fit on a proper hull face or in the exterior.
 
 Implementation note: the EL solver also guarantees a descent direction; if the Newton step is non-descent or non-finite,
 it falls back to steepest descent (negative gradient), which keeps the line search well-behaved.

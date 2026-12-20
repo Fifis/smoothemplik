@@ -343,7 +343,7 @@ EL0 <- function(z, mu = NULL, ct = NULL, shift = NULL, return.weights = FALSE,
 #' (positive even integer such that the Taylor approximation of this order to
 #'   \eqn{\log x}{log(x)} is self-concordant; usually 4 or 2) and the
 #'   lower (default `1/NROW(z)`) and upper (default `Inf`) bounds beyond which it should occur
-#'   (all three are spassed to [logTaylor()]).
+#'   (all three are passed to [logTaylor()]). The default uses the ordinary logarithm.
 #' @param deriv Logical: if `TRUE`, computes and returns the first two directional derivatives
 #'   of log-ELR w.r.t. `mu` in the direction of the hypothesised value.
 #' @param newton.control Named list of optional damped Newton settings.
@@ -365,10 +365,12 @@ EL0 <- function(z, mu = NULL, ct = NULL, shift = NULL, return.weights = FALSE,
 #' Negative weights are not allowed. They could be useful in some applications, but they can destroy
 #' convexity or even boundedness. They also make the Newton step fail to be of least squares type.
 #'
-#' This function relies on the improved computational strategy for the empirical likelihood.
-#' The search of the lambda multipliers is carried out via a damped Newton method with guaranteed
-#' convergence owing to the fact that the log-likelihood is replaced by its Taylor approximation
-#' of any desired order (default: 4, the minimum value that ensures self-concordance).
+#' The multipliers are found by damped Newton iteration. For unshifted ordinary EL, a
+#' successful fit has positive probabilities at every observation with positive
+#' processed counts, total mass one, and zero centred moments within numerical
+#' tolerance. The mass and the moment residuals (scaled by their column magnitudes)
+#' must be within the square root of machine precision. A verified separating
+#' plane rules out a full-support fit on a proper hull face or in the exterior.
 #'
 #' Implementation note: the EL solver also guarantees a descent direction; if the Newton step is non-descent or non-finite,
 #' it falls back to steepest descent (negative gradient), which keeps the line search well-behaved.
@@ -390,9 +392,12 @@ EL0 <- function(z, mu = NULL, ct = NULL, shift = NULL, return.weights = FALSE,
 #'
 #' - `logelr` Log of empirical likelihood ratio (equal to 0 if the hypothesised mean is equal to the sample mean)
 #' - `lam` Vector of Lagrange multipliers
-#' - `wts` Observation weights/probabilities (vector of length n)
+#' - `wts` Observation weights or probabilities (vector of length n). On numerical
+#'   failure the last trial weights may be returned for diagnosis.
 #' - `deriv` Length-2 vector: directional first and second derivatives along the ray toward mu (if `deriv = TRUE`)
-#' - `exitcode` Integer termination code returned by the numerical optimiser. Zero = success.
+#' - `exitcode` Integer termination code. Zero indicates success, 1 indicates an
+#'   exhausted iteration budget, and 3 indicates an unverified numerical solution.
+#'   Code 5 indicates certified infeasibility of strictly positive weights for ordinary EL.
 #' - `iter` Number of iterations taken.
 #' - `ndec` Newton decrement (see Boyd & Vandenberghe).
 #' - `gradnorm` Norm of the gradient of log empirical likelihood.
@@ -476,8 +481,8 @@ EL1 <- function(z, mu = NULL, ct = NULL, shift = NULL, lambda.init = NULL,
   log.control$lower <- log.control$lower[nonz]
   log.control$upper <- log.control$upper[nonz]
 
-  # A strict coordinate separation rules out ordinary EL. Keep the numerical solver for
-  # the Taylor-log objective, shifts, and targets on any face of the box.
+  # Strict coordinate separation provides a fast infeasibility certificate.
+  # The native ordinary solver also checks proper faces and oblique separations.
   if (is.na(log.control$order) && shift == 0 && outsideMomentBox(z, mu, ct))
     return(momentBoxFailure(n, d, znames, return.weights, deriv, verbose))
 
