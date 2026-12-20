@@ -46,7 +46,8 @@ These bug fixes and features are scheduled for the upcoming releases.
 
 # smoothemplik 0.1.1 (2026-12-28)
 
-- Added verification of EL probabilities before reporting success to handle convex-hull violations.
+- Added verification of EL probabilities before reporting success to handle convex-hull violations
+- Added a shared separating-plane check for all estimators
 
 # smoothemplik 0.1.0 (2026-12-20)
 

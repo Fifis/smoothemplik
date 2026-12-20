@@ -66,7 +66,8 @@ directional derivatives along the ray towards \code{mu}
 (if \code{deriv = TRUE}).
 \item \code{exitcode} Integer termination code: 0 indicates success,
 1 indicates that the maximum number of iterations has been reached,
-and 3 indicates an inaccurate or non-finite numerical solution.
+3 indicates an inaccurate or non-finite numerical solution, and
+5 indicates a separating plane that rules out a finite full-support tilt.
 \item \code{iter} Number of iterations taken.
 \item \code{ndec} Newton decrement.
 \item \code{gradnorm} Euclidean norm of the probability-weighted

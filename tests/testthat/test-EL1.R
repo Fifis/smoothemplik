@@ -70,76 +70,92 @@ test_that("EL1 validates its inputs and does not report unconverged fits", {
 })
 
 
-test_that("ordinary EL rejects exterior and proper-face targets on the eligible hull", {
+test_that("each weight convention applies the appropriate square and diamond certificates", {
   square <- as.matrix(expand.grid(x = c(-1, 1), y = c(-1, 1)))
   diamond <- rbind(c(1, 0), c(0, 1), c(-1, 0), c(0, -1))
-  status <- function(z, mu, ...) EL1(z, mu = mu, ..., deriv = TRUE)[c("exitcode", "logelr", "deriv")]
-  infeasible <- list(exitcode = 5L, logelr = -Inf, deriv = c(NA_real_, NA_real_))
+  methods <- list(EL = EL1, ET = ET, HD = HD, negative = function(...) CR(..., gamma = -0.75),
+                  clipped = function(...) CR(..., gamma = 0.6))
+  thin <- rbind(c(1, 1), c(0, 2^-40))
+  cases <- list(vertex = list(square, c(1, 1)), edge = list(square, c(1, 0)), exterior = list(square, c(0, 2)),
+                oblique.face = list(diamond, c(0.5, 0.5)), oblique.exterior = list(diamond, c(0.95, 0.95)),
+                near.exterior = list(diamond, c(0.5 + 2^-49, 0.5)),
+                thin.exterior = list(diamond %*% thin, drop(c(0.875, 0.875) %*% thin)))
+  fits <- lapply(cases, function(args) {
+    lapply(methods, function(method) method(args[[1L]], mu = args[[2L]], return.weights = TRUE, deriv = TRUE))
+  })
 
-  # Include a square vertex, a whole edge, and the original exterior target.
-  for (target in list(c(0, 2), c(1, 1), c(1, 0))) expect_identical(status(square, target), infeasible)
-  expect_identical(status(diamond, c(0.95, 0.95)), infeasible)  # Inside the coordinate box
-  expect_identical(status(diamond, c(0.50, 0.50), newton.control = list(itermax = 1L)), infeasible)
-  expect_identical(status(diamond, c(0.5 + 2^-49, 0.5)), infeasible)
+  # Clipped fits can put probability one on a vertex or split it along a face.
+  expected <- matrix(5L, length(methods), length(cases), dimnames = list(names(methods), names(cases)))
+  expected["clipped", c("vertex", "edge", "oblique.face")] <- 0L
+  codes <- vapply(fits, function(case) vapply(case, function(fit) fit$exitcode, 0L), expected[, 1L])
+  expect_identical(codes, expected)
+  unusable <- function(fit) identical(fit$logelr, -Inf) && identical(fit$deriv, rep(NA_real_, 2L)) && all(fit$wts == 0)
+  failed <- vapply(fits, function(case) vapply(case, unusable, FALSE), expected[, 1L] == 5L)
+  expect_identical(failed, expected == 5L)
+  expect_equal(list(vertex = fits$vertex$clipped$wts, edge = fits$edge$clipped$wts, oblique = fits$oblique.face$clipped$wts),
+               list(vertex = c(0, 0, 0, 1), edge = c(0, 0.5, 0, 0.5), oblique = c(0.5, 0.5, 0, 0)), tolerance = 1e-9)
 
-  # For the simplex, the sum of the target coordinates certifies an oblique face
-  # or exterior point even when each coordinate is strictly within its range.
+  # Signed weights can balance the exterior target and still have unit mass.
+  signed <- CR(square, mu = c(0, 2), gamma = 1, return.weights = TRUE)
+  # A much farther target makes the unit mass unresolvable in the fitted signed weights.
+  far <- CR(square, mu = c(0, 2^56), gamma = 1)
+  expect_equal(list(signed = signed[c("exitcode", "logelr", "wts")], far = far[c("exitcode", "logelr")]),
+               list(signed = list(exitcode = 0L, logelr = -8, wts = c(-0.25, -0.25, 0.75, 0.75)), far = list(exitcode = 3L, logelr = -Inf)))
+})
+
+
+test_that("geometry is certified on the eligible support independently of Newton's stopping code", {
   simplex <- rbind(0, diag(3))
   face <- c(3, 3, 2)/8
-  expect_identical(status(simplex, face), infeasible)
-  expect_identical(status(simplex, face + c(0, 0, 2^-49)), infeasible)
-
-  # A zero-count row cannot turn a face of the eligible hull into an interior target.
-  expect_identical(status(rbind(diamond, c(2, 2)), c(0.5, 0.5), ct = c(1, 1, 1, 1, 0)), infeasible)
-  # A tiny positive count remains eligible if the caller disables truncation.
-  expect_identical(status(diamond, c(0.5, 0.5), ct = c(1, 1, 1e-14, 1e-14), weight.control = list(tolerance = 0)),
-                   infeasible)
-  interior <- status(square, c(0.4, -0.3), newton.control = list(itermax = 1L))
-  expect_identical(interior$exitcode, 1L)
-  expect_identical(interior$logelr, -Inf)
-  expect_true(all(is.na(interior$deriv)))
-  unchecked <- status(square, c(0.4, -0.3), newton.control = list(itermax = 1L, gradtol = 10))
-  expect_identical(unchecked, list(exitcode = 3L, logelr = -Inf, deriv = c(NA_real_, NA_real_)))
-})
-
-
-test_that("ordinary EL verifies probability mass and moments near a hull face", {
-  # The sign pairs of the diamond give an exact fit on its north-east diagonal.
-  diamond <- rbind(east = c(1, 0), north = c(0, 1), west = c(-1, 0), south = c(0, -1), dropped = c(3, 5))
-  gap <- 2^-20
-  target <- c(0.5 - gap, 0.5 - gap)
-  ct <- c(1, 1, 1, 1, 0)
-  expected <- setNames(c((1 - gap)/2, (1 - gap)/2, gap/2, gap/2, 0), rownames(diamond))
-  for (units in list(c(1, 1), c(2^-30, 2^30))) {
-    z <- sweep(diamond, 2L, units, "*")
-    mu <- target * units
-    fit <- EL1(z, mu = mu, ct = ct, return.weights = TRUE)
-    expect_identical(fit$exitcode, 0L)
-    expect_true(all(fit$wts[ct > 0] > 0))
-    expect_equal(sum(fit$wts), 1, tolerance = 1e-9)
-    expect_equal(fit$wts, expected, tolerance = 1e-9)
-    residual <- crossprod(fit$wts, sweep(z, 2L, mu, "-")) / units
-    expect_lt(max(abs(residual)), 1e-10)
-    expect_equal(fit$logelr, sum(log(4 * expected[ct > 0])), tolerance = 1e-9)
-    expect_equal(EL1(z, mu = mu, ct = ct)$logelr, fit$logelr)
-  }
-})
-
-
-test_that("ordinary EL retains relative interiors and resolves near-dependent moments", {
   diamond <- rbind(c(1, 0), c(0, 1), c(-1, 0), c(0, -1))
+  oblique <- c(0.5, 0.5)
+  fits <- list(simplex.el = EL1(simplex, face), simplex.et = ET(simplex, face), simplex.hd = HD(simplex, face),
+               simplex.cr = CR(simplex, face, gamma = -0.75), exterior = EL1(simplex, face + c(0, 0, 2^-49)),
+               dropped = EL1(rbind(diamond, c(2, 2)), oblique, ct = c(1, 1, 1, 1, 0)),
+               small.counts = ET(diamond, oblique, ct = c(1, 1, 1e-14, 1e-14), weight.control = list(tolerance = 0)),
+               one.iteration = EL1(diamond, oblique, newton.control = list(itermax = 1L)))
+  expect_identical(unname(vapply(fits, function(fit) fit$exitcode, 0L)), rep(5L, length(fits)))
+
+  square <- as.matrix(expand.grid(x = c(-1, 1), y = c(-1, 1)))
+  controls <- list(list(itermax = 1L), list(itermax = 1L, gradtol = 10))
+  status <- lapply(controls, function(control) {
+    EL1(square, c(0.4, -0.3), deriv = TRUE, newton.control = control)[c("exitcode", "logelr", "deriv")]
+  })
+  expect_identical(status, lapply(c(1L, 3L), function(code) list(exitcode = code, logelr = -Inf, deriv = rep(NA_real_, 2L))))
+})
+
+
+test_that("the certificate preserves near-face and relative-interior fits", {
+  diamond <- rbind(c(1, 0), c(0, 1), c(-1, 0), c(0, -1))
+  gap <- 2^-20
+  units <- c(2^-30, 2^30)
+  z <- sweep(rbind(diamond, c(3, 5)), 2L, units, "*")
+  mu <- (0.5 - gap) * units
+  ct <- c(1, 1, 1, 1, 0)
+  p <- c(rep((1 - gap)/2, 2L), rep(gap/2, 2L), 0)
+  fit <- EL1(z, mu, ct = ct, return.weights = TRUE)
+  residual <- drop(crossprod(fit$wts, sweep(z, 2L, mu, "-"))) / units
+  score <- sum(log(4 * p[ct > 0]))
+  expect_equal(list(code = fit$exitcode, p = fit$wts, positive = all(fit$wts[ct > 0] > 0), mass = sum(fit$wts),
+                    residual = residual, score = c(fit$logelr, EL1(z, mu, ct = ct)$logelr)),
+               list(code = 0L, p = p, positive = TRUE, mass = 1, residual = c(0, 0), score = rep(score, 2L)), tolerance = 1e-9)
+
+  # Along the symmetric diagonal, the moments and symmetry determine these probabilities for every power.
+  gap <- 2^-10
+  target <- rep(0.5 - gap, 2L)
+  methods <- list(ET, HD, function(...) CR(..., gamma = -0.75), function(...) CR(..., gamma = 0.6))
+  fits <- lapply(methods, function(method) method(diamond, target, return.weights = TRUE)[c("exitcode", "wts")])
+  expect_equal(fits, rep(list(list(exitcode = 0L, wts = rep(c((1 - gap)/2, gap/2), each = 2L))), length(fits)), tolerance = 1e-8)
+
+  # A near-dependent change of coordinates leaves the EL probabilities unchanged.
   target <- c(1, 2)/8
-  reference <- EL1(diamond, mu = target, return.weights = TRUE)
   map <- rbind(c(1, 1), c(0, 2^-24))
+  fields <- c("exitcode", "wts", "logelr")
   fit <- EL1(diamond %*% map, mu = drop(target %*% map), return.weights = TRUE)
-  expect_identical(fit$exitcode, 0L)
-  expect_equal(fit[c("wts", "logelr")], reference[c("wts", "logelr")], tolerance = 1e-8)
-  expect_lt(max(abs(drop(crossprod(fit$wts, diamond)) - target)), 1e-8)
+  expect_equal(fit[fields], EL1(diamond, target, return.weights = TRUE)[fields], tolerance = 1e-8)
 
   line <- cbind(-2:2, 4 * (-2:2))
   fit.line <- EL1(line, mu = c(0.5, 2), return.weights = TRUE)
-  expect_identical(fit.line$exitcode, 0L)
-  expect_equal(fit.line[c("wts", "logelr")], EL1(line[, 1L], mu = 0.5, return.weights = TRUE)[c("wts", "logelr")])
-  expect_identical(EL1(line, mu = c(0.5, 2 + 2^-49))$exitcode, 5L)
-  expect_equal(EL1(matrix(1, 4L, 2L), mu = c(1, 1), return.weights = TRUE)$wts, rep(0.25, 4L))
+  expect_equal(list(on.line = fit.line[fields], off.line = EL1(line, mu = c(0.5, 2 + 2^-49))$exitcode),
+               list(on.line = EL1(line[, 1L], mu = 0.5, return.weights = TRUE)[fields], off.line = 5L))
 })

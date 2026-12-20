@@ -1,8 +1,7 @@
-#include <RcppArmadillo.h>
+#include "momentChecksDeclarations.cpp"
 #include <algorithm>
 #include <cmath>
 #include <limits>
-#include <vector>
 using namespace Rcpp;
 using namespace arma;
 
@@ -66,9 +65,9 @@ namespace {
 // Check the mass and moments, in units comparable across columns, before accepting the objective.
 double elPrimalError(const arma::mat& Z, const arma::vec& w, const arma::vec& u, arma::vec& p) {
   p = w / u;
-  if (!u.is_finite() || arma::any(u <= 0.0) || !p.is_finite() || arma::any(p <= 0.0))
+  if (!u.is_finite() || arma::any(u <= 0.0))
     return std::numeric_limits<double>::infinity();
-  return std::max(std::abs(arma::accu(p) - 1.0), arma::norm(Z.t() * p, "inf"));
+  return std::max(moments::massError(p, moments::Sign::positive), arma::norm(Z.t() * p, "inf"));
 }
 
 // An objective-based stopping rule can lose the normal direction of a narrow hull face.
@@ -103,147 +102,6 @@ void elRefine(const arma::mat& Z, const arma::vec& w, arma::vec& lambda, arma::v
     }
     if (!improved) break;
   }
-}
-
-// TwoSum recovers the rounding error of a representable addition. Together with
-// the fused product residual it lets us check signs on the original observations.
-long double elAddError(long double a, long double b, long double sum) {
-  const long double tail = sum - a;
-  return (a - (sum - tail)) + (b - tail);
-}
-
-bool elVerifyPlane(const NumericMatrix& z, const NumericVector& mu, const std::vector<long double>& normal) {
-  const int d = z.ncol();
-  const long double eps = std::numeric_limits<long double>::epsilon();
-  const long double safe_product = std::numeric_limits<long double>::min() / eps;
-  bool positive = false, negative = false;
-  for (int i = 0; i < z.nrow(); ++i) {
-    long double projection = 0.0L, error = 0.0L;
-    for (int j = 0; j < d; ++j) {
-      if (normal[j] == 0.0L) continue;
-      const long double x = z(i, j), target = mu[j], difference = x - target;
-      if (difference == 0.0L) continue;
-      const long double term = normal[j] * difference;
-      if (!std::isfinite(term) || std::abs(term) < safe_product) return false;
-      const long double next = projection + term;
-      const long double centre_error = elAddError(x, -target, difference);
-      const long double centre_product = centre_error * normal[j];
-      if (centre_error != 0.0L && std::abs(centre_product) < safe_product) return false;
-      error += std::abs(centre_product) +
-        std::abs(std::fma(normal[j], difference, -term)) + std::abs(elAddError(projection, term, next));
-      projection = next;
-    }
-    // Round the accumulated error outwards. A computed zero only counts when
-    // every term and addition in this projection was exact.
-    error *= 1.0L + 8.0L * eps * (d + 1.0L);
-    if (!std::isfinite(projection) || !std::isfinite(error)) return false;
-    if (projection > error) positive = true;
-    else if (projection < -error) negative = true;
-    else if (projection != 0.0L || error != 0.0L) return false;
-    if (positive && negative) return false;
-  }
-  // An all-zero projection is an affine restriction and leaves relative interiors intact.
-  return positive || negative;
-}
-
-bool elSeparate(const NumericMatrix& z, const NumericVector& mu, const arma::mat& Z,
-                const arma::vec& units, const arma::vec& lambda) {
-  const arma::uword d = Z.n_cols;
-  auto verify = [&](const arma::vec& direction) {
-    const double scale = arma::norm(direction, "inf");
-    if (!std::isfinite(scale) || scale == 0.0) return false;
-    const arma::vec projection = Z * (direction / scale);
-    const double rounding = 64.0 * std::numeric_limits<double>::epsilon() * d;
-    if (projection.min() < -rounding && projection.max() > rounding) return false;
-    int exponent;
-    std::frexp(scale, &exponent);
-    std::vector<long double> normal(d);
-    for (arma::uword j = 0; j < d; ++j) normal[j] = std::ldexp(static_cast<long double>(direction[j]), 1 - exponent) / units[j];
-    return elVerifyPlane(z, mu, normal);
-  };
-
-  if (d == 2) {
-    // A separating half-plane leaves a gap of at least pi between consecutive
-    // rays. Try the orthogonal to each end of the largest gap, even at a face.
-    std::vector<std::pair<double, int>> angles;
-    angles.reserve(Z.n_rows);
-    for (int i = 0; i < z.nrow(); ++i)
-      if (Z(i, 0) != 0.0 || Z(i, 1) != 0.0) angles.emplace_back(std::atan2(Z(i, 1), Z(i, 0)), i);
-    if (angles.empty()) return false;
-    std::sort(angles.begin(), angles.end());
-    std::size_t start = angles.size() - 1;
-    double gap = angles.front().first - angles.back().first + 2.0 * std::acos(-1.0);
-    for (std::size_t i = 0; i + 1 < angles.size(); ++i) {
-      if (angles[i + 1].first - angles[i].first <= gap) continue;
-      gap = angles[i + 1].first - angles[i].first;
-      start = i;
-    }
-    for (std::size_t j : {start, (start + 1) % angles.size()}) {
-      const int i = angles[j].second;
-      if (elVerifyPlane(z, mu, {static_cast<long double>(z(i, 1)) - mu[1], static_cast<long double>(mu[0]) - z(i, 0)}))
-        return true;
-    }
-  }
-
-  // The mean and the fitted multiplier suggest normals. When neither suffices,
-  // search independently for the closest point of the hull to the target by
-  // moving mass between vertices. Only a verified plane can certify failure.
-  const arma::vec mean = arma::mean(Z, 0).t();
-  if (verify(mean) || verify(lambda)) return true;
-  if (d <= 2) return false;
-
-  // An approximate normal can miss an exact face. Use it to order candidate
-  // vertices, then reconstruct a candidate normal from the face differences.
-  auto facet = [&](const arma::vec& hint) {
-    const double scale = arma::norm(hint, "inf");
-    if (!std::isfinite(scale) || scale == 0.0) return false;
-    arma::vec projection = Z * (hint / scale);
-    if (projection.max() < -projection.min()) projection = -projection;
-    const arma::uvec nearest = arma::sort_index(projection);
-    const arma::uword pivot = arma::index_max(arma::abs(hint));
-    const arma::uvec columns = arma::find(arma::regspace<arma::uvec>(0, d - 1) != pivot);
-    arma::mat face(d - 1, d), basis(d - 1, d - 1);
-    arma::uword used = 0;
-    for (arma::uword i = 1; i < nearest.n_elem && used < d - 1; ++i) {
-      arma::rowvec difference(d);
-      for (arma::uword j = 0; j < d; ++j)
-        difference[j] = (static_cast<long double>(z(nearest[i], j)) - z(nearest[0], j)) / units[j];
-      arma::vec direction = difference.elem(columns);
-      if (used > 0) direction -= basis.cols(0, used - 1) * (basis.cols(0, used - 1).t() * direction);
-      const double length = arma::norm(direction, 2);
-      if (length <= 64.0 * std::numeric_limits<double>::epsilon() * d * arma::norm(difference, 2)) continue;
-      face.row(used) = difference;
-      basis.col(used++) = direction / length;
-    }
-    if (used != d - 1) return false;
-    arma::vec components, normal(d);
-    if (!arma::solve(components, face.cols(columns), -face.col(pivot), arma::solve_opts::fast + arma::solve_opts::no_approx))
-      return false;
-    normal.elem(columns) = components;
-    normal[pivot] = 1.0;
-    return verify(normal);
-  };
-  if (facet(lambda) || facet(mean)) return true;
-
-  arma::vec mass(Z.n_rows, arma::fill::zeros);
-  const arma::vec norms = arma::sum(arma::square(Z), 1);
-  mass[norms.index_min()] = 1.0;
-  for (int i = 0; i < 96; ++i) {
-    const arma::vec closest = Z.t() * mass;
-    if (verify(closest)) return true;
-    const arma::vec projection = Z * closest;
-    const arma::uword toward = projection.index_min();
-    const arma::uvec active = arma::find(mass > 0.0);
-    const arma::vec active_projection = projection.elem(active);
-    const arma::uword away = active[active_projection.index_max()];
-    const double gain = projection[away] - projection[toward];
-    if (gain <= 0.0) break;
-    const double step = std::min(mass[away], gain / arma::accu(arma::square(Z.row(away) - Z.row(toward))));
-    if (!(step > 0.0)) break;
-    mass[away] -= step;
-    mass[toward] += step;
-  }
-  return false;
 }
 
 } // namespace
@@ -302,13 +160,10 @@ List ELCPP(NumericMatrix z, NumericVector ct, NumericVector mu, double shift,
 
     // Power-of-two scaling preserves the centred values. Only factor a poorly
     // conditioned design, so cancellations between moments cannot hide a residual.
-    for (int j = 0; j < d; ++j) {
-      int exponent;
-      if (std::frexp(std::max(-lower_moment[j], upper_moment[j]), &exponent) != 0.0) units[j] = std::ldexp(1.0, exponent - 1);
-    }
+    units = moments::binaryUnits(arma::max(-lower_moment, upper_moment).t());
     g_Z.each_row() /= units.t();
     scaled = g_Z;
-    if (d > 1 && arma::rcond(scaled.t() * scaled) < primal_tol) {
+    if (moments::illConditioned(scaled)) {
       arma::mat left, right;
       if (arma::svd_econ(left, singular, right, scaled)) {
         rank = arma::accu(singular > std::max(n, d) * eps * singular[0]);
@@ -389,7 +244,7 @@ List ELCPP(NumericMatrix z, NumericVector ct, NumericVector mu, double shift,
     arma::vec scaled_lambda = to_original.is_empty() ? lambda : to_original * lambda;
     bool separated = false;
     if (exitcode != 0 || error > primal_tol || p.min() < primal_tol || rank < static_cast<arma::uword>(d))
-      separated = elSeparate(z, mu, scaled, units, scaled_lambda);
+      separated = moments::hullInfeasible(z, mu, scaled, units, scaled_lambda, true);
 
     if (!separated && exitcode == 0) {
       // Respect the total iteration budget. A loose optimiser tolerance cannot

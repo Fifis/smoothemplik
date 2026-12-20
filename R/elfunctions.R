@@ -608,6 +608,8 @@ ctracelr <- function(z, ct = NULL, mu0, mu1, N = 5, verbose = FALSE, ..., newton
 #'
 #' @return A list with the same structure as that in [EL1()]. The
 #'   `"total.count"` attribute gives the processed count on the variance support.
+#'   Exit code 3 indicates that the fitted signed weights failed the
+#'   normalisation or scaled moment check, or that the score was non-finite.
 #' @seealso [EL1()]
 #' @export
 #'
@@ -773,7 +775,8 @@ fitEuclidean <- function(z, mu, ct, vt, nonz, return.weights, verbose) {
 #'   (if `deriv = TRUE`).
 #' - `exitcode` Integer termination code: 0 indicates success,
 #'   1 indicates that the maximum number of iterations has been reached,
-#'   and 3 indicates an inaccurate or non-finite numerical solution.
+#'   3 indicates an inaccurate or non-finite numerical solution, and
+#'   5 indicates a separating plane that rules out a finite full-support tilt.
 #' - `iter` Number of iterations taken.
 #' - `ndec` Newton decrement.
 #' - `gradnorm` Euclidean norm of the probability-weighted
@@ -840,8 +843,11 @@ ET <- function(z, mu = NULL, ct = NULL, lambda.init = NULL,
   nonz <- wghts$nonz
 
   active <- z[nonz, , drop = FALSE]
-  if (all(is.finite(lambda.init)) && outsideMomentBox(active, mu, ct[nonz]))
-    return(momentBoxFailure(n, d, rownames(z), return.weights, deriv, verbose))
+  if (all(is.finite(lambda.init))) {
+    box <- momentBoxStatus(active, mu, ct[nonz])
+    if (box != "undetermined")
+      return(momentBoxFailure(n, d, rownames(z), return.weights, deriv, verbose, face = box == "face"))
+  }
 
   ret <- do.call(ETCPP, c(list(z = active, ct = ct[nonz], mu = mu, lambda_init = lambda.init,
                               return_weights = return.weights, deriv = deriv), newton))
@@ -902,8 +908,8 @@ ET <- function(z, mu = NULL, ct = NULL, lambda.init = NULL,
 #' `iter`, `ndec` (Newton decrement), and `gradnorm` (norm of
 #' the fitted moment residual in the original units). Exit code 0 indicates
 #' success, 1 indicates that the iteration limit was reached, 3 indicates an inaccurate or
-#' non-finite result, and 5 indicates that the absence of a finite multiplier
-#' was detected before optimisation.
+#' non-finite result, and 5 indicates a separating plane that rules out a
+#' finite full-support tilt.
 #' A failed fit has `logelr = -Inf` and may return probabilities from
 #' the last valid iterate. If requested, `deriv` gives both directional
 #' derivatives. They are zero when the ray has zero length. The second may be
@@ -945,18 +951,10 @@ HD <- function(z, mu = NULL, ct = NULL, lambda.init = NULL,
   counts <- weights$ct[nonz]
   active <- z[nonz, , drop = FALSE]
 
-  # A bound in a varying coordinate forces zero fitted masses and prevents a finite HD tilt.
-  if (all(is.finite(lambda.init)) && all(is.finite(mu)) && all(is.finite(active)) && all(counts > 0)) {
-    if (outsideMomentBox(active, mu, counts))
-      return(momentBoxFailure(n, d, rownames(z), return.weights, deriv, verbose))
-    on.face <- any(vapply(seq_len(d), function(j) {
-      bounds <- range(active[, j])
-      bounds[1L] < bounds[2L] && mu[j] %in% bounds
-    }, logical(1L)))
-    if (on.face) {
-      if (verbose) warning("The target is on a boundary of the positive-weight support.", call. = FALSE)
-      return(momentBoxFailure(n, d, rownames(z), return.weights, deriv, verbose = FALSE))
-    }
+  if (all(is.finite(lambda.init))) {
+    box <- momentBoxStatus(active, mu, counts)
+    if (box != "undetermined")
+      return(momentBoxFailure(n, d, rownames(z), return.weights, deriv, verbose, face = box == "face"))
   }
 
   ret <- do.call(HDCPP, c(list(z = active, ct = counts, mu = mu, lambda_init = lambda.init,
@@ -1423,7 +1421,10 @@ eelFit <- function(z, mu, ct, evaluate, control, return.weights, deriv, verbose,
 #'
 #' @return A list in the format of the selected solver. General powers use
 #'   the fields documented in [HD()], with `lam` in the Newey--Smith
-#'   convention. Directional derivatives are unavailable along rays that
+#'   convention. For positive powers using non-negative weights, code 5
+#'   requires strict separation from the hull. A proper hull face can have a
+#'   valid fit supported by its on-face observations.
+#'   Directional derivatives are unavailable along rays that
 #'   cross a hull face. If requested, the second directional derivative can be
 #'   `NA` at a clipping threshold or with a singular Hessian.
 #' @seealso [EL()], [GEL()], [SGEL()]
@@ -1468,18 +1469,10 @@ CR <- function(z, mu = NULL, ct = NULL, gamma = -1, return.weights = FALSE, newt
   nonz <- weights$nonz
   counts <- weights$ct[nonz]
   active <- z[nonz, , drop = FALSE]
-  if (all(is.finite(lambda.init)) && (prepared || all(is.finite(active))) && all(counts > 0)) {
-    # Use the same coordinate bounds for strict separation and hull faces.
-    bounds <- vapply(seq_len(d), function(j) range(active[, j]), numeric(2L))
-    lower <- bounds[1L, ]
-    upper <- bounds[2L, ]
-    if (any(mu < lower | mu > upper))
-      return(momentBoxFailure(n, d, rownames(z), return.weights, control$deriv, verbose))
-    # Negative powers require a positive tilt on the whole retained support.
-    if (gamma < 0 && any(lower < upper & (mu == lower | mu == upper))) {
-      if (verbose) warning("The target is on a boundary of the positive-weight support.", call. = FALSE)
-      return(momentBoxFailure(n, d, rownames(z), return.weights, control$deriv, verbose = FALSE))
-    }
+  if (all(is.finite(lambda.init))) {
+    box <- momentBoxStatus(active, mu, counts)
+    if (box == "exterior" || (gamma < 0 && box == "face"))
+      return(momentBoxFailure(n, d, rownames(z), return.weights, control$deriv, verbose, face = box == "face"))
   }
 
   ret <- do.call(CRCPP, c(list(z = active, ct = counts, mu = mu, gamma = gamma, lambda_init = lambda.init,

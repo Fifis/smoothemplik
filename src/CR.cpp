@@ -1,4 +1,4 @@
-#include <RcppArmadillo.h>
+#include "momentChecksDeclarations.cpp"
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -299,25 +299,6 @@ bool crRefine(arma::vec& lambda, const CRData& data, double grad_tol, int iterma
 
 } // namespace
 
-// For a negative power, a target on a hull face admits no finite multiplier, yet a diverging one can drive
-// the moment residual below any tolerance. Rows whose moment contribution is below the tolerance are
-// invisible to the residual test. If the visible rows, centred at the target, have a lower rank than all
-// rows, up to the rounding of the centring, the target lies on a face of the hull.
-bool crOnHullFace(const arma::mat& Z, const arma::vec& p, const arma::vec& units, const arma::mat& X,
-                  const arma::rowvec& target, double tol) {
-  const arma::uvec visible = arma::find(p % arma::max(arma::abs(Z), 1) > tol);
-  if (visible.n_elem == Z.n_rows) return false;
-  const arma::vec reach = (arma::max(arma::abs(X), 0) + arma::abs(target)).t() / units;
-  const double rounding = 4.0 * std::numeric_limits<double>::epsilon() * arma::norm(reach, 2);
-  auto rank = [&](const arma::mat& rows) {
-    arma::vec sigma;
-    if (rows.n_rows == 0) return arma::uword(0);
-    if (!arma::svd(sigma, rows)) return arma::uword(rows.n_cols);
-    return arma::uword(arma::accu(sigma > std::sqrt(double(rows.n_rows)) * rounding));
-  };
-  return rank(Z.rows(visible)) < rank(Z);
-}
-
 // The Hellinger tilt of HD.cpp is the Cressie-Read tilt with gamma = -1/2, so HD shares this refinement.
 bool crRefineMultiplier(arma::vec& lambda, const arma::mat& Z, const arma::vec& w, double gamma,
                         double grad_tol, int itermax, double& certified) {
@@ -361,8 +342,7 @@ List CRCPP(NumericMatrix z, NumericVector ct, NumericVector mu, double gamma, Nu
   const arma::rowvec target(mu.begin(), d, /*copy_aux_mem =*/ false);
   Z.each_row() -= target;
   if (!Z.is_finite()) stop("CRCPP: Non-finite centred observations.");
-  arma::vec units = arma::max(arma::abs(Z), 0).t();
-  units.elem(arma::find(units == 0.0)).ones();
+  const arma::vec units = moments::columnUnits(Z);
   Z.each_row() /= units.t();
 
   // At a coordinate hull face, feasibility fixes every off-face probability at
@@ -433,7 +413,7 @@ List CRCPP(NumericMatrix z, NumericVector ct, NumericVector mu, double gamma, Nu
     if (std::isfinite(shift)) lambda += shift * face_normal;
     else lambda.fill(NA_REAL);
   }
-  const arma::vec original_lambda = lambda / units;
+  arma::vec original_lambda = lambda / units;
   double score = R_NegInf;
   double gradnorm = NA_REAL;
   arma::vec p;
@@ -441,42 +421,60 @@ List CRCPP(NumericMatrix z, NumericVector ct, NumericVector mu, double gamma, Nu
   const bool valid_tilt = crTilt(lambda, data, tilt);
   const double S = valid_tilt ? arma::accu(tilt.mass) : 0.0;
   const bool valid = std::isfinite(S) && S > 0.0;
+  const bool require_positive = gamma < 0.0;
+  const double resolution = std::sqrt(std::numeric_limits<double>::epsilon());
+  bool near_face = false;
   if (valid) {
     p = tilt.mass / S;
     const arma::vec moment = Z.t() * p;
+    const double residual = arma::norm(moment, 2);
     gradnorm = arma::norm(moment % units, 2);
     const double tol = std::max(crTolerance(data, tilt, S, grad_tol), certified);
 
-    // A weakly separating projection rules out a full-support fit. Positive
-    // powers may place all mass on its zero face, so require strict separation there.
+    // A rounded projection or a loss of visible rank signals a possible face.
+    // Only the independent geometry check can turn this into a hull diagnosis.
     const double min_s = tilt.s.min();
     const double max_s = tilt.s.max();
-    const bool separated = min_s > 0.0 || max_s < 0.0 ||
-      (gamma < 0.0 && ((min_s < 0.0 && max_s == 0.0) || (min_s == 0.0 && max_s > 0.0)));
+    const bool one_sided = min_s > 0.0 || max_s < 0.0 ||
+      (require_positive && ((min_s < 0.0 && max_s == 0.0) || (min_s == 0.0 && max_s > 0.0)));
     const arma::mat X(z.begin(), n, d, /*copy_aux_mem =*/ false);
-    if (exitcode == 0 && (separated || !original_lambda.is_finite() ||
-                          !std::isfinite(gradnorm) || arma::norm(moment, 2) > tol ||
-                          (gamma < 0.0 && crOnHullFace(Z, p, units, X, target, tol)))) {
+    const bool tiny_mass = p.min() <= resolution;
+    const bool ambiguous = (require_positive || tiny_mass) && moments::supportRankAmbiguous(Z, p, units, X, target, tol);
+    near_face = residual > resolution || (require_positive ? tiny_mass : ambiguous);
+    const moments::Sign sign = require_positive ? moments::Sign::positive : moments::Sign::nonnegative;
+    if (exitcode == 0 && (one_sided || !original_lambda.is_finite() || !std::isfinite(gradnorm) ||
+                          residual > tol || moments::massError(p, sign) > resolution || (require_positive && ambiguous))) {
       exitcode = 3;
-      if (verbose) warning("CRCPP: Optimiser stopped before satisfying the moment constraint.");
-    }
-
-    // At stationarity A=sum(w*t^(gamma+1)) equals S=sum(w*t). Applying the
-    // dual value transformation to A keeps the small score near the weighted mean.
-    if (exitcode == 0) {
-      score = crScore(crLogA(tilt, gamma + 1.0), gamma, N);
-      if (!std::isfinite(score)) {
-        exitcode = 3;
-        score = R_NegInf;
-      }
     }
   } else if (exitcode == 0) {
     exitcode = 3;
   }
 
+  // Clipped fits can use zero masses on a supporting face. Require strict
+  // separation to certify infeasibility for that branch.
+  if ((exitcode != 0 || near_face || moments::illConditioned(Z)) &&
+      moments::hullInfeasible(z, mu, Z, units, lambda, require_positive)) {
+    exitcode = 5;
+    original_lambda.fill(NA_REAL);
+    gradnorm = NA_REAL;
+    if (verbose) warning("CR: A separating plane rules out a feasible fit.");
+  }
+
+  // At stationarity A=sum(w*t^(gamma+1)) equals S=sum(w*t). Applying the
+  // dual value transformation to A keeps the small score near the weighted mean.
+  if (exitcode == 0) {
+    score = crScore(crLogA(tilt, gamma + 1.0), gamma, N);
+    if (!std::isfinite(score)) {
+      exitcode = 3;
+      score = R_NegInf;
+    }
+  }
+  if (verbose && exitcode == 3) warning("CR: Could not verify the probability mass and moment constraints.");
+
   RObject wts = R_NilValue;
   if (return_weights) {
-    if (valid) wts = NumericVector(p.begin(), p.end());
+    if (exitcode == 5) wts = NumericVector(n);
+    else if (valid) wts = NumericVector(p.begin(), p.end());
     else wts = NumericVector(n, NA_REAL);
   }
 

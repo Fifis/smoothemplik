@@ -41,6 +41,8 @@ including \code{renormalise}, \code{tolerance}, and \code{truncate.to}.}
 \value{
 A list with the same structure as that in \code{\link[=EL1]{EL1()}}. The
 \code{"total.count"} attribute gives the processed count on the variance support.
+Exit code 3 indicates that the fitted signed weights failed the
+normalisation or scaled moment check, or that the score was non-finite.
 }
 \description{
 Multi-variate Euclidean likelihood with analytical solution

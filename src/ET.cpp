@@ -1,4 +1,4 @@
-#include <RcppArmadillo.h>
+#include "momentChecksDeclarations.cpp"
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -164,36 +164,59 @@ List ETCPP(NumericMatrix z, NumericVector ct, NumericVector mu,
 
   double logelr = R_NegInf;
   double gradnorm = NA_REAL;
+  const double roundoff = 64.0 * std::numeric_limits<double>::epsilon();
+  const double resolution = std::sqrt(std::numeric_limits<double>::epsilon());
+  const arma::vec units = moments::columnUnits(g_Z);
+  const arma::mat Z = g_Z.each_row() / units.t();
+  bool near_face = false;
 
   if (valid) {
     m = g_Z.t() * p;
     gradnorm = arma::norm(m, 2);
 
-    // Check the final moment residual, allowing for floating-point error
-    const double tol = std::max(
-      grad_tol, 64.0 * std::numeric_limits<double>::epsilon() *
-        std::max(1.0, arma::norm(arma::abs(g_Z).t() * p, 2)));
-
-    if (exitcode == 0 && (!std::isfinite(gradnorm) || gradnorm > tol)) {
-      exitcode = 3;
-      if (verbose) warning("ETCPP: Optimiser stopped before satisfying the moment constraint.");
-    }
+    // Keep the optimiser tolerance in its original units and also check the
+    // moments in comparable units, so a small column cannot hide an imbalance.
+    const double tol = std::max(grad_tol, roundoff * std::max(1.0, arma::norm(arma::abs(g_Z).t() * p, 2)));
+    const double scaled_tol = std::max(grad_tol, roundoff * std::max(1.0, arma::norm(arma::abs(Z).t() * p, 2)));
+    const double residual = arma::norm(Z.t() * p, 2);
+    near_face = p.min() <= resolution || residual > resolution;
 
     if (exitcode == 0) {
-      logelr = N * phi;
-      if (!std::isfinite(logelr)) {
-        logelr = R_NegInf;
+      if (!std::isfinite(gradnorm) || gradnorm > tol || residual > scaled_tol ||
+          moments::massError(p, moments::Sign::positive) > resolution) {
         exitcode = 3;
+      } else if (p.min() <= resolution) {
+        const arma::mat X(z.begin(), n, d, /*copy_aux_mem =*/ false);
+        if (moments::supportRankAmbiguous(Z, p, units, X, muA, std::max(roundoff, 8.0 * residual))) exitcode = 3;
       }
     }
   } else if (exitcode == 0) {
     exitcode = 3;
   }
 
+  // Tiny residuals can occur on a proper face or in a nearly dependent moment
+  // direction. Only the original observations can verify a separating plane.
+  if ((exitcode != 0 || near_face || moments::illConditioned(Z)) &&
+      moments::hullInfeasible(z, mu, Z, units, lambda % units, true)) {
+    exitcode = 5;
+    par = NumericVector(d, NA_REAL);
+    gradnorm = NA_REAL;
+    if (verbose) warning("ET: A separating plane rules out a finite full-support tilt.");
+  }
+  if (exitcode == 0) {
+    logelr = N * phi;
+    if (!std::isfinite(logelr)) {
+      logelr = R_NegInf;
+      exitcode = 3;
+    }
+  }
+  if (verbose && exitcode == 3) warning("ET: Could not verify the probability mass and moment constraints.");
+
   // Implied probabilities if asked for
   Rcpp::RObject wts = R_NilValue;
   if (return_weights) {
-    if (valid) wts = NumericVector(p.begin(), p.end());
+    if (exitcode == 5) wts = NumericVector(n);
+    else if (valid) wts = NumericVector(p.begin(), p.end());
     else wts = NumericVector(n, NA_REAL);
   }
 

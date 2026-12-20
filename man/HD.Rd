@@ -60,8 +60,8 @@ order if requested, or \code{NULL}. It also includes \code{exitcode},
 \code{iter}, \code{ndec} (Newton decrement), and \code{gradnorm} (norm of
 the fitted moment residual in the original units). Exit code 0 indicates
 success, 1 indicates that the iteration limit was reached, 3 indicates an inaccurate or
-non-finite result, and 5 indicates that the absence of a finite multiplier
-was detected before optimisation.
+non-finite result, and 5 indicates a separating plane that rules out a
+finite full-support tilt.
 A failed fit has \code{logelr = -Inf} and may return probabilities from
 the last valid iterate. If requested, \code{deriv} gives both directional
 derivatives. They are zero when the ray has zero length. The second may be

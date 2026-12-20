@@ -53,7 +53,10 @@ other powers, the numerical controls are those documented in \code{\link[=HD]{HD
 \value{
 A list in the format of the selected solver. General powers use
 the fields documented in \code{\link[=HD]{HD()}}, with \code{lam} in the Newey--Smith
-convention. Directional derivatives are unavailable along rays that
+convention. For positive powers using non-negative weights, code 5
+requires strict separation from the hull. A proper hull face can have a
+valid fit supported by its on-face observations.
+Directional derivatives are unavailable along rays that
 cross a hull face. If requested, the second directional derivative can be
 \code{NA} at a clipping threshold or with a singular Hessian.
 }

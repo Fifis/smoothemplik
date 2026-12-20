@@ -1,4 +1,4 @@
-#include <RcppArmadillo.h>
+#include "momentChecksDeclarations.cpp"
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -10,8 +10,6 @@ List dampedNewtonCPP(Function fn, NumericVector par, double thresh, int itermax,
                      double f_tol, int stallmax);
 bool crRefineMultiplier(arma::vec& lambda, const arma::mat& Z, const arma::vec& w, double gamma,
                         double grad_tol, int itermax, double& certified);
-bool crOnHullFace(const arma::mat& Z, const arma::vec& p, const arma::vec& units, const arma::mat& X,
-                  const arma::rowvec& target, double tol);
 
 struct HDTilt {
   arma::vec s;
@@ -120,8 +118,7 @@ List HDCPP(NumericMatrix z, NumericVector ct, NumericVector mu, NumericVector la
 
   // Equilibrate moment columns before the SVD-based Newton solve. Scaling lambda by the
   // same factors preserves every projection and keeps moment units out of the SVD cutoff.
-  arma::vec units = arma::max(arma::abs(Z), 0).t();
-  units.elem(arma::find(units == 0.0)).ones();
+  const arma::vec units = moments::columnUnits(Z);
   Z.each_row() /= units.t();
 
   // The zero multiplier is always admissible. Use a warm start only if it improves on zero.
@@ -151,54 +148,67 @@ List HDCPP(NumericMatrix z, NumericVector ct, NumericVector mu, NumericVector la
   // the residual, refining it with an exact line search on the directional derivative if necessary.
   double certified = 0.0;
   if (exitcode <= 1 && lambda.is_finite() && crRefineMultiplier(lambda, Z, w, -0.5, grad_tol, itermax, certified)) exitcode = 0;
-  const arma::vec original_lambda = lambda / units;
+  arma::vec original_lambda = lambda / units;
   double score = R_NegInf;
   double gradnorm = NA_REAL;
   double root_A = NA_REAL;
   arma::vec p;
 
-  // Normalise the squared tilt and check both the moment residual and a separating projection.
-  // On a hull face the residual may be tiny although no finite positive tilt meets the moment.
+  // Check the normalised mass and moments, and flag a potentially degenerate tilt.
+  const double resolution = std::sqrt(std::numeric_limits<double>::epsilon());
   const bool valid_tilt = hdTilt(lambda, Z, w, tilt);
   const double S = valid_tilt ? arma::accu(tilt.mass) : 0.0;
   const bool valid = std::isfinite(S) && S > 0.0;
+  bool near_face = false;
   if (valid) {
     p = tilt.mass / S;
     const arma::vec moment = Z.t() * p;
     // Test the residual in the same equilibrated coordinates as the Newton solve.
     // Report the residual in the original units for interpreting the fitted moments.
     const double residual = arma::norm(moment, 2);
+    near_face = p.min() <= resolution || residual > resolution;
     gradnorm = arma::norm(moment % units, 2);
     const double roundoff = 64.0 * std::numeric_limits<double>::epsilon();
     const double moment_scale = arma::norm(arma::abs(Z).t() * p, 2);
     const double tol = std::max({grad_tol, roundoff * std::max(1.0, moment_scale), certified});
     const double min_s = tilt.s.min();
     const double max_s = tilt.s.max();
-    const bool separated = (min_s < 0.0 && max_s <= 0.0) || (min_s >= 0.0 && max_s > 0.0);
+    const bool one_sided = (min_s < 0.0 && max_s <= 0.0) || (min_s >= 0.0 && max_s > 0.0);
     const arma::mat X(z.begin(), n, d, /*copy_aux_mem =*/ false);
-    if (exitcode == 0 && (separated || !original_lambda.is_finite() || !std::isfinite(gradnorm) ||
-                          residual > tol || crOnHullFace(Z, p, units, X, target, tol))) {
+    if (exitcode == 0 && (one_sided || !original_lambda.is_finite() || !std::isfinite(gradnorm) || residual > tol ||
+                          moments::massError(p, moments::Sign::positive) > resolution ||
+                          moments::supportRankAmbiguous(Z, p, units, X, target, tol))) {
       exitcode = 3;
-      if (verbose) warning("HDCPP: Optimiser stopped before satisfying the moment constraint.");
-    }
-
-    // At stationarity the exact score per unit count is 4(sqrt(A) - 1).
-    // Rationalising the difference allows reuse of the centred objective.
-    if (exitcode == 0) {
-      root_A = std::sqrt(arma::dot(w, tilt.reciprocal));
-      score = N * (2.0 * tilt.objective / (1.0 + root_A));
-      if (!std::isfinite(score)) {
-        exitcode = 3;
-        score = R_NegInf;
-      }
     }
   } else if (exitcode == 0) {
     exitcode = 3;
   }
 
+  // A verified supporting plane rules out positive Hellinger weights.
+  if ((exitcode != 0 || near_face || moments::illConditioned(Z)) &&
+      moments::hullInfeasible(z, mu, Z, units, lambda, true)) {
+    exitcode = 5;
+    original_lambda.fill(NA_REAL);
+    gradnorm = NA_REAL;
+    if (verbose) warning("HD: A separating plane rules out a finite full-support tilt.");
+  }
+
+  // At stationarity the exact score per unit count is 4(sqrt(A) - 1).
+  // Rationalising the difference allows reuse of the centred objective.
+  if (exitcode == 0) {
+    root_A = std::sqrt(arma::dot(w, tilt.reciprocal));
+    score = N * (2.0 * tilt.objective / (1.0 + root_A));
+    if (!std::isfinite(score)) {
+      exitcode = 3;
+      score = R_NegInf;
+    }
+  }
+  if (verbose && exitcode == 3) warning("HD: Could not verify the probability mass and moment constraints.");
+
   RObject wts = R_NilValue;
   if (return_weights) {
-    if (valid) wts = NumericVector(p.begin(), p.end());
+    if (exitcode == 5) wts = NumericVector(n);
+    else if (valid) wts = NumericVector(p.begin(), p.end());
     else wts = NumericVector(n, NA_REAL);
   }
 
