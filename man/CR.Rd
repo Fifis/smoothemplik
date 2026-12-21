@@ -11,7 +11,9 @@ CR(
   gamma = -1,
   return.weights = FALSE,
   newton.control = list(),
-  ...
+  ...,
+  lower = NULL,
+  upper = NULL
 )
 }
 \arguments{
@@ -49,6 +51,12 @@ For \code{\link[=HD]{HD()}} and general-power \code{\link[=CR]{CR()}}, \code{ste
 \code{type = "EL1"} selects the multivariate EL solver for a scalar
 moment, and \code{vt} overrides the variance weights of \code{\link[=EuL]{EuL()}}. For
 other powers, the numerical controls are those documented in \code{\link[=HD]{HD()}}.}
+
+\item{lower, upper}{Multiplicative bounds on each implied probability divided
+by its normalised processed count. Supply scalars or vectors in the original
+row order. \code{NULL} means zero for \code{lower} and infinity for \code{upper}.
+In a bounded fit, rows with zero processed counts have zero implied
+probability. Vacuous bounds select the ordinary fit.}
 }
 \value{
 A list in the format of the selected solver. General powers use
@@ -58,7 +66,9 @@ requires strict separation from the hull. A proper hull face can have a
 valid fit supported by its on-face observations.
 Directional derivatives are unavailable along rays that
 cross a hull face. If requested, the second directional derivative can be
-\code{NA} at a clipping threshold or with a singular Hessian.
+\code{NA} at a clipping threshold or with a singular Hessian. Derivatives
+can be unavailable when the fitted probabilities require a rounding
+correction near a power cutoff.
 }
 \description{
 Fits implied probabilities with hypothesised mean \code{mu} using the
@@ -78,8 +88,11 @@ cutoff difficult to resolve numerically; the solver checks the fitted moments.
 At \code{gamma = 1}, \code{\link[=EuL]{EuL()}} provides the signed quadratic fit. The
 variance weights default to \code{vt = ct} in this branch, so both sets
 of weights agree for the one-weight Cressie--Read problem. An explicit
-\code{vt} is passed through to \code{\link[=EuL]{EuL()}}. In this branch only \code{verbose} is accepted
-in \code{newton.control} and controls the Euclidean fit diagnostics.
+\code{vt} is passed through to \code{\link[=EuL]{EuL()}}. For the unbounded Euclidean fit
+\code{newton.control} accepts \code{verbose}.
+
+A bounded fit reports the moment multiplier of the joint normalisation and
+calibration problem, and uses exit code 6 for certified infeasibility.
 }
 \seealso{
 \code{\link[=EL]{EL()}}, \code{\link[=GEL]{GEL()}}, \code{\link[=SGEL]{SGEL()}}

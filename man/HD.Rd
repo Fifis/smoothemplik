@@ -13,7 +13,9 @@ HD(
   deriv = FALSE,
   weight.control = list(allow.negative = FALSE, renormalise = FALSE, tolerance = NULL,
     truncate.to = 0),
-  newton.control = list()
+  newton.control = list(),
+  lower = NULL,
+  upper = NULL
 )
 }
 \arguments{
@@ -52,6 +54,12 @@ the weighted mean to numerical precision, both derivatives are zero by conventio
 }
 
 For \code{\link[=HD]{HD()}} and general-power \code{\link[=CR]{CR()}}, \code{steptol} and \code{ftol} default to zero.}
+
+\item{lower, upper}{Multiplicative bounds on each implied probability divided
+by its normalised processed count. Supply scalars or vectors in the original
+row order. \code{NULL} means zero for \code{lower} and infinity for \code{upper}.
+In a bounded fit, rows with zero processed counts have zero implied
+probability. Vacuous bounds select the ordinary fit.}
 }
 \value{
 A list with \code{logelr}, the fitted score, \code{lam}, the
@@ -94,6 +102,9 @@ The fit requires non-negative counts. Zero counts are excluded from the
 optimisation and receive zero probability. A finite multiplier fit
 requires \code{mu} in the relative interior of the convex hull of the
 observations with strictly positive processed counts.
+With ratio bounds, the optimiser jointly fits the normalisation and moment
+multipliers. The reported \code{lam} is the moment multiplier of that joint
+problem. Code 6 denotes certified infeasibility for the bounded fit.
 }
 \examples{
 z <- c(-2, -1, 1, 3)

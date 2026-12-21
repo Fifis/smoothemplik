@@ -72,7 +72,7 @@ an identically zero column. Use \code{FALSE} to bypass this scaling.}
 
 \item{newton.control}{Newton settings described in \code{\link[=EL1]{EL1()}}. An explicit
 \code{newton.control$verbose} overrides \code{verbose} for the selected solver.
-The Brent and Euclidean solvers accept only \code{verbose} in this list.}
+The unbounded Brent and Euclidean solvers accept \code{verbose} in this list.}
 
 \item{eel.control}{Named controls for \code{chull.fail = "extended"}.
 See \code{order}, \code{expansion}, \code{bartlett}, and \code{fixed.factor} in \code{\link[=EEL]{EEL()}}.}
@@ -80,7 +80,8 @@ See \code{order}, \code{expansion}, \code{bartlett}, and \code{fixed.factor} in 
 \item{lower, upper}{Multiplicative bounds on each implied probability divided
 by its normalised processed count. Supply scalars or vectors in the original
 row order. \code{NULL} means zero for \code{lower} and infinity for \code{upper}.
-Rows with zero processed counts have zero implied probability.}
+In a bounded fit, rows with zero processed counts have zero implied
+probability. Vacuous bounds select the ordinary fit.}
 }
 \value{
 The selected estimator's result, with its name in the \code{"method"}
@@ -100,9 +101,10 @@ Selects a mean estimator from the GEL family and can extend the domain,
 extrapolate the score, or augment the sample to address a convex-hull failure.
 }
 \details{
-Ratio bounds are available for \code{type = "EL"} and \code{type = "EL1"} with
-\code{chull.fail = "none"}. Both use \code{\link[=EL1]{EL1()}} with bounds, including for a scalar
-moment.
+All estimators accept ratio bounds with \code{chull.fail = "none"}. A bounded
+fit preserves the chosen discrepancy and calibrates the bounded probabilities
+to the requested target. Code 6 denotes certified infeasibility. For EL,
+ratio bounds require the ordinary unshifted logarithm.
 
 Euclidean likelihood, including \verb{type = "CR", gamma = 1}, does
 not accept convex-hull adjustments or extrapolation because they are unnecessary.

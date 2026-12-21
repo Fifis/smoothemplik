@@ -46,6 +46,7 @@ These bug fixes and features are scheduled for the upcoming releases.
 
 # smoothemplik 0.1.1 (2026-12-28)
 
+- Added bounded estimation for all types supported by `GEL()`: useful for bounded calibration
 - Added verification of EL probabilities before reporting success to handle convex-hull violations
 - Added a shared separating-plane check for all estimators
 

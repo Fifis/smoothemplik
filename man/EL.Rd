@@ -39,20 +39,20 @@ Default is memory-saving (\code{FALSE}).}
 
 \item{...}{Additional arguments passed to the selected solver.}
 
-\item{newton.control}{Newton settings passed to \code{\link[=EL1]{EL1()}}. \code{\link[=EL0]{EL0()}} accepts
-only \code{verbose} in this list.}
+\item{newton.control}{Newton settings passed to \code{\link[=EL1]{EL1()}} or to the bounded
+solver. The unbounded \code{\link[=EL0]{EL0()}} fit accepts \code{verbose} in this list.}
 
 \item{lower, upper}{Multiplicative bounds on each implied probability divided
 by its normalised processed count. Supply scalars or vectors in the original
 row order. \code{NULL} means zero for \code{lower} and infinity for \code{upper}.
-Rows with zero processed counts have zero implied probability.}
+In a bounded fit, rows with zero processed counts have zero implied
+probability. Vacuous bounds select the ordinary fit.}
 }
 \value{
 The selected solver's result, with its name in the \code{"method"} attribute.
 }
 \description{
 Calls \code{\link[=EL0]{EL0()}} for a scalar moment and \code{\link[=EL1]{EL1()}} for vector moments.
-With ratio bounds, the automatic selection uses \code{\link[=EL1]{EL1()}} for either case.
 Use \code{\link[=GEL]{GEL()}} to select other estimators or augment the sample.
 }
 \examples{

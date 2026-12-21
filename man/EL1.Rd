@@ -72,7 +72,8 @@ For \code{\link[=HD]{HD()}} and general-power \code{\link[=CR]{CR()}}, \code{ste
 \item{lower, upper}{Multiplicative bounds on each implied probability divided
 by its normalised processed count. Supply scalars or vectors in the original
 row order. \code{NULL} means zero for \code{lower} and infinity for \code{upper}.
-Rows with zero processed counts have zero implied probability.}
+In a bounded fit, rows with zero processed counts have zero implied
+probability. Vacuous bounds select the ordinary fit.}
 }
 \value{
 A list with the following values:

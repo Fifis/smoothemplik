@@ -1,3 +1,54 @@
+test_that("a binding cap gives the analytical probabilities and estimator-specific score", {
+  # With the first mass fixed at its cap, calibration determines the other two.
+  z <- matrix(c(0, 9, 1, 2), dimnames = list(c("a", "dropped", "b", "c"), NULL))
+  ct <- c(0.03, 0, 0.47, 0.5)
+  p <- setNames(c(0.015, 0, 0.51, 0.475), rownames(z))
+  keep <- ct > 0
+  q <- ct[keep]
+  r <- p[keep] / q
+  y <- r - 1
+  vt <- c(0.2, 0.3, 0.1, 0.4)
+  gamma <- 0.35
+  loss <- c(EL0 = -sum(q * log(r)), HD = 2 * sum(q * (sqrt(r) - 1)^2), ET = sum(p[keep] * log(r)),
+            EuL = sum((p - ct)^2 / (2 * vt)), QEL = sum(q * (y^2 / 2 - y^3 / 3 + y^4 / 4)),
+            CR = sum(q * (r^(gamma + 1) - 1 - (gamma + 1) * y) / (gamma * (gamma + 1))))
+  args <- list(z = z, ct = ct, mu = 1.46, upper = c(0.5, 0, Inf, Inf), lower = c(0, 0, 0, 0.9), return.weights = TRUE)
+  options <- list(EL0 = list(deriv = TRUE), EuL = list(vt = vt), CR = list(gamma = gamma))
+  for (type in names(loss)) {
+    # Automatic EL uses EL0 here. Its derivatives refer to the scalar target.
+    solver <- if (type == "EL0") "EL" else type
+    fit <- do.call(GEL, c(args, list(type = solver), options[[type]]))
+    expected <- list(exitcode = 0L, wts = p, logelr = -loss[[type]])
+    if (type == "EL0") {
+      dp <- c(0, -1, 1)
+      expected$deriv <- c(sum(dp / r), -sum((dp / r)^2 / q))
+    }
+    expect_equal(fit[names(expected)], expected, tolerance = 1e-9, info = type)
+  }
+})
+
+test_that("a bounded finite-loss fit can assign zero mass on a coordinate face", {
+  z <- rbind(c(0, 0), c(0, 2), c(1, 1))
+  fit <- GEL(z, mu = c(0, 1), type = "HD", upper = 2, return.weights = TRUE)
+  expect_equal(fit[c("exitcode", "wts")], list(exitcode = 0L, wts = c(0.5, 0.5, 0)))
+})
+
+test_that("ratio bounds can exclude a target inside the ordinary hull", {
+  fit <- GEL(0:2, mu = 0.6, ct = c(0.03, 0.47, 0.5), type = "CR", gamma = 0.35, lower = c(0, 0, 0.9))
+  expect_equal(fit[c("exitcode", "logelr")], list(exitcode = 6L, logelr = -Inf))
+})
+
+test_that("vacuous bounds preserve the signed quartic fit", {
+  fit <- QEL(0:1, mu = 2, lower = 0, upper = Inf, return.weights = TRUE)
+  expect_equal(fit[c("exitcode", "wts")], list(exitcode = 0L, wts = c(-1, 2)), tolerance = 1e-9)
+})
+
+test_that("bounded calibration rejects invalid limits, counts, and adjustments", {
+  expect_error(GEL(0:2, type = "ET", upper = NA_real_), "Ratio bounds must satisfy")
+  expect_error(EuL(0:2, ct = c(-1, 2, 1), upper = 2), "requires finite positive counts")
+  expect_error(GEL(0:2, type = "ET", upper = 2, chull.fail = "adjusted"), "require chull.fail = 'none'")
+})
+
 test_that("GEL preconditions mixed units and returns multipliers and derivatives in data units", {
   set.seed(602)
   x <- cbind(runif(100), runif(100) * 2)

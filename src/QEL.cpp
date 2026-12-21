@@ -24,19 +24,21 @@ List dampedNewtonCPP(Function fn, NumericVector par, double thresh, int itermax,
 // x solving phi'(x) = -u, i.e. y^3 - y^2 + y - 1 + u = 0 with y = x - 1.
 // With y = t + 1/3: t^3 + P t + Q = 0, P = 2/3 > 0 (unique real root), Q = u - 20/27.
 // Stable Cardano form t = w - P/(3w), then two Newton polishing steps.
-static arma::vec QELx(const arma::vec& u) {
+double qelDeviation(double u) {
   const double P = 2.0 / 3.0;
   const double P3 = P * P * P / 27.0;
+  const double h = -(u - 20.0 / 27.0) / 2.0;
+  const double r = h + (h >= 0.0 ? 1.0 : -1.0) * std::sqrt(h * h + P3);
+  const double w = std::cbrt(r);
+  double y = w - P / (3.0 * w) + 1.0 / 3.0;
+  for (int k = 0; k < 2; ++k)
+    y -= (((y - 1.0) * y + 1.0) * y - 1.0 + u) / ((3.0 * y - 2.0) * y + 1.0);
+  return y;
+}
+
+static arma::vec QELx(const arma::vec& u) {
   arma::vec x(u.n_elem);
-  for (arma::uword i = 0; i < u.n_elem; ++i) {
-    const double h = -(u[i] - 20.0 / 27.0) / 2.0;
-    const double r = h + (h >= 0.0 ? 1.0 : -1.0) * std::sqrt(h * h + P3);
-    const double w = std::cbrt(r);
-    double y = w - P / (3.0 * w) + 1.0 / 3.0;
-    for (int k = 0; k < 2; ++k)
-      y -= (((y - 1.0) * y + 1.0) * y - 1.0 + u[i]) / ((3.0 * y - 2.0) * y + 1.0);
-    x[i] = y + 1.0;
-  }
+  for (arma::uword i = 0; i < u.n_elem; ++i) x[i] = 1.0 + qelDeviation(u[i]);
   return x;
 }
 

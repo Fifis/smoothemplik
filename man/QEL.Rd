@@ -14,7 +14,9 @@ QEL(
   deriv = FALSE,
   weight.control = list(allow.negative = FALSE, renormalise = FALSE, tolerance = NULL,
     truncate.to = 0),
-  newton.control = list()
+  newton.control = list(),
+  lower = NULL,
+  upper = NULL
 )
 }
 \arguments{
@@ -54,6 +56,12 @@ the hypothesised value.}
 }
 
 For \code{\link[=HD]{HD()}} and general-power \code{\link[=CR]{CR()}}, \code{steptol} and \code{ftol} default to zero.}
+
+\item{lower, upper}{Multiplicative bounds on each implied probability divided
+by its normalised processed count. Supply scalars or vectors in the original
+row order. \code{NULL} means zero for \code{lower} and infinity for \code{upper}.
+In a bounded fit, rows with zero processed counts have zero implied
+probability. Vacuous bounds select the ordinary fit.}
 }
 \value{
 A list with the following values:
@@ -94,6 +102,9 @@ Since \eqn{\varphi}{phi} is finite everywhere, the problem is feasible and has a
 solution whenever \code{mu} lies in the affine hull of the observations with positive counts,
 in particular outside their convex hull \insertCite{owen2013self}{smoothemplik}.
 The implied probabilities may then be negative.
+With non-vacuous ratio bounds, the probabilities are constrained to be
+non-negative. The bounded fit reports \code{eta} for the centred observations
+and uses exit code 6 for certified infeasibility.
 
 With \eqn{u_i := 1 + \eta + \lambda' z^*_i}{u[i] := 1 + eta + lambda'Z[i]}, the implied probabilities are
 \eqn{p_i = (c_i/N) x_i}{p[i] = c[i]/N * x[i]}, where \eqn{\varphi'(x_i) = -u_i}{phi'(x[i]) = -u[i]}

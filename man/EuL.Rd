@@ -13,7 +13,10 @@ EuL(
   return.weights = FALSE,
   verbose = FALSE,
   weight.control = list(allow.negative = TRUE, renormalise = FALSE, tolerance = NULL,
-    truncate.to = 0)
+    truncate.to = 0),
+  lower = NULL,
+  upper = NULL,
+  newton.control = list()
 )
 }
 \arguments{
@@ -37,6 +40,15 @@ Default is memory-saving (\code{FALSE}).}
 
 \item{weight.control}{Named list of arguments passed to \code{\link[=processWeights]{processWeights()}},
 including \code{renormalise}, \code{tolerance}, and \code{truncate.to}.}
+
+\item{lower, upper}{Multiplicative bounds on each implied probability divided
+by its normalised processed count. Supply scalars or vectors in the original
+row order. \code{NULL} means zero for \code{lower} and infinity for \code{upper}.
+In a bounded fit, rows with zero processed counts have zero implied
+probability. Vacuous bounds select the ordinary fit.}
+
+\item{newton.control}{Newton settings described in \code{\link[=EL1]{EL1()}}. These are used
+for the bounded fit.}
 }
 \value{
 A list with the same structure as that in \code{\link[=EL1]{EL1()}}. The
@@ -64,6 +76,10 @@ mean vector is weighted by the inverse of the unconditional variance.
 Unlike empirical likelihood and exponential tilting, Euclidean likelihood
 permits negative implied weights. Consequently, the hypothesised mean need
 not belong to the convex hull of the observations.
+With non-vacuous ratio bounds, the fit constrains the probabilities to be
+non-negative and requires non-negative counts. The quadratic discrepancy
+retains the supplied variance weights \code{vt}. Code 6 denotes certified
+infeasibility for the bounded fit.
 
 The analytical solution requires the variance-weighted covariance matrix
 to be non-singular. Observations with zero count weights but positive

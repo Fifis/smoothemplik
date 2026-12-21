@@ -13,7 +13,9 @@ ET(
   deriv = FALSE,
   weight.control = list(allow.negative = FALSE, renormalise = FALSE, tolerance = NULL,
     truncate.to = 0),
-  newton.control = list()
+  newton.control = list(),
+  lower = NULL,
+  upper = NULL
 )
 }
 \arguments{
@@ -50,6 +52,12 @@ the count-weighted sample mean towards the hypothesised value.}
 }
 
 For \code{\link[=HD]{HD()}} and general-power \code{\link[=CR]{CR()}}, \code{steptol} and \code{ftol} default to zero.}
+
+\item{lower, upper}{Multiplicative bounds on each implied probability divided
+by its normalised processed count. Supply scalars or vectors in the original
+row order. \code{NULL} means zero for \code{lower} and infinity for \code{upper}.
+In a bounded fit, rows with zero processed counts have zero implied
+probability. Vacuous bounds select the ordinary fit.}
 }
 \value{
 A list with the following values:
@@ -143,6 +151,9 @@ The reason it does not need Taylor approximation is, its objective function is d
 However, a finite solution for lambda exists only if \code{mu}
 belongs to the relative interior of the convex hull of the
 observations with strictly positive processed counts.
+A bounded fit clips the exponential factors in the dual and estimates the
+normalisation multiplier jointly. It returns code 6 for certified
+infeasibility.
 }
 \examples{
 # Uni-variate exponential tilting

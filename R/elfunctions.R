@@ -20,9 +20,17 @@
 #'   including `renormalise`, `tolerance`, and `truncate.to`.
 #' @param log.control List of arguments passed to [logTaylor()].
 #' @param verbose Logical: if `TRUE`, prints warnings.
+#' @inheritParams EL1
+#' @param newton.control Newton settings described in [EL1()]. These are used
+#'   for the bounded fit.
 #'
 #' @details
 #' This function provides the core functionality for univariate empirical likelihood.
+#' With ratio bounds, the shared dual solver estimates both the scalar moment
+#' multiplier and the normalisation multiplier. Directional derivatives still
+#' refer to the scalar target `mu`. The Brent bracket and its estimated
+#' precision pertain to the unbounded fit. Code 6 denotes certified
+#' infeasibility for the bounded fit.
 #' The technical details is given in \insertCite{cosma2019inference}{smoothemplik},
 #' although the algorithm used in that paper is slower than the one provided by this function.
 #'
@@ -116,7 +124,8 @@
 EL0 <- function(z, mu = NULL, ct = NULL, shift = NULL, return.weights = FALSE,
                 boundary.tolerance = 1e-9, deriv = FALSE, verbose = FALSE,
                 weight.control = list(allow.negative = FALSE, renormalise = FALSE, tolerance = NULL, truncate.to = 0),
-                log.control = list(order = NULL, lower = NULL, upper = NULL)
+                log.control = list(order = NULL, lower = NULL, upper = NULL),
+                lower = NULL, upper = NULL, newton.control = list()
 ) {
   if (NCOL(z) > 1) stop("Only one-dimensional vectors or matrices are supported.")
   if (is.data.frame(z)) z <- as.matrix(z)
@@ -136,6 +145,17 @@ EL0 <- function(z, mu = NULL, ct = NULL, shift = NULL, return.weights = FALSE,
   wghts <- gelSolverWeights(ct, n, verbose, weight.control)
   ct <- wghts$ct
   nonz <- wghts$nonz
+
+  if (!is.null(lower) || !is.null(upper)) {
+    # Bounded EL needs both the scalar moment multiplier and an intercept.
+    # Retain EL0's target-coordinate derivatives and original vector names.
+    ordinary <- all(is.finite(shift[nonz]) & shift[nonz] == 0) &&
+      (is.null(log.control$order) || !is.finite(log.control$order) || log.control$order == 0)
+    control <- newtonControls(newtonFitArguments(newton.control, verbose)$newton.control)
+    fit <- boundedGELFit(as.matrix(z), mu, ct[nonz], nonz, lower, upper, 0, return.weights, deriv, control,
+                         scalar = TRUE, ordinary = ordinary)
+    if (!is.null(fit)) return(fit)
+  }
 
   if (return.weights) {
     wts <- numeric(n)
@@ -341,7 +361,8 @@ EL0 <- function(z, mu = NULL, ct = NULL, shift = NULL, return.weights = FALSE,
 #' @param lower,upper Multiplicative bounds on each implied probability divided
 #'   by its normalised processed count. Supply scalars or vectors in the original
 #'   row order. `NULL` means zero for `lower` and infinity for `upper`.
-#'   Rows with zero processed counts have zero implied probability.
+#'   In a bounded fit, rows with zero processed counts have zero implied
+#'   probability. Vacuous bounds select the ordinary fit.
 #' @param weight.control List of arguments passed to [processWeights()].
 #' @param log.control A named list containing the order of Taylor expansion of the logarithm
 #' (positive even integer such that the Taylor approximation of this order to
@@ -484,6 +505,12 @@ EL1 <- function(z, mu = NULL, ct = NULL, shift = NULL, lambda.init = NULL,
   nonz <- wghts$nonz
   if (length(nonz) == 0) stop("Processed weights ct must have at least one weight.")
 
+  if (!is.null(lower) || !is.null(upper)) {
+    fit <- boundedGELFit(z, mu, ct[nonz], nonz, lower, upper, lambda.init, return.weights, deriv, newton,
+                         ordinary = is.na(log.control$order) && shift == 0)
+    if (!is.null(fit)) return(fit)
+  }
+
   znames <- rownames(z)
   z <- z[nonz, , drop = FALSE]
   ct <- ct[nonz]
@@ -492,24 +519,11 @@ EL1 <- function(z, mu = NULL, ct = NULL, shift = NULL, lambda.init = NULL,
 
   # Strict coordinate separation provides a fast infeasibility certificate.
   # The native ordinary solver also checks proper faces and oblique separations.
-  bounded <- !is.null(lower) || !is.null(upper)
-  if (!bounded && is.na(log.control$order) && shift == 0 && outsideMomentBox(z, mu, ct))
+  if (is.na(log.control$order) && shift == 0 && outsideMomentBox(z, mu, ct))
     return(momentBoxFailure(n, d, znames, return.weights, deriv, verbose))
 
   args <- c(list(z = z, ct = ct, mu = mu, shift = shift, lambda_init = lambda.init, return_weights = return.weights,
                  order = log.control$order, lower = log.control$lower, upper = log.control$upper, deriv = deriv), newton)
-  if (bounded) {
-    # Match the user's vector bounds to the rows still carrying positive counts.
-    limits <- list(ratio_lower = lower, ratio_upper = upper)
-    for (name in names(limits)) {
-      bound <- limits[[name]]
-      if (is.null(bound)) next
-      if (!is.numeric(bound) || is.complex(bound) || !length(bound) %in% c(1L, n))
-        stop("The ratio bounds lower and upper must be numeric, with length one or the number of observations.")
-      if (length(bound) != 1L) limits[[name]] <- bound[nonz]
-    }
-    args <- c(args, limits)
-  }
   ret <- do.call(ELCPP, args)
 
   # Restore zero-weight observations
@@ -523,6 +537,49 @@ EL1 <- function(z, mu = NULL, ct = NULL, shift = NULL, lambda.init = NULL,
   if (ret$exitcode > 0) ret$logelr <- -Inf
 
   return(ret)
+}
+
+# Match bounds to the same support as the processed counts. Euclidean likelihood
+# can keep zero counts on its variance support, but their bounded mass is fixed at zero.
+boundedGELFit <- function(z, mu, counts, nonz, lower, upper, lambda.init, return.weights, deriv, newton,
+                          gamma = -1, quartic = FALSE, vt = NULL, scalar = FALSE, ordinary = TRUE) {
+  n <- nrow(z)
+  if (!is.null(vt)) {
+    keep <- counts != 0
+    counts <- counts[keep]
+    vt <- vt[keep]
+    nonz <- nonz[keep]
+  }
+  limits <- list(ratio_lower = lower, ratio_upper = upper)
+  for (name in names(limits)) {
+    bound <- limits[[name]]
+    if (is.null(bound)) next
+    if (!is.numeric(bound) || is.complex(bound) || !length(bound) %in% c(1L, n))
+      stop("The ratio bounds lower and upper must be numeric, with length one or the number of observations.")
+    if (length(bound) != 1L) limits[[name]] <- bound[nonz]
+  }
+  ret <- do.call(boundedGELCPP, c(list(z = z[nonz, , drop = FALSE], mu = mu, ct = counts, lambda_init = lambda.init,
+                                     return_weights = return.weights, deriv = deriv, gamma = gamma, quartic = quartic,
+                                     scalar = scalar, ordinary = ordinary, vt = vt), limits, newton))
+  if (is.null(ret)) return(NULL)
+  if (return.weights) {
+    wts <- numeric(n)
+    names(wts) <- rownames(z)
+    wts[nonz] <- ret$wts
+    ret$wts <- wts
+  }
+
+  # Carry the diagnostics expected by the scalar and Euclidean interfaces.
+  if (scalar || !is.null(vt)) {
+    ret$bracket <- c(-Inf, Inf)
+    ret$message <- switch(as.character(ret$exitcode), "0" = "Successful bounded GEL fit.",
+                          "1" = "Bounded GEL exhausted the iteration budget.",
+                          "6" = "The target has no finite fit under the ratio bounds.",
+                          "Could not verify the mass, moments, and ratio bounds.")
+    ret[c("gradnorm", "ndec")] <- NULL
+    if (scalar) ret$estim.prec <- NA_real_ else ret$deriv <- NULL
+  }
+  ret
 }
 
 #' Compute empirical likelihood on a trajectory
@@ -612,6 +669,10 @@ ctracelr <- function(z, ct = NULL, mu0, mu1, N = 5, verbose = FALSE, ..., newton
 #' Unlike empirical likelihood and exponential tilting, Euclidean likelihood
 #' permits negative implied weights. Consequently, the hypothesised mean need
 #' not belong to the convex hull of the observations.
+#' With non-vacuous ratio bounds, the fit constrains the probabilities to be
+#' non-negative and requires non-negative counts. The quadratic discrepancy
+#' retains the supplied variance weights `vt`. Code 6 denotes certified
+#' infeasibility for the bounded fit.
 #'
 #' The analytical solution requires the variance-weighted covariance matrix
 #' to be non-singular. Observations with zero count weights but positive
@@ -648,10 +709,11 @@ ctracelr <- function(z, ct = NULL, mu0, mu1, N = 5, verbose = FALSE, ..., newton
 #' colSums(a$wts * z)  # Zero
 EuL <- function(z, mu = NULL, ct = NULL, vt = NULL, shift = NULL,
                 return.weights = FALSE, verbose = FALSE,
-                weight.control = list(allow.negative = TRUE, renormalise = FALSE, tolerance = NULL, truncate.to = 0)
+                weight.control = list(allow.negative = TRUE, renormalise = FALSE, tolerance = NULL, truncate.to = 0),
+                lower = NULL, upper = NULL, newton.control = list()
 ) {
   data <- euclideanData(z, mu, ct, vt, shift, verbose, weight.control)
-  fitEuclidean(data$z, data$mu, data$ct, data$vt, data$nonz, return.weights, verbose)
+  fitEuclidean(data$z, data$mu, data$ct, data$vt, data$nonz, return.weights, verbose, lower, upper, newton.control)
 }
 
 
@@ -696,10 +758,20 @@ euclideanData <- function(z, mu = NULL, ct = NULL, vt = NULL, shift = NULL, verb
 }
 
 
-fitEuclidean <- function(z, mu, ct, vt, nonz, return.weights, verbose) {
+fitEuclidean <- function(z, mu, ct, vt, nonz, return.weights, verbose, lower = NULL, upper = NULL, newton.control = list()) {
   # Analytical solution using the retained observations and normalised counts,
   # scaled by the total count N as in EL1 (N = 1 if the counts have been re-normalised)
   N <- sum(ct)
+  if (!is.null(lower) || !is.null(upper)) {
+    newton <- newtonControls(newtonFitArguments(newton.control, verbose)$newton.control)
+    verbose <- newton$verbose
+    fit <- boundedGELFit(z, mu, ct, nonz, lower, upper, numeric(ncol(z)), return.weights, FALSE, newton,
+                         gamma = 1, vt = vt)
+    if (!is.null(fit)) {
+      attr(fit, "total.count") <- N
+      return(fit)
+    }
+  }
   ret <- EuLCPP(z = z[nonz, , drop = FALSE], mu = mu, ct = ct / N, vt = vt, return_weights = return.weights, verbose = verbose)
   ret$logelr <- N * ret$logelr
   attr(ret, "total.count") <- N
@@ -782,6 +854,9 @@ fitEuclidean <- function(z, mu, ct, vt, nonz, return.weights, verbose) {
 #' However, a finite solution for lambda exists only if `mu`
 #' belongs to the relative interior of the convex hull of the
 #' observations with strictly positive processed counts.
+#' A bounded fit clips the exponential factors in the dual and estimates the
+#' normalisation multiplier jointly. It returns code 6 for certified
+#' infeasibility.
 #'
 #' @return A list with the following values:
 #'
@@ -846,7 +921,7 @@ fitEuclidean <- function(z, mu, ct, vt, nonz, return.weights, verbose) {
 ET <- function(z, mu = NULL, ct = NULL, lambda.init = NULL,
                return.weights = FALSE, deriv = FALSE,
                weight.control = list(allow.negative = FALSE, renormalise = FALSE, tolerance = NULL, truncate.to = 0),
-               newton.control = list()) {
+               newton.control = list(), lower = NULL, upper = NULL) {
   if (is.null(dim(z)) || is.data.frame(z)) z <- as.matrix(z)
   n <- nrow(z)
   d <- ncol(z)
@@ -864,6 +939,10 @@ ET <- function(z, mu = NULL, ct = NULL, lambda.init = NULL,
   ct <- wghts$ct
   nonz <- wghts$nonz
 
+  if (!is.null(lower) || !is.null(upper)) {
+    fit <- boundedGELFit(z, mu, ct[nonz], nonz, lower, upper, lambda.init, return.weights, deriv, newton, gamma = 0)
+    if (!is.null(fit)) return(fit)
+  }
   active <- z[nonz, , drop = FALSE]
   if (all(is.finite(lambda.init))) {
     box <- momentBoxStatus(active, mu, ct[nonz])
@@ -923,6 +1002,9 @@ ET <- function(z, mu = NULL, ct = NULL, lambda.init = NULL,
 #' optimisation and receive zero probability. A finite multiplier fit
 #' requires `mu` in the relative interior of the convex hull of the
 #' observations with strictly positive processed counts.
+#' With ratio bounds, the optimiser jointly fits the normalisation and moment
+#' multipliers. The reported `lam` is the moment multiplier of that joint
+#' problem. Code 6 denotes certified infeasibility for the bounded fit.
 #'
 #' @return A list with `logelr`, the fitted score, `lam`, the
 #' multiplier, and `wts`, the implied probabilities in the original row
@@ -953,7 +1035,7 @@ ET <- function(z, mu = NULL, ct = NULL, lambda.init = NULL,
 HD <- function(z, mu = NULL, ct = NULL, lambda.init = NULL,
                return.weights = FALSE, deriv = FALSE,
                weight.control = list(allow.negative = FALSE, renormalise = FALSE, tolerance = NULL, truncate.to = 0),
-               newton.control = list()) {
+               newton.control = list(), lower = NULL, upper = NULL) {
   if (is.null(dim(z)) || is.data.frame(z)) z <- as.matrix(z)
   n <- nrow(z)
   d <- ncol(z)
@@ -971,6 +1053,10 @@ HD <- function(z, mu = NULL, ct = NULL, lambda.init = NULL,
   weights <- gelSolverWeights(ct, n, verbose, weight.control)
   nonz <- weights$nonz
   counts <- weights$ct[nonz]
+  if (!is.null(lower) || !is.null(upper)) {
+    fit <- boundedGELFit(z, mu, counts, nonz, lower, upper, lambda.init, return.weights, deriv, newton, gamma = -0.5)
+    if (!is.null(fit)) return(fit)
+  }
   active <- z[nonz, , drop = FALSE]
 
   if (all(is.finite(lambda.init))) {
@@ -1019,6 +1105,9 @@ HD <- function(z, mu = NULL, ct = NULL, lambda.init = NULL,
 #' solution whenever `mu` lies in the affine hull of the observations with positive counts,
 #' in particular outside their convex hull \insertCite{owen2013self}{smoothemplik}.
 #' The implied probabilities may then be negative.
+#' With non-vacuous ratio bounds, the probabilities are constrained to be
+#' non-negative. The bounded fit reports `eta` for the centred observations
+#' and uses exit code 6 for certified infeasibility.
 #'
 #' With \eqn{u_i := 1 + \eta + \lambda' z^*_i}{u[i] := 1 + eta + lambda'Z[i]}, the implied probabilities are
 #' \eqn{p_i = (c_i/N) x_i}{p[i] = c[i]/N * x[i]}, where \eqn{\varphi'(x_i) = -u_i}{phi'(x[i]) = -u[i]}
@@ -1083,7 +1172,7 @@ HD <- function(z, mu = NULL, ct = NULL, lambda.init = NULL,
 QEL <- function(z, mu = NULL, ct = NULL, shift = NULL, lambda.init = NULL,
                 return.weights = FALSE, deriv = FALSE,
                 weight.control = list(allow.negative = FALSE, renormalise = FALSE, tolerance = NULL, truncate.to = 0),
-                newton.control = list()) {
+                newton.control = list(), lower = NULL, upper = NULL) {
   if (is.null(dim(z)) || is.data.frame(z)) z <- as.matrix(z)
   n <- nrow(z)
   d <- ncol(z)
@@ -1107,6 +1196,11 @@ QEL <- function(z, mu = NULL, ct = NULL, shift = NULL, lambda.init = NULL,
   ct <- wghts$ct
   nonz <- wghts$nonz
   if (length(nonz) == 0) stop("Processed weights ct must have at least one weight.")
+
+  if (!is.null(lower) || !is.null(upper)) {
+    fit <- boundedGELFit(z, mu, ct[nonz], nonz, lower, upper, lambda.init, return.weights, deriv, newton, quartic = TRUE)
+    if (!is.null(fit)) return(fit)
+  }
 
   znames <- rownames(z)
   z <- z[nonz, , drop = FALSE]
@@ -1138,6 +1232,8 @@ QEL <- function(z, mu = NULL, ct = NULL, shift = NULL, lambda.init = NULL,
 #'
 #' @inheritParams EL
 #' @inheritParams EL1
+#' @param newton.control Newton settings passed to [EL1()]. [EL0()] accepts
+#'   only `verbose` in this list.
 #' @param order `1L` for first-order EEL or `2L` for Bartlett-based EEL.
 #' @param expansion Positive multiplier of the count total in the denominator
 #'   of the composite expansion factor. The default is `2`. Figure 1 of
@@ -1438,8 +1534,11 @@ eelFit <- function(z, mu, ct, evaluate, control, return.weights, deriv, verbose,
 #' At `gamma = 1`, [EuL()] provides the signed quadratic fit. The
 #' variance weights default to `vt = ct` in this branch, so both sets
 #' of weights agree for the one-weight Cressie--Read problem. An explicit
-#' `vt` is passed through to [EuL()]. In this branch only `verbose` is accepted
-#' in `newton.control` and controls the Euclidean fit diagnostics.
+#' `vt` is passed through to [EuL()]. For the unbounded Euclidean fit
+#' `newton.control` accepts `verbose`.
+#'
+#' A bounded fit reports the moment multiplier of the joint normalisation and
+#' calibration problem, and uses exit code 6 for certified infeasibility.
 #'
 #' @return A list in the format of the selected solver. General powers use
 #'   the fields documented in [HD()], with `lam` in the Newey--Smith
@@ -1448,10 +1547,12 @@ eelFit <- function(z, mu, ct, evaluate, control, return.weights, deriv, verbose,
 #'   valid fit supported by its on-face observations.
 #'   Directional derivatives are unavailable along rays that
 #'   cross a hull face. If requested, the second directional derivative can be
-#'   `NA` at a clipping threshold or with a singular Hessian.
+#'   `NA` at a clipping threshold or with a singular Hessian. Derivatives
+#'   can be unavailable when the fitted probabilities require a rounding
+#'   correction near a power cutoff.
 #' @seealso [EL()], [GEL()], [SGEL()]
 #' @export
-CR <- function(z, mu = NULL, ct = NULL, gamma = -1, return.weights = FALSE, newton.control = list(), ...) {
+CR <- function(z, mu = NULL, ct = NULL, gamma = -1, return.weights = FALSE, newton.control = list(), ..., lower = NULL, upper = NULL) {
   args <- list(...)
   # In-package callers pass this token after checking the power, arguments,
   # and moment data. Direct calls still prepare all three here.
@@ -1462,7 +1563,9 @@ CR <- function(z, mu = NULL, ct = NULL, gamma = -1, return.weights = FALSE, newt
   backend <- if (gamma == -1) EL else if (gamma == -0.5) HD else if (gamma == 0) ET else if (gamma == 1) EuL
   if (!is.null(backend)) {
     if (gamma == 1 && !"vt" %in% names(args)) args$vt <- ct
-    settings <- newtonFitArguments(newton.control, uses.newton = gamma != 1)
+    bounded <- !is.null(lower) || !is.null(upper)
+    settings <- newtonFitArguments(newton.control, uses.newton = gamma != 1 || bounded)
+    if (bounded) settings <- c(settings, list(lower = lower, upper = upper))
     return(do.call(backend, c(list(z = z, mu = mu, ct = ct, return.weights = return.weights), settings, args)))
   }
 
@@ -1490,6 +1593,11 @@ CR <- function(z, mu = NULL, ct = NULL, gamma = -1, return.weights = FALSE, newt
   weights <- gelSolverWeights(ct, n, verbose, control$weight.control)
   nonz <- weights$nonz
   counts <- weights$ct[nonz]
+  if (!is.null(lower) || !is.null(upper)) {
+    fit <- boundedGELFit(z, mu, counts, nonz, lower, upper, lambda.init, return.weights, control$deriv, control$newton,
+                         gamma = gamma)
+    if (!is.null(fit)) return(fit)
+  }
   active <- z[nonz, , drop = FALSE]
   if (all(is.finite(lambda.init))) {
     box <- momentBoxStatus(active, mu, counts)
@@ -1551,7 +1659,6 @@ newtonFitArguments <- function(control, verbose = FALSE, uses.newton = TRUE) {
 #' Empirical likelihood with automatic dimension selection
 #'
 #' Calls [EL0()] for a scalar moment and [EL1()] for vector moments.
-#' With ratio bounds, the automatic selection uses [EL1()] for either case.
 #' Use [GEL()] to select other estimators or augment the sample.
 #'
 #' @inheritParams EL1
@@ -1559,8 +1666,8 @@ newtonFitArguments <- function(control, verbose = FALSE, uses.newton = TRUE) {
 #'   columns of `z`. Supply `"EL1"` to use the multivariate solver
 #'   for a scalar moment.
 #' @param verbose Logical. Print fit diagnostics and set the default solver verbosity.
-#' @param newton.control Newton settings passed to [EL1()]. [EL0()] accepts
-#'   only `verbose` in this list.
+#' @param newton.control Newton settings passed to [EL1()] or to the bounded
+#'   solver. The unbounded [EL0()] fit accepts `verbose` in this list.
 #' @param ... Additional arguments passed to the selected solver.
 #' @return The selected solver's result, with its name in the `"method"` attribute.
 #' @seealso [GEL()], [EL0()], [EL1()]
@@ -1573,10 +1680,9 @@ EL <- function(z, ct = NULL, mu = NULL, shift = NULL,
                lower = NULL, upper = NULL) {
   type <- match.arg(type)
   bounded <- !is.null(lower) || !is.null(upper)
-  if (type == "EL") type <- if (!bounded && NCOL(z) == 1L) "EL0" else "EL1"
-  if (bounded && type == "EL0") stop("Ratio bounds in EL currently require the EL1 solver.", call. = FALSE)
+  if (type == "EL") type <- if (NCOL(z) == 1L) "EL0" else "EL1"
   backend <- if (type == "EL0") EL0 else EL1
-  settings <- newtonFitArguments(newton.control, verbose, uses.newton = type == "EL1")
+  settings <- newtonFitArguments(newton.control, verbose, uses.newton = type == "EL1" || bounded)
   if (bounded) settings <- c(settings, list(lower = lower, upper = upper))
   res <- do.call(backend, c(list(z = z, ct = ct, mu = mu, shift = shift, return.weights = return.weights), settings, list(...)))
   attr(res, "method") <- type
@@ -1611,7 +1717,7 @@ EL <- function(z, ct = NULL, mu = NULL, shift = NULL,
 #' @param verbose Logical. Report weight processing and set the default solver verbosity.
 #' @param newton.control Newton settings described in [EL1()]. An explicit
 #'   `newton.control$verbose` overrides `verbose` for the selected solver.
-#'   The Brent and Euclidean solvers accept only `verbose` in this list.
+#'   The unbounded Brent and Euclidean solvers accept `verbose` in this list.
 #' @param scale Logical. Improve numerical stability and Hessian condition number by
 #'   dividing each centred moment by the 95th percentile of
 #'   its absolute values among the retained original observations. If that
@@ -1621,9 +1727,10 @@ EL <- function(z, ct = NULL, mu = NULL, shift = NULL,
 #'   For `type = "CR"`, supply the power as `gamma`. With extrapolation or
 #'   similarity mapping, `gamma` also accepts `"EL"`, `"ET"`, and `"HD"` as aliases for their usual powers.
 #' @details
-#' Ratio bounds are available for `type = "EL"` and `type = "EL1"` with
-#' `chull.fail = "none"`. Both use [EL1()] with bounds, including for a scalar
-#' moment.
+#' All estimators accept ratio bounds with `chull.fail = "none"`. A bounded
+#' fit preserves the chosen discrepancy and calibrates the bounded probabilities
+#' to the requested target. Code 6 denotes certified infeasibility. For EL,
+#' ratio bounds require the ordinary unshifted logarithm.
 #'
 #' Euclidean likelihood, including `type = "CR", gamma = 1`, does
 #' not accept convex-hull adjustments or extrapolation because they are unnecessary.
@@ -1670,9 +1777,8 @@ GEL <- function(z, ct = NULL, mu = NULL, shift = NULL, type = c("EL", "EL1", "EL
   chull.fail <- match.arg(chull.fail)
   args <- gelArguments(list(...))
   if (!is.null(lower) || !is.null(upper)) {
-    if (!type %in% c("EL", "EL1") || chull.fail != "none")
-      stop("Ratio bounds in GEL currently require EL or EL1 and chull.fail = 'none'.", call. = FALSE)
-    type <- "EL1"
+    if (chull.fail != "none")
+      stop("Ratio bounds in GEL require chull.fail = 'none'.", call. = FALSE)
     args$lower <- lower
     args$upper <- upper
   }
@@ -1692,6 +1798,7 @@ gelFit <- function(z, ct, mu, options, args = list(), shift = NULL, return.weigh
   euclidean <- options$euclidean
   extrapolate <- options$extrapolate
   extended <- !is.null(options$eel.control)
+  bounded <- !is.null(args[["lower"]]) || !is.null(args[["upper"]])
 
   # EuL prepares the data, count weights, and variance weights together so
   # the counts are processed on the variance support.
@@ -1783,7 +1890,10 @@ gelFit <- function(z, ct, mu, options, args = list(), shift = NULL, return.weigh
     # EuL can use observations with zero counts. Prepare its variance support
     # before choosing the scales, including the CR convention for default vt.
     if (type == "CR" && !"vt" %in% names(args)) args$vt <- ct
-    verbose <- newtonFitArguments(newton.control, verbose, uses.newton = FALSE)$verbose
+    eul.lower <- args[["lower"]]
+    eul.upper <- args[["upper"]]
+    args[c("lower", "upper")] <- NULL
+    if (!bounded) verbose <- newtonFitArguments(newton.control, verbose, uses.newton = FALSE)$verbose
     eul <- do.call(euclideanData, c(list(z = z, mu = mu, ct = ct, verbose = verbose, weight.control = weight.control,
                                         checked.data = checked.data), args))
     z <- eul$z
@@ -1845,11 +1955,11 @@ gelFit <- function(z, ct, mu, options, args = list(), shift = NULL, return.weigh
     need.weights <- restore.units && (length(scales) > 1L || type == "QEL")
     fit.weights <- if (need.weights) TRUE else return.weights
     if (euclidean) {
-      res <- fitEuclidean(z, mu, eul$ct, eul$vt, eul$nonz, fit.weights, verbose)
+      res <- fitEuclidean(z, mu, eul$ct, eul$vt, eul$nonz, fit.weights, verbose, eul.lower, eul.upper, newton.control)
     } else {
       backend <- switch(type, EL0 = EL0, EL1 = EL1, ET = ET, HD = HD, CR = CR, QEL = QEL)
       if (type == "CR") args <- c(args, list(gamma = gamma, .cr.checked = gelPreparedCounts))
-      settings <- newtonFitArguments(newton.control, verbose, uses.newton = type != "EL0")
+      settings <- newtonFitArguments(newton.control, verbose, uses.newton = type != "EL0" || bounded)
       if (extended) {
         # The map reuses the ordinary backend at each candidate inverse image.
         el <- type %in% c("EL0", "EL1") || (type == "CR" && gamma == -1)

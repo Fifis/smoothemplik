@@ -38,6 +38,39 @@ BEGIN_RCPP
     return rcpp_result_gen;
 END_RCPP
 }
+// boundedGELCPP
+SEXP boundedGELCPP(NumericMatrix z, NumericVector ct, NumericVector mu, NumericVector lambda_init, bool return_weights, Nullable<NumericVector> ratio_lower, Nullable<NumericVector> ratio_upper, double gamma, bool quartic, bool scalar, bool ordinary, Nullable<NumericVector> vt, bool deriv, double thresh, int itermax, bool verbose, double alpha, double beta, double backeps, double grad_tol, double step_tol, double f_tol, int stallmax);
+RcppExport SEXP _smoothemplik_boundedGELCPP(SEXP zSEXP, SEXP ctSEXP, SEXP muSEXP, SEXP lambda_initSEXP, SEXP return_weightsSEXP, SEXP ratio_lowerSEXP, SEXP ratio_upperSEXP, SEXP gammaSEXP, SEXP quarticSEXP, SEXP scalarSEXP, SEXP ordinarySEXP, SEXP vtSEXP, SEXP derivSEXP, SEXP threshSEXP, SEXP itermaxSEXP, SEXP verboseSEXP, SEXP alphaSEXP, SEXP betaSEXP, SEXP backepsSEXP, SEXP grad_tolSEXP, SEXP step_tolSEXP, SEXP f_tolSEXP, SEXP stallmaxSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< NumericMatrix >::type z(zSEXP);
+    Rcpp::traits::input_parameter< NumericVector >::type ct(ctSEXP);
+    Rcpp::traits::input_parameter< NumericVector >::type mu(muSEXP);
+    Rcpp::traits::input_parameter< NumericVector >::type lambda_init(lambda_initSEXP);
+    Rcpp::traits::input_parameter< bool >::type return_weights(return_weightsSEXP);
+    Rcpp::traits::input_parameter< Nullable<NumericVector> >::type ratio_lower(ratio_lowerSEXP);
+    Rcpp::traits::input_parameter< Nullable<NumericVector> >::type ratio_upper(ratio_upperSEXP);
+    Rcpp::traits::input_parameter< double >::type gamma(gammaSEXP);
+    Rcpp::traits::input_parameter< bool >::type quartic(quarticSEXP);
+    Rcpp::traits::input_parameter< bool >::type scalar(scalarSEXP);
+    Rcpp::traits::input_parameter< bool >::type ordinary(ordinarySEXP);
+    Rcpp::traits::input_parameter< Nullable<NumericVector> >::type vt(vtSEXP);
+    Rcpp::traits::input_parameter< bool >::type deriv(derivSEXP);
+    Rcpp::traits::input_parameter< double >::type thresh(threshSEXP);
+    Rcpp::traits::input_parameter< int >::type itermax(itermaxSEXP);
+    Rcpp::traits::input_parameter< bool >::type verbose(verboseSEXP);
+    Rcpp::traits::input_parameter< double >::type alpha(alphaSEXP);
+    Rcpp::traits::input_parameter< double >::type beta(betaSEXP);
+    Rcpp::traits::input_parameter< double >::type backeps(backepsSEXP);
+    Rcpp::traits::input_parameter< double >::type grad_tol(grad_tolSEXP);
+    Rcpp::traits::input_parameter< double >::type step_tol(step_tolSEXP);
+    Rcpp::traits::input_parameter< double >::type f_tol(f_tolSEXP);
+    Rcpp::traits::input_parameter< int >::type stallmax(stallmaxSEXP);
+    rcpp_result_gen = Rcpp::wrap(boundedGELCPP(z, ct, mu, lambda_init, return_weights, ratio_lower, ratio_upper, gamma, quartic, scalar, ordinary, vt, deriv, thresh, itermax, verbose, alpha, beta, backeps, grad_tol, step_tol, f_tol, stallmax));
+    return rcpp_result_gen;
+END_RCPP
+}
 // ELCPP
 List ELCPP(NumericMatrix z, NumericVector ct, NumericVector mu, double shift, NumericVector lambda_init, bool return_weights, NumericVector lower, NumericVector upper, int order, bool deriv, double thresh, int itermax, bool verbose, double alpha, double beta, double backeps, double grad_tol, double step_tol, double f_tol, int stallmax, Nullable<NumericVector> ratio_lower, Nullable<NumericVector> ratio_upper);
 RcppExport SEXP _smoothemplik_ELCPP(SEXP zSEXP, SEXP ctSEXP, SEXP muSEXP, SEXP shiftSEXP, SEXP lambda_initSEXP, SEXP return_weightsSEXP, SEXP lowerSEXP, SEXP upperSEXP, SEXP orderSEXP, SEXP derivSEXP, SEXP threshSEXP, SEXP itermaxSEXP, SEXP verboseSEXP, SEXP alphaSEXP, SEXP betaSEXP, SEXP backepsSEXP, SEXP grad_tolSEXP, SEXP step_tolSEXP, SEXP f_tolSEXP, SEXP stallmaxSEXP, SEXP ratio_lowerSEXP, SEXP ratio_upperSEXP) {
@@ -423,6 +456,7 @@ END_RCPP
 
 static const R_CallMethodDef CallEntries[] = {
     {"_smoothemplik_CRCPP", (DL_FUNC) &_smoothemplik_CRCPP, 17},
+    {"_smoothemplik_boundedGELCPP", (DL_FUNC) &_smoothemplik_boundedGELCPP, 23},
     {"_smoothemplik_ELCPP", (DL_FUNC) &_smoothemplik_ELCPP, 22},
     {"_smoothemplik_ETCPP", (DL_FUNC) &_smoothemplik_ETCPP, 16},
     {"_smoothemplik_EuLCPP", (DL_FUNC) &_smoothemplik_EuLCPP, 6},

@@ -15,7 +15,10 @@ EL0(
   verbose = FALSE,
   weight.control = list(allow.negative = FALSE, renormalise = FALSE, tolerance = NULL,
     truncate.to = 0),
-  log.control = list(order = NULL, lower = NULL, upper = NULL)
+  log.control = list(order = NULL, lower = NULL, upper = NULL),
+  lower = NULL,
+  upper = NULL,
+  newton.control = list()
 )
 }
 \arguments{
@@ -43,6 +46,15 @@ solution because it is too close to the boundary. Unit: fraction of the feasible
 including \code{renormalise}, \code{tolerance}, and \code{truncate.to}.}
 
 \item{log.control}{List of arguments passed to \code{\link[=logTaylor]{logTaylor()}}.}
+
+\item{lower, upper}{Multiplicative bounds on each implied probability divided
+by its normalised processed count. Supply scalars or vectors in the original
+row order. \code{NULL} means zero for \code{lower} and infinity for \code{upper}.
+In a bounded fit, rows with zero processed counts have zero implied
+probability. Vacuous bounds select the ordinary fit.}
+
+\item{newton.control}{Newton settings described in \code{\link[=EL1]{EL1()}}. These are used
+for the bounded fit.}
 }
 \value{
 A list with the following elements:
@@ -67,6 +79,11 @@ in \insertCite{owen2017weighted}{smoothemplik}.
 }
 \details{
 This function provides the core functionality for univariate empirical likelihood.
+With ratio bounds, the shared dual solver estimates both the scalar moment
+multiplier and the normalisation multiplier. Directional derivatives still
+refer to the scalar target \code{mu}. The Brent bracket and its estimated
+precision pertain to the unbounded fit. Code 6 denotes certified
+infeasibility for the bounded fit.
 The technical details is given in \insertCite{cosma2019inference}{smoothemplik},
 although the algorithm used in that paper is slower than the one provided by this function.
 
