@@ -21,7 +21,9 @@ EL1(
   weight.control = list(allow.negative = FALSE, renormalise = FALSE, tolerance = NULL,
     truncate.to = 0),
   log.control = list(order = NULL, lower = NULL, upper = NULL),
-  newton.control = list()
+  newton.control = list(),
+  lower = NULL,
+  upper = NULL
 )
 }
 \arguments{
@@ -66,6 +68,11 @@ lower (default \code{1/NROW(z)}) and upper (default \code{Inf}) bounds beyond wh
 }
 
 For \code{\link[=HD]{HD()}} and general-power \code{\link[=CR]{CR()}}, \code{steptol} and \code{ftol} default to zero.}
+
+\item{lower, upper}{Multiplicative bounds on each implied probability divided
+by its normalised processed count. Supply scalars or vectors in the original
+row order. \code{NULL} means zero for \code{lower} and infinity for \code{upper}.
+Rows with zero processed counts have zero implied probability.}
 }
 \value{
 A list with the following values:
@@ -78,6 +85,7 @@ failure the last trial weights may be returned for diagnosis.
 \item \code{exitcode} Integer termination code. Zero indicates success, 1 indicates an
 exhausted iteration budget, and 3 indicates an unverified numerical solution.
 Code 5 indicates certified infeasibility of strictly positive weights for ordinary EL.
+Code 6 indicates that the target has no finite EL fit under the ratio bounds.
 \item \code{iter} Number of iterations taken.
 \item \code{ndec} Newton decrement (see Boyd & Vandenberghe).
 \item \code{gradnorm} Norm of the gradient of log empirical likelihood.
@@ -98,6 +106,10 @@ processed counts, total mass one, and zero centred moments within numerical
 tolerance. The mass and the moment residuals (scaled by their column magnitudes)
 must be within the square root of machine precision. A verified separating
 plane rules out a full-support fit on a proper hull face or in the exterior.
+Ratio bounds use the ordinary, unshifted EL logarithm. The solver fits a
+separate normalisation multiplier and verifies the bounds and the calibration
+equations. A second derivative can be unavailable where a bound starts or
+ceases to bind.
 
 Implementation note: the EL solver also guarantees a descent direction; if the Newton step is non-descent or non-finite,
 it falls back to steepest descent (negative gradient), which keeps the line search well-behaved.

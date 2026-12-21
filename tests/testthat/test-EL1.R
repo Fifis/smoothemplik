@@ -69,6 +69,57 @@ test_that("EL1 validates its inputs and does not report unconverged fits", {
   expect_equal(far[c("logelr", "deriv", "exitcode")], list(logelr = -Inf, deriv = c(NA_real_, NA_real_), exitcode = 5L))
 })
 
+test_that("bounded EL agrees with analytical upper- and lower-bound fits", {
+  z <- 0:2
+  ct <- c(0.03, 0.47, 0.5)
+  mu <- 0.76
+  check <- function(fit, p, dp) {
+    expect_identical(fit$exitcode, 0L)
+    expect_equal(fit$wts, p, tolerance = 1e-10)
+    expect_equal(fit$logelr, sum(ct * log(p / ct)), tolerance = 1e-10)
+    radial.sign <- sign(mu - sum(ct * z) / sum(ct))
+    expect_equal(fit$deriv, c(radial.sign * sum(ct * dp / p), -sum(ct * (dp / p)^2)), tolerance = 1e-9)
+  }
+  check(EL1(z, mu, ct, upper = c(10, Inf, Inf), return.weights = TRUE, deriv = TRUE),
+        c(0.3, 0.64, 0.06), c(0, -1, 1))
+  check(EL1(z, mu, ct, lower = c(0, 0, 0.5), return.weights = TRUE, deriv = TRUE),
+        c(0.49, 0.26, 0.25), c(-1, 1, 0))
+
+  ordinary <- EL1(z, mu, ct, return.weights = TRUE)
+  expect_identical(EL1(z, mu, ct, lower = 0, upper = Inf, return.weights = TRUE), ordinary)
+  expect_equal(EL1(z, mu, ct, upper = 100, return.weights = TRUE)$wts, ordinary$wts, tolerance = 1e-10)
+})
+
+test_that("bounded EL refines early stops and keeps row-specific bounds aligned", {
+  z <- cbind(x = c(0, 77, 1, 2))
+  rownames(z) <- letters[1:4]
+  ct <- c(0.03, 0, 0.47, 0.5)
+  upper <- c(10, 0, Inf, Inf)
+  fit <- EL1(z, 0.76, ct, upper = upper, return.weights = TRUE, newton.control = list(ftol = 10))
+  expect_identical(fit$exitcode, 0L)
+  expect_gt(fit$iter, 1L)
+  expect_equal(fit$wts, stats::setNames(c(0.3, 0, 0.64, 0.06), letters[1:4]), tolerance = 1e-10)
+  expect_equal(EL(z, ct, 0.76, upper = upper, return.weights = TRUE)$wts, fit$wts, tolerance = 1e-10)
+  expect_equal(GEL(z, ct, 0.76, upper = upper, return.weights = TRUE)$wts, fit$wts, tolerance = 1e-10)
+  expect_error(EL1(z, 0.76, ct, lower = 1:2), "length one")
+  expect_error(EL1(z, 0.76, ct, lower = 2, upper = 1), "lower <= upper")
+  expect_error(EL1(z, 0.76, ct, shift = 0.1, upper = upper), "unshifted")
+})
+
+test_that("bounded EL distinguishes certified infeasibility from an iteration limit", {
+  z <- 0:2
+  ct <- c(0.03, 0.47, 0.5)
+  upper <- c(10, Inf, Inf)
+  impossible <- EL1(z, 0.74, ct, lower = 0.1, upper = upper, return.weights = TRUE)
+  expect_equal(impossible[c("exitcode", "logelr", "wts")], list(exitcode = 6L, logelr = -Inf, wts = numeric(3)))
+  expect_identical(EL1(z, 0.76, ct, upper = 0.99)$exitcode, 6L)
+  expect_identical(EL1(z, 0.76, ct, upper = upper, newton.control = list(itermax = 1))$exitcode, 1L)
+
+  # With these caps, x + y cannot attain 1.4 even though both 0.7 margins can.
+  square <- rbind(c(0, 0), c(0, 1), c(1, 0), c(1, 1))
+  expect_identical(EL1(square, c(0.7, 0.7), lower = 0.1, upper = c(Inf, Inf, Inf, 1.2))$exitcode, 6L)
+})
+
 
 test_that("each weight convention applies the appropriate square and diamond certificates", {
   square <- as.matrix(expand.grid(x = c(-1, 1), y = c(-1, 1)))

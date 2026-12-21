@@ -39,8 +39,8 @@ BEGIN_RCPP
 END_RCPP
 }
 // ELCPP
-List ELCPP(NumericMatrix z, NumericVector ct, NumericVector mu, double shift, NumericVector lambda_init, bool return_weights, NumericVector lower, NumericVector upper, int order, bool deriv, double thresh, int itermax, bool verbose, double alpha, double beta, double backeps, double grad_tol, double step_tol, double f_tol, int stallmax);
-RcppExport SEXP _smoothemplik_ELCPP(SEXP zSEXP, SEXP ctSEXP, SEXP muSEXP, SEXP shiftSEXP, SEXP lambda_initSEXP, SEXP return_weightsSEXP, SEXP lowerSEXP, SEXP upperSEXP, SEXP orderSEXP, SEXP derivSEXP, SEXP threshSEXP, SEXP itermaxSEXP, SEXP verboseSEXP, SEXP alphaSEXP, SEXP betaSEXP, SEXP backepsSEXP, SEXP grad_tolSEXP, SEXP step_tolSEXP, SEXP f_tolSEXP, SEXP stallmaxSEXP) {
+List ELCPP(NumericMatrix z, NumericVector ct, NumericVector mu, double shift, NumericVector lambda_init, bool return_weights, NumericVector lower, NumericVector upper, int order, bool deriv, double thresh, int itermax, bool verbose, double alpha, double beta, double backeps, double grad_tol, double step_tol, double f_tol, int stallmax, Nullable<NumericVector> ratio_lower, Nullable<NumericVector> ratio_upper);
+RcppExport SEXP _smoothemplik_ELCPP(SEXP zSEXP, SEXP ctSEXP, SEXP muSEXP, SEXP shiftSEXP, SEXP lambda_initSEXP, SEXP return_weightsSEXP, SEXP lowerSEXP, SEXP upperSEXP, SEXP orderSEXP, SEXP derivSEXP, SEXP threshSEXP, SEXP itermaxSEXP, SEXP verboseSEXP, SEXP alphaSEXP, SEXP betaSEXP, SEXP backepsSEXP, SEXP grad_tolSEXP, SEXP step_tolSEXP, SEXP f_tolSEXP, SEXP stallmaxSEXP, SEXP ratio_lowerSEXP, SEXP ratio_upperSEXP) {
 BEGIN_RCPP
     Rcpp::RObject rcpp_result_gen;
     Rcpp::RNGScope rcpp_rngScope_gen;
@@ -64,7 +64,9 @@ BEGIN_RCPP
     Rcpp::traits::input_parameter< double >::type step_tol(step_tolSEXP);
     Rcpp::traits::input_parameter< double >::type f_tol(f_tolSEXP);
     Rcpp::traits::input_parameter< int >::type stallmax(stallmaxSEXP);
-    rcpp_result_gen = Rcpp::wrap(ELCPP(z, ct, mu, shift, lambda_init, return_weights, lower, upper, order, deriv, thresh, itermax, verbose, alpha, beta, backeps, grad_tol, step_tol, f_tol, stallmax));
+    Rcpp::traits::input_parameter< Nullable<NumericVector> >::type ratio_lower(ratio_lowerSEXP);
+    Rcpp::traits::input_parameter< Nullable<NumericVector> >::type ratio_upper(ratio_upperSEXP);
+    rcpp_result_gen = Rcpp::wrap(ELCPP(z, ct, mu, shift, lambda_init, return_weights, lower, upper, order, deriv, thresh, itermax, verbose, alpha, beta, backeps, grad_tol, step_tol, f_tol, stallmax, ratio_lower, ratio_upper));
     return rcpp_result_gen;
 END_RCPP
 }
@@ -421,7 +423,7 @@ END_RCPP
 
 static const R_CallMethodDef CallEntries[] = {
     {"_smoothemplik_CRCPP", (DL_FUNC) &_smoothemplik_CRCPP, 17},
-    {"_smoothemplik_ELCPP", (DL_FUNC) &_smoothemplik_ELCPP, 20},
+    {"_smoothemplik_ELCPP", (DL_FUNC) &_smoothemplik_ELCPP, 22},
     {"_smoothemplik_ETCPP", (DL_FUNC) &_smoothemplik_ETCPP, 16},
     {"_smoothemplik_EuLCPP", (DL_FUNC) &_smoothemplik_EuLCPP, 6},
     {"_smoothemplik_HDCPP", (DL_FUNC) &_smoothemplik_HDCPP, 16},

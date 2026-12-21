@@ -5,8 +5,8 @@ CRCPP <- function(z, ct, mu, gamma, lambda_init, return_weights, deriv = FALSE, 
     .Call(`_smoothemplik_CRCPP`, z, ct, mu, gamma, lambda_init, return_weights, deriv, thresh, itermax, verbose, alpha, beta, backeps, grad_tol, step_tol, f_tol, stallmax)
 }
 
-ELCPP <- function(z, ct, mu, shift, lambda_init, return_weights, lower, upper, order, deriv = FALSE, thresh = 1e-16, itermax = 100L, verbose = FALSE, alpha = 0.3, beta = 0.8, backeps = 0.0, grad_tol = 1e-12, step_tol = 1e-12, f_tol = 1e-14, stallmax = 5L) {
-    .Call(`_smoothemplik_ELCPP`, z, ct, mu, shift, lambda_init, return_weights, lower, upper, order, deriv, thresh, itermax, verbose, alpha, beta, backeps, grad_tol, step_tol, f_tol, stallmax)
+ELCPP <- function(z, ct, mu, shift, lambda_init, return_weights, lower, upper, order, deriv = FALSE, thresh = 1e-16, itermax = 100L, verbose = FALSE, alpha = 0.3, beta = 0.8, backeps = 0.0, grad_tol = 1e-12, step_tol = 1e-12, f_tol = 1e-14, stallmax = 5L, ratio_lower = NULL, ratio_upper = NULL) {
+    .Call(`_smoothemplik_ELCPP`, z, ct, mu, shift, lambda_init, return_weights, lower, upper, order, deriv, thresh, itermax, verbose, alpha, beta, backeps, grad_tol, step_tol, f_tol, stallmax, ratio_lower, ratio_upper)
 }
 
 ETCPP <- function(z, ct, mu, lambda_init, return_weights, deriv = FALSE, thresh = 1e-16, itermax = 100L, verbose = FALSE, alpha = 0.3, beta = 0.8, backeps = 0.0, grad_tol = 1e-12, step_tol = 1e-12, f_tol = 1e-14, stallmax = 5L) {

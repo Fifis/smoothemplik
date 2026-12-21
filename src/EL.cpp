@@ -104,6 +104,284 @@ void elRefine(const arma::mat& Z, const arma::vec& w, arma::vec& lambda, arma::v
   }
 }
 
+// With bounds on p/q, normalisation has its own multiplier. For X = [1, z - mu],
+// minimise eta + sum(q * max_{L <= r <= U}(1 + log(r) - (1 + X * theta) * r)).
+// Clipping the ratio inside this conjugate preserves both calibration equations.
+struct BoundedEL {
+  const arma::mat& X;
+  const arma::vec &q, &lower, &upper;
+  const arma::vec inv_lower, inv_upper, log_lower, log_upper;
+
+  BoundedEL(const arma::mat& X, const arma::vec& q, const arma::vec& lower, const arma::vec& upper)
+    : X(X), q(q), lower(lower), upper(upper), inv_lower(1.0 / lower), inv_upper(1.0 / upper),
+      log_lower(arma::log(lower)), log_upper(arma::log(upper)) {}
+
+  // Only free rows contribute curvature. Precomputed thresholds keep the clipped
+  // branches linear and avoid taking a reciprocal on the wrong side of zero.
+  void tilt(const arma::vec& offset, arma::vec& p, arma::vec* curvature = nullptr, double* value = nullptr,
+            double* score = nullptr, bool* knot = nullptr) const {
+    p.set_size(q.n_elem);
+    if (curvature) curvature->set_size(q.n_elem);
+    for (arma::uword i = 0; i < q.n_elem; ++i) {
+      const double u = 1.0 + offset[i];
+      const bool capped = u <= inv_upper[i], floored = u >= inv_lower[i];
+      const bool free = !capped && !floored;
+      const double ratio = free ? 1.0 / u : (capped ? upper[i] : lower[i]);
+      p[i] = q[i] * ratio;
+      if (curvature) (*curvature)[i] = free ? p[i] * ratio : 0.0;
+      if (value || score) {
+        const double log_ratio = free ? (std::abs(offset[i]) < 1e-4 ? -std::log1p(offset[i]) : -std::log(u)) :
+          (capped ? log_upper[i] : log_lower[i]);
+        if (value) *value += q[i] * (free ? log_ratio : log_ratio + (1.0 - u * ratio));
+        if (score) {
+          // Use the centred discrepancy, whose linear part sums to zero at a fit.
+          const double delta = ratio - 1.0;
+          const double h = std::abs(delta) < 1e-4 ?
+            delta * delta * (0.5 + delta * (-1.0 / 3.0 + delta * (0.25 - delta / 5.0))) : delta - log_ratio;
+          *score -= q[i] * h;
+        }
+      }
+      if (knot && lower[i] != upper[i]) {
+        const double tolerance = 64.0 * std::numeric_limits<double>::epsilon() * std::abs(u);
+        *knot |= std::abs(u - inv_upper[i]) <= tolerance || std::abs(u - inv_lower[i]) <= tolerance;
+      }
+    }
+  }
+
+  arma::vec gradient(const arma::vec& p) const {
+    arma::vec g = -X.t() * p;
+    g[0] += 1.0;
+    return g;
+  }
+
+  List objective(const arma::vec& theta) const {
+    arma::vec p, curvature;
+    double value = theta[0];
+    tilt(X * theta, p, &curvature, &value);
+    return List::create(_["fn"] = value, _["gradient"] = wrap(gradient(p)),
+                        _["Hessian"] = wrap(arma::mat(X.t() * (X.each_col() % curvature))));
+  }
+};
+
+// Rcpp's Newton callback is synchronous. Restore the previous context on exit,
+// including on an exception or a nested R call.
+const BoundedEL* boundedELContext = nullptr;
+
+List boundedELNewton(const BoundedEL& fit, const arma::vec& theta, double thresh, int itermax, bool verbose,
+                     double alpha, double beta, double backeps, double grad_tol, double step_tol, double f_tol, int stallmax) {
+  struct RestoreContext {
+    const BoundedEL* previous;
+    ~RestoreContext() { boundedELContext = previous; }
+  } restore{boundedELContext};
+  boundedELContext = &fit;
+  Rcpp::InternalFunction objective(+[](SEXP thetaSEXP) -> SEXP {
+    NumericVector par(thetaSEXP);
+    return boundedELContext->objective(arma::vec(par.begin(), par.size(), false));
+  });
+  return dampedNewtonCPP(Rcpp::Function((SEXP)objective), NumericVector(theta.begin(), theta.end()), thresh,
+                        itermax, verbose, alpha, beta, backeps, grad_tol, step_tol, f_tol, stallmax);
+}
+
+// Polish premature objective stops with a line search on the directional gradient.
+// Doubling the step can leave a region of constant curvature when many rows are clipped.
+void refineBoundedEL(const BoundedEL& fit, arma::vec& theta, arma::vec& p, arma::vec& curvature, arma::vec& g,
+                     double tolerance, int& iter, int itermax) {
+  const int end = iter + std::min(itermax - iter, 24);
+  arma::vec offset = fit.X * theta;
+  arma::vec trial_p;
+  for (; iter < end && arma::norm(g, "inf") > tolerance; ++iter) {
+    const arma::mat H = fit.X.t() * (fit.X.each_col() % curvature);
+    arma::vec step;
+    if (!H.is_finite() || !arma::solve(step, H, -g, arma::solve_opts::likely_sympd + arma::solve_opts::no_approx) ||
+        arma::dot(step, g) >= 0.0) step = -g;
+    const arma::vec direction = fit.X * step;
+    auto slope = [&](double distance) {
+      fit.tilt(offset + distance * direction, trial_p);
+      return step[0] - arma::dot(direction, trial_p);
+    };
+
+    // A full Newton step usually suffices near the solution. If the moment residual
+    // remains large, bracket the minimum along the chosen descent direction.
+    const double error = arma::norm(g, "inf");
+    double right = 1.0, left = 0.0;
+    double derivative = slope(right);
+    arma::vec trial_g = fit.gradient(trial_p);
+    if (arma::norm(trial_g, "inf") > std::max(tolerance, 0.25 * error)) {
+      for (int j = 0; derivative < 0.0 && j < 32; ++j) {
+        left = right;
+        right *= 2.0;
+        derivative = slope(right);
+      }
+      if (!std::isfinite(derivative) || derivative < 0.0) break;
+      for (int j = 0; j < 36; ++j) {
+        const double middle = left + 0.5 * (right - left);
+        if (slope(middle) < 0.0) left = middle; else right = middle;
+      }
+      right = left + 0.5 * (right - left);
+      slope(right);
+      trial_g = fit.gradient(trial_p);
+    }
+    // The dual decreases along the exact line search. The largest residual can
+    // temporarily grow when the step changes which observations are clipped.
+    const arma::vec trial = theta + right * step;
+    if (!trial_g.is_finite() || !trial.is_finite() || arma::all(trial == theta)) break;
+    theta = trial;
+    offset = fit.X * theta;
+    fit.tilt(offset, p, &curvature);
+    g = fit.gradient(p);
+  }
+}
+
+// A direction separates the target if even its smallest attainable centred mean
+// is positive. Find that minimum by filling capacity in increasing score order.
+// If the multiplier is inconclusive, try directions from a closest-point search.
+bool boundedELSeparated(const arma::mat& Z, const arma::vec& lower, const arma::vec& upper, const arma::vec& lambda) {
+  const double spare = std::max(0.0, 1.0 - arma::accu(lower));
+  const arma::vec capacity = upper - lower;
+  const double total_capacity = arma::accu(capacity);
+  arma::vec start = lower;
+  if (total_capacity > 0.0) start += std::min(1.0, spare / total_capacity) * capacity;
+  arma::vec closest = Z.t() * start;
+  for (int j = -1; j < 40; ++j) {
+    const arma::vec& direction = j < 0 ? lambda : closest;
+    const double scale = arma::norm(direction, "inf");
+    if (!direction.is_finite() || scale == 0.0) {
+      if (j < 0) continue;
+      break;
+    }
+    const arma::vec projection = Z * (direction / scale);
+    const arma::uvec order = arma::sort_index(projection);
+    arma::vec p = lower;
+    double remaining = spare, threshold = projection[order[0]];
+    for (arma::uword i : order) {
+      threshold = projection[i];
+      if (remaining <= capacity[i]) { p[i] += remaining; break; }
+      p[i] = upper[i];
+      remaining -= capacity[i];
+    }
+
+    // This lower bound is valid for any threshold, even if the last fill rounded.
+    long double minimum = threshold;
+    for (arma::uword i = 0; i < lower.n_elem; ++i) {
+      const long double delta = static_cast<long double>(projection[i]) - threshold;
+      minimum += delta * (delta < 0.0L ? upper[i] : lower[i]);
+    }
+    const double rounding = 128.0 * std::numeric_limits<double>::epsilon() * Z.n_cols;
+    if (minimum > rounding) return true;
+    if (j < 0) continue;
+
+    // Move towards the extreme point by the exact minimiser on the segment.
+    const arma::vec step = Z.t() * p - closest;
+    const double square = arma::dot(step, step);
+    if (square == 0.0) break;
+    const double fraction = std::min(1.0, -arma::dot(closest, step) / square);
+    if (fraction <= rounding) break;
+    closest += fraction * step;
+  }
+  return false;
+}
+
+List fitBoundedEL(const NumericMatrix& z, const NumericVector& mu, const arma::mat& centred, const arma::vec& q, double N,
+                  const arma::vec& lower, const arma::vec& upper, const NumericVector& lambda_init, bool return_weights,
+                  bool deriv, double thresh, int itermax, bool verbose, double alpha, double beta, double backeps,
+                  double grad_tol, double step_tol, double f_tol, int stallmax) {
+  if (!centred.is_finite()) stop("ELCPP: Bounded EL needs finite centred moments.");
+  const double eps = std::numeric_limits<double>::epsilon();
+  const double tolerance = std::min(std::sqrt(eps), std::max(64.0 * eps, grad_tol));
+  const arma::uword d = centred.n_cols;
+  NumericVector lam(d, NA_REAL);
+  RObject wts = R_NilValue;
+  RObject derivs = deriv ? RObject(NumericVector(2, NA_REAL)) : RObject(R_NilValue);
+  int iter = 0;
+  double ndec = NA_REAL, gradnorm = NA_REAL, score = R_NegInf;
+
+  // The mass constraint implies p <= 1, even for an infinite user cap. This
+  // redundant cap lets Newton evaluate finite multipliers with non-positive
+  // denominators. A zero cap on a positive count rules out finite EL.
+  const arma::vec capped_upper = arma::min(upper, 1.0 / q);
+  const arma::vec mass_lower = q % lower, mass_upper = q % capped_upper;
+  const arma::rowvec minimum = arma::min(centred, 0), maximum = arma::max(centred, 0);
+  const bool outside = arma::any((minimum >= 0.0 && maximum > 0.0) || (maximum <= 0.0 && minimum < 0.0));
+  bool infeasible = outside || arma::any(upper == 0.0) || arma::any(lower > capped_upper) ||
+    arma::accu(mass_lower) > 1.0 + 64.0 * eps || arma::accu(mass_upper) < 1.0 - 64.0 * eps;
+  bool valid = false;
+  arma::vec p;
+  if (!infeasible) {
+    // Use the same binary column units as ordinary EL. Keep the intercept in
+    // probability units and convert only the moment multipliers on return.
+    const arma::vec units = moments::binaryUnits(arma::max(-minimum, maximum).t());
+    arma::mat X(centred.n_rows, d + 1);
+    X.col(0).ones();
+    X.cols(1, d) = centred.each_row() / units.t();
+    const arma::mat Z(X.colptr(1), X.n_rows, d, false, true);
+    const BoundedEL fit(X, q, lower, capped_upper);
+    arma::vec theta(d + 1, arma::fill::zeros);
+    theta.tail(d) = arma::vec(lambda_init.begin(), d) % units;
+    if (arma::any(theta != 0.0)) {
+      const double initial = fit.objective(theta)["fn"], origin = fit.objective(arma::zeros(d + 1))["fn"];
+      if (!std::isfinite(initial) || initial > origin) theta.zeros();
+    }
+    List opt = boundedELNewton(fit, theta, thresh, itermax, verbose, alpha, beta, backeps, grad_tol, step_tol, f_tol, stallmax);
+    iter = opt["counts"];
+    ndec = opt["ndec"];
+    NumericVector par = opt["par"];
+    theta = arma::vec(par.begin(), par.size(), false);
+    arma::vec curvature;
+    fit.tilt(X * theta, p, &curvature);
+    arma::vec g = fit.gradient(p);
+
+    if (g.is_finite() && arma::norm(g, "inf") > tolerance)
+      refineBoundedEL(fit, theta, p, curvature, g, tolerance, iter, itermax);
+
+    // A small decrement or a stationary objective is insufficient. Verify the
+    // returned probabilities directly before reporting a likelihood value.
+    valid = theta.is_finite() && p.is_finite() && arma::all(p > 0.0) &&
+      arma::all(p >= (1.0 - 64.0 * eps) * mass_lower) && arma::all(p <= (1.0 + 64.0 * eps) * mass_upper) &&
+      g.is_finite() && arma::norm(g, "inf") <= tolerance;
+    if (!valid)
+      infeasible = boundedELSeparated(Z, mass_lower, mass_upper, theta.tail(d));
+    if ((!valid || p.min() < 64.0 * eps) && !infeasible)
+      infeasible = moments::hullInfeasible(z, mu, Z, units, theta.tail(d), true);
+
+    const arma::vec lambda = theta.tail(d) / units;
+    gradnorm = N * arma::norm(g.tail(d) % units, 2);
+    if (valid && !infeasible && lambda.is_finite()) {
+      bool knot = false;
+      score = 0.0;
+      fit.tilt(X * theta, p, nullptr, nullptr, &score, deriv ? &knot : nullptr);
+      score *= N;
+      valid = std::isfinite(score);
+      if (valid) lam = NumericVector(lambda.begin(), lambda.end());
+      if (valid && deriv) {
+        const arma::vec ray = -Z.t() * q;
+        const double length = arma::norm(ray % units, 2);
+        if (arma::norm(ray, "inf") <= 64.0 * eps) {
+          derivs = NumericVector::create(0.0, 0.0);
+        } else {
+          // The intercept absorbs the translation of the centred design.
+          // The radial curvature is minus the inverse free-row Hessian along the ray.
+          arma::vec direction(d + 1, arma::fill::zeros), solved;
+          direction.tail(d) = ray / length;
+          const arma::mat H = X.t() * (X.each_col() % curvature);
+          if (arma::solve(solved, H, direction, arma::solve_opts::likely_sympd + arma::solve_opts::no_approx))
+            derivs = NumericVector::create(N * arma::dot(theta, direction),
+                                          knot ? NA_REAL : -N * arma::dot(direction, solved));
+        }
+      }
+    } else {
+      valid = false;
+    }
+  }
+
+  const int exitcode = infeasible ? 6 : (valid ? 0 : (iter == itermax ? 1 : 3));
+  if (verbose && exitcode == 6) warning("EL1: The target has no finite EL fit under the supplied ratio bounds.");
+  if (verbose && exitcode == 3) warning("EL1: Could not verify mass, moments, and ratio bounds.");
+  if (return_weights)
+    wts = infeasible ? NumericVector(centred.n_rows) : NumericVector(p.begin(), p.end());
+  return List::create(_["logelr"] = valid ? score : R_NegInf, _["lam"] = lam, _["wts"] = wts, _["deriv"] = derivs,
+                      _["exitcode"] = exitcode, _["iter"] = iter, _["ndec"] = ndec, _["gradnorm"] = infeasible ? NA_REAL : gradnorm);
+}
+
 } // namespace
 
 // [[Rcpp::export]]
@@ -113,7 +391,8 @@ List ELCPP(NumericMatrix z, NumericVector ct, NumericVector mu, double shift,
            double thresh = 1e-16, int itermax = 100, bool verbose = false,
            double alpha = 0.3, double beta = 0.8, double backeps = 0.0,
            double grad_tol = 1e-12, double step_tol = 1e-12,
-           double f_tol = 1e-14, int stallmax = 5) {
+           double f_tol = 1e-14, int stallmax = 5,
+           Nullable<NumericVector> ratio_lower = R_NilValue, Nullable<NumericVector> ratio_upper = R_NilValue) {
   const int n = z.nrow();
   const int d = z.ncol();
 
@@ -139,6 +418,30 @@ List ELCPP(NumericMatrix z, NumericVector ct, NumericVector mu, double shift,
   // Centre by the hypothesised mean
   arma::rowvec muA(mu.begin(), d, /*copy_aux_mem =*/ true);
   g_Z.each_row() -= muA;
+
+  // The legacy solver never constructs a bounded objective or checks ratio
+  // bounds unless the caller supplied at least one of the new arguments.
+  if (ratio_lower.isNotNull() || ratio_upper.isNotNull()) {
+    const NumericVector lo = ratio_lower.isNotNull() ? NumericVector(ratio_lower) : NumericVector::create(0.0);
+    const NumericVector hi = ratio_upper.isNotNull() ? NumericVector(ratio_upper) : NumericVector::create(R_PosInf);
+    if ((lo.size() != 1 && lo.size() != n) || (hi.size() != 1 && hi.size() != n))
+      stop("ELCPP: Ratio bounds must be scalars or match the number of retained observations.");
+    arma::vec L(n), U(n);
+    bool restricted = false;
+    for (int i = 0; i < n; ++i) {
+      L[i] = lo[lo.size() == 1 ? 0 : i];
+      U[i] = hi[hi.size() == 1 ? 0 : i];
+      if (!std::isfinite(L[i]) || L[i] < 0.0 || std::isnan(U[i]) || U[i] < L[i])
+        stop("ELCPP: Ratio bounds must satisfy 0 <= lower <= upper, with finite lower.");
+      restricted |= L[i] != 0.0 || std::isfinite(U[i]);
+    }
+    if (restricted) {
+      if (shift != 0.0 || order != NA_INTEGER)
+        stop("ELCPP: Ratio bounds require the ordinary, unshifted EL logarithm.");
+      return fitBoundedEL(z, mu, g_Z, g_ct / N, N, L, U, lambda_init, return_weights, deriv, thresh, itermax,
+                          verbose, alpha, beta, backeps, grad_tol, step_tol, f_tol, stallmax);
+    }
+  }
 
   const bool ordinary = shift == 0.0 && order == NA_INTEGER && g_Z.is_finite();
   const double eps = std::numeric_limits<double>::epsilon();

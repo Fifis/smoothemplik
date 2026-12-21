@@ -338,6 +338,10 @@ EL0 <- function(z, mu = NULL, ct = NULL, shift = NULL, return.weights = FALSE,
 #'   in sequential problems if supplied from the previous iteration.
 #' @param return.weights Logical: if `TRUE`, returns the empirical probabilities.
 #'   Default is memory-saving (`FALSE`).
+#' @param lower,upper Multiplicative bounds on each implied probability divided
+#'   by its normalised processed count. Supply scalars or vectors in the original
+#'   row order. `NULL` means zero for `lower` and infinity for `upper`.
+#'   Rows with zero processed counts have zero implied probability.
 #' @param weight.control List of arguments passed to [processWeights()].
 #' @param log.control A named list containing the order of Taylor expansion of the logarithm
 #' (positive even integer such that the Taylor approximation of this order to
@@ -371,6 +375,10 @@ EL0 <- function(z, mu = NULL, ct = NULL, shift = NULL, return.weights = FALSE,
 #' tolerance. The mass and the moment residuals (scaled by their column magnitudes)
 #' must be within the square root of machine precision. A verified separating
 #' plane rules out a full-support fit on a proper hull face or in the exterior.
+#' Ratio bounds use the ordinary, unshifted EL logarithm. The solver fits a
+#' separate normalisation multiplier and verifies the bounds and the calibration
+#' equations. A second derivative can be unavailable where a bound starts or
+#' ceases to bind.
 #'
 #' Implementation note: the EL solver also guarantees a descent direction; if the Newton step is non-descent or non-finite,
 #' it falls back to steepest descent (negative gradient), which keeps the line search well-behaved.
@@ -398,6 +406,7 @@ EL0 <- function(z, mu = NULL, ct = NULL, shift = NULL, return.weights = FALSE,
 #' - `exitcode` Integer termination code. Zero indicates success, 1 indicates an
 #'   exhausted iteration budget, and 3 indicates an unverified numerical solution.
 #'   Code 5 indicates certified infeasibility of strictly positive weights for ordinary EL.
+#'   Code 6 indicates that the target has no finite EL fit under the ratio bounds.
 #' - `iter` Number of iterations taken.
 #' - `ndec` Newton decrement (see Boyd & Vandenberghe).
 #' - `gradnorm` Norm of the gradient of log empirical likelihood.
@@ -439,7 +448,7 @@ EL1 <- function(z, mu = NULL, ct = NULL, shift = NULL, lambda.init = NULL,
                 return.weights = FALSE,  deriv = FALSE,
                 weight.control = list(allow.negative = FALSE, renormalise = FALSE, tolerance = NULL, truncate.to = 0),
                 log.control = list(order = NULL, lower = NULL, upper = NULL),
-                newton.control = list()) {
+                newton.control = list(), lower = NULL, upper = NULL) {
   if (is.null(dim(z)) || is.data.frame(z)) z <- as.matrix(z)
   n <- nrow(z)
   d <- ncol(z)
@@ -483,12 +492,25 @@ EL1 <- function(z, mu = NULL, ct = NULL, shift = NULL, lambda.init = NULL,
 
   # Strict coordinate separation provides a fast infeasibility certificate.
   # The native ordinary solver also checks proper faces and oblique separations.
-  if (is.na(log.control$order) && shift == 0 && outsideMomentBox(z, mu, ct))
+  bounded <- !is.null(lower) || !is.null(upper)
+  if (!bounded && is.na(log.control$order) && shift == 0 && outsideMomentBox(z, mu, ct))
     return(momentBoxFailure(n, d, znames, return.weights, deriv, verbose))
 
-  ret <- do.call(ELCPP, c(list(z = z, ct = ct, mu = mu, shift = shift, lambda_init = lambda.init,
-                              return_weights = return.weights, order = log.control$order,
-                              lower = log.control$lower, upper = log.control$upper, deriv = deriv), newton))
+  args <- c(list(z = z, ct = ct, mu = mu, shift = shift, lambda_init = lambda.init, return_weights = return.weights,
+                 order = log.control$order, lower = log.control$lower, upper = log.control$upper, deriv = deriv), newton)
+  if (bounded) {
+    # Match the user's vector bounds to the rows still carrying positive counts.
+    limits <- list(ratio_lower = lower, ratio_upper = upper)
+    for (name in names(limits)) {
+      bound <- limits[[name]]
+      if (is.null(bound)) next
+      if (!is.numeric(bound) || is.complex(bound) || !length(bound) %in% c(1L, n))
+        stop("The ratio bounds lower and upper must be numeric, with length one or the number of observations.")
+      if (length(bound) != 1L) limits[[name]] <- bound[nonz]
+    }
+    args <- c(args, limits)
+  }
+  ret <- do.call(ELCPP, args)
 
   # Restore zero-weight observations
   if (return.weights && !is.null(ret$wts)) {
@@ -1529,6 +1551,7 @@ newtonFitArguments <- function(control, verbose = FALSE, uses.newton = TRUE) {
 #' Empirical likelihood with automatic dimension selection
 #'
 #' Calls [EL0()] for a scalar moment and [EL1()] for vector moments.
+#' With ratio bounds, the automatic selection uses [EL1()] for either case.
 #' Use [GEL()] to select other estimators or augment the sample.
 #'
 #' @inheritParams EL1
@@ -1546,11 +1569,15 @@ newtonFitArguments <- function(control, verbose = FALSE, uses.newton = TRUE) {
 #' EL(-4:5, mu = 0, type = "EL1")
 #' @export
 EL <- function(z, ct = NULL, mu = NULL, shift = NULL,
-               type = c("EL", "EL1", "EL0"), return.weights = FALSE, verbose = FALSE, ..., newton.control = list()) {
+               type = c("EL", "EL1", "EL0"), return.weights = FALSE, verbose = FALSE, ..., newton.control = list(),
+               lower = NULL, upper = NULL) {
   type <- match.arg(type)
-  if (type == "EL") type <- if (NCOL(z) == 1L) "EL0" else "EL1"
+  bounded <- !is.null(lower) || !is.null(upper)
+  if (type == "EL") type <- if (!bounded && NCOL(z) == 1L) "EL0" else "EL1"
+  if (bounded && type == "EL0") stop("Ratio bounds in EL currently require the EL1 solver.", call. = FALSE)
   backend <- if (type == "EL0") EL0 else EL1
   settings <- newtonFitArguments(newton.control, verbose, uses.newton = type == "EL1")
+  if (bounded) settings <- c(settings, list(lower = lower, upper = upper))
   res <- do.call(backend, c(list(z = z, ct = ct, mu = mu, shift = shift, return.weights = return.weights), settings, list(...)))
   attr(res, "method") <- type
   res
@@ -1594,6 +1621,10 @@ EL <- function(z, ct = NULL, mu = NULL, shift = NULL,
 #'   For `type = "CR"`, supply the power as `gamma`. With extrapolation or
 #'   similarity mapping, `gamma` also accepts `"EL"`, `"ET"`, and `"HD"` as aliases for their usual powers.
 #' @details
+#' Ratio bounds are available for `type = "EL"` and `type = "EL1"` with
+#' `chull.fail = "none"`. Both use [EL1()] with bounds, including for a scalar
+#' moment.
+#'
 #' Euclidean likelihood, including `type = "CR", gamma = 1`, does
 #' not accept convex-hull adjustments or extrapolation because they are unnecessary.
 #'
@@ -1634,10 +1665,17 @@ EL <- function(z, ct = NULL, mu = NULL, shift = NULL,
 GEL <- function(z, ct = NULL, mu = NULL, shift = NULL, type = c("EL", "EL1", "EL0", "EuL", "ET", "HD", "CR", "QEL"),
                 chull.fail = c("none", "taylor", "wald", "adjusted", "adjusted2", "balanced", "extended"),
                 return.weights = FALSE, verbose = FALSE, ..., weight.control = list(), exgel.control = list(), scale = TRUE,
-                newton.control = list(), eel.control = list()) {
+                newton.control = list(), eel.control = list(), lower = NULL, upper = NULL) {
   type <- match.arg(type)
   chull.fail <- match.arg(chull.fail)
   args <- gelArguments(list(...))
+  if (!is.null(lower) || !is.null(upper)) {
+    if (!type %in% c("EL", "EL1") || chull.fail != "none")
+      stop("Ratio bounds in GEL currently require EL or EL1 and chull.fail = 'none'.", call. = FALSE)
+    type <- "EL1"
+    args$lower <- lower
+    args$upper <- upper
+  }
   gamma <- if ("gamma" %in% names(args)) args[["gamma"]] else -1
   options <- gelOptions(type, chull.fail, scale, gamma, eel.control)
   if (type == "CR") args$gamma <- NULL
