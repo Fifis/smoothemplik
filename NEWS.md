@@ -44,12 +44,18 @@ These bug fixes and features are scheduled for the upcoming releases.
 - DEV: Always try to minimise the number of unit tests whilst maximising coverage; try varying combinations of arguments at once
 - DEV: Check the release with `todor::todor_package()`, `lintr::lint_package()`, `R CMD check --as-cran`, and `goodpractice::gp()`
 
-# smoothemplik 0.1.1 (2026-12-28)
+# smoothemplik 0.1.1 (2026-12-23)
 
 - Added bounded estimation for all types supported by `GEL()`: useful for bounded calibration
 - Added verification of EL probabilities before reporting success to handle convex-hull violations
 - Fused all EL-like estimators into a single GEL C++ umbrella
 - Added a shared separating-plane check for all estimators
+- Added a compiled batch for `SGEL()` with `chull.fail = "none"`: one C++ call fits every local problem of a chunk
+- Moved `EL0()` to C++: Brent's root search on the dual derivative is 1.6--2.7x faster than the R version and
+  1.1--1.6x faster than Newton's method in `EL1()`
+- Changed moment scaling: each column is divided by an exact power of two near the 90th percentile of its absolute values
+- Sped up the Newton solvers with a Horner kernel for the extended logarithm and one function evaluation per accepted step;
+  EL fits run about twice as fast, and HD, ET, and QEL fits up to 30% faster
 
 # smoothemplik 0.1.0 (2026-12-20)
 

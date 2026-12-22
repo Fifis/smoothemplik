@@ -54,14 +54,24 @@ brentMin <- function(f, interval, lower = NA_real_, upper = NA_real_, tol = 1e-8
 #' @param upper Scalar: the upper end point of the search interval. Not necessary if `interval` is provided.
 #' @param f_lower Scalar. The value of `f(lower)`, if already known.
 #' @param f_upper Scalar. The value of `f(upper)`, if already known.
-#' @param extendInt Character. Controls interval extension, as in [`uniroot()`][stats::uniroot()].
+#' @param extendInt Character. Controls interval extension. The first four modes are those of
+#'   [`uniroot()`][stats::uniroot()]; `"right"` and `"left"` are additions that extend one end only.
 #'
 #' - `"no"` Do not extend the interval (default).
-#' - `"yes"` Attempt to extend both ends until a sign change is found.
-#' - `"upX"` Assumes the function is increasing around the root and extends upward if needed.
-#' - `"downX"` Assumes the function is decreasing around the root and extends downward if needed.
-#' - `"right"` Attempt to extend the upper (right) end until a sign change is found.
-#' - `"left"` Attempt to extend the lower (left) end until a sign change is found.
+#' - `"yes"` Extend both ends until a sign change is found.
+#' - `"upX"` Assume that `f` is increasing: move the lower end down while `f(lower) > 0` and the upper end up
+#'   while `f(upper) < 0`.
+#' - `"downX"` Assume that `f` is decreasing: move the lower end down while `f(lower) < 0` and the upper end up
+#'   while `f(upper) > 0`.
+#' - `"right"` (alias `"upper"`) Extend the upper (right) end only, until a sign change is found.
+#' - `"left"` (alias `"lower"`) Extend the lower (left) end only, until a sign change is found.
+#'
+#' Extension steps start at `0.01 * max(1e-4, abs(x))` and double, as in `uniroot()`. Non-finite values of
+#' `f`, at a pole or beyond the edge of its domain, are a barrier rather than an error (only `NA` or `NaN` at
+#' a supplied end point is an error): an end point where `f` is not finite is moved halfway towards the other
+#' end until `f` is finite, and the extension resumes if the signs still agree. `"right"` and `"left"` handle
+#' the barrier within the extension itself: they bisect back to the last finite point and approach the
+#' barrier with halving steps, so they find a sign change lying just inside it.
 #' @param tol Small positive scalar: convergence tolerance. The search stops when the bracket size is smaller than
 #'   `2 * .Machine$double.eps * abs(x) + tol`, or if the function evaluates to zero at the candidate root.
 #' @param maxiter Positive integer: the maximum number of iterations before stopping.
@@ -92,6 +102,10 @@ brentMin <- function(f, interval, lower = NA_real_, upper = NA_real_, tol = 1e-8
 #' brentZero(f, c(2, 3), extendInt = "yes")
 #' brentZero(f, c(2, 3), extendInt = "upX")
 #' brentZero(f, c(0, 0.5), extendInt = "downX")  # This one finds the left crossing
+#'
+#' # A root just inside a pole: the right end backs off the undefined values beyond x = 1
+#' f <- function(x) ifelse(x < 1, 1/(1 - x) - 1e4, NaN)
+#' brentZero(f, c(0, 0.5), extendInt = "right")$root  # 0.9999
 #'
 #' # This function is faster than the base R uniroot, and this is the primary
 #' # reason why it was written in C++

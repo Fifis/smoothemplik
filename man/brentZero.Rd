@@ -30,15 +30,25 @@ brentZero(
 
 \item{f_upper}{Scalar. The value of \code{f(upper)}, if already known.}
 
-\item{extendInt}{Character. Controls interval extension, as in \code{\link[stats:uniroot]{uniroot()}}.
+\item{extendInt}{Character. Controls interval extension. The first four modes are those of
+\code{\link[stats:uniroot]{uniroot()}}; \code{"right"} and \code{"left"} are additions that extend one end only.
 \itemize{
 \item \code{"no"} Do not extend the interval (default).
-\item \code{"yes"} Attempt to extend both ends until a sign change is found.
-\item \code{"upX"} Assumes the function is increasing around the root and extends upward if needed.
-\item \code{"downX"} Assumes the function is decreasing around the root and extends downward if needed.
-\item \code{"right"} Attempt to extend the upper (right) end until a sign change is found.
-\item \code{"left"} Attempt to extend the lower (left) end until a sign change is found.
-}}
+\item \code{"yes"} Extend both ends until a sign change is found.
+\item \code{"upX"} Assume that \code{f} is increasing: move the lower end down while \code{f(lower) > 0} and the upper end up
+while \code{f(upper) < 0}.
+\item \code{"downX"} Assume that \code{f} is decreasing: move the lower end down while \code{f(lower) < 0} and the upper end up
+while \code{f(upper) > 0}.
+\item \code{"right"} (alias \code{"upper"}) Extend the upper (right) end only, until a sign change is found.
+\item \code{"left"} (alias \code{"lower"}) Extend the lower (left) end only, until a sign change is found.
+}
+
+Extension steps start at \code{0.01 * max(1e-4, abs(x))} and double, as in \code{uniroot()}. Non-finite values of
+\code{f}, at a pole or beyond the edge of its domain, are a barrier rather than an error (only \code{NA} or \code{NaN} at
+a supplied end point is an error): an end point where \code{f} is not finite is moved halfway towards the other
+end until \code{f} is finite, and the extension resumes if the signs still agree. \code{"right"} and \code{"left"} handle
+the barrier within the extension itself: they bisect back to the last finite point and approach the
+barrier with halving steps, so they find a sign change lying just inside it.}
 
 \item{tol}{Small positive scalar: convergence tolerance. The search stops when the bracket size is smaller than
 \code{2 * .Machine$double.eps * abs(x) + tol}, or if the function evaluates to zero at the candidate root.}
@@ -74,6 +84,10 @@ brentZero(f, c(2, 3), extendInt = "left")
 brentZero(f, c(2, 3), extendInt = "yes")
 brentZero(f, c(2, 3), extendInt = "upX")
 brentZero(f, c(0, 0.5), extendInt = "downX")  # This one finds the left crossing
+
+# A root just inside a pole: the right end backs off the undefined values beyond x = 1
+f <- function(x) ifelse(x < 1, 1/(1 - x) - 1e4, NaN)
+brentZero(f, c(0, 0.5), extendInt = "right")$root  # 0.9999
 
 # This function is faster than the base R uniroot, and this is the primary
 # reason why it was written in C++

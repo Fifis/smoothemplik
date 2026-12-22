@@ -189,8 +189,8 @@ static inline double getsign(double x) {
   return (x > 0.0) ? 1.0 : (x < 0.0 ? -1.0 : 0.0);
 }
 
-// The "extendInt" logic from R's uniroot (ExtendIntMode is declared in smoothemplik.h).
-// match.arg(extendInt) in R is one of {"no","yes","downX","upX"}.
+// The "extendInt" modes (ExtendIntMode is declared in smoothemplik.h). R's uniroot offers
+// "no", "yes", "downX", and "upX"; "right" and "left" extend one end only and back off non-finite values.
 static ExtendIntMode parseExtendInt(const std::string &str) {
   if (str == "no")    return EXT_NO;
   if (str == "yes")   return EXT_YES;
