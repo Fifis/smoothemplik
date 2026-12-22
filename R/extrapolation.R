@@ -12,6 +12,7 @@
 #'   `p` and `df`, which default to `0.999` and the effective moment dimension.
 #' @param newton.control Newton settings described in [EL1()] and passed to the
 #'   solver for the exact score. [EL0()] accepts only `verbose` in this list.
+#'   An explicit `verbose` entry takes precedence over a `verbose` argument.
 #' @param ... Additional arguments passed to the selected solver, including `ct` and
 #'   `weight.control`.
 #'
@@ -496,7 +497,6 @@ exgelSample <- function(z, gamma, type, args, prepared) {
   transform <- private$.score.transform
   if (!is.null(transform) && !is.function(transform)) stop(".score.transform must be a function.")
   quartic <- isTRUE(private$.quartic)
-  generic.cr <- !quartic && !gamma %in% c(-1, -0.5, 0)
   if (quartic) {
     type <- "EL"
     backend <- QEL
@@ -516,7 +516,11 @@ exgelSample <- function(z, gamma, type, args, prepared) {
     wc$allow.negative <- FALSE
   }
   n <- nrow(z)
-  weights <- gelSolverWeights(args$ct, n, isTRUE(args$verbose), wc)
+  # An explicit newton.control$verbose takes precedence over verbose, as in every estimator.
+  verbose <- if ("verbose" %in% names(args)) args[["verbose"]] else FALSE
+  newton.control <- args[["newton.control"]]
+  if (is.list(newton.control) && "verbose" %in% names(newton.control)) verbose <- newton.control$verbose
+  weights <- gelSolverWeights(args$ct, n, isTRUE(verbose), wc)
   active <- weights$nonz
   z <- z[active, , drop = FALSE]
   ct <- weights$ct[active]
@@ -533,18 +537,15 @@ exgelSample <- function(z, gamma, type, args, prepared) {
   order <- args$log.control$order
   ordinary.el <- !quartic && gamma == -1 && is.null(transform) && all(args$shift == 0) &&
     (is.null(order) || is.na(order) || order == 0)
-  verbose <- if ("verbose" %in% names(args)) args[["verbose"]] else FALSE
-  settings <- newtonFitArguments(args[["newton.control"]], verbose, uses.newton = !identical(backend, EL0))
+  settings <- newtonFitArguments(newton.control, verbose, uses.newton = !identical(backend, EL0))
   fit.args <- args
   fit.args[c("verbose", "newton.control")] <- NULL
-  if (generic.cr) {
-    if (!prepared) args <- gelArguments(args)
-    # Keep CR's solver controls fixed across all evaluations on the ray.
-    controls <- crControls(fit.args, settings$newton.control)
-    fit.args <- list(weight.control = gelPreparedCounts, .cr.checked = gelPreparedCounts, .cr.control = controls)
-  } else {
-    fit.args <- c(fit.args, settings)
+  # Brent's method ignores a starting multiplier; warn once, not at every evaluation.
+  if (identical(backend, EL0) && !is.null(fit.args$lambda.init)) {
+    warning("lambda.init is ignored: without ratio bounds, EL0 finds lambda by Brent's method within a bracket.", call. = FALSE)
+    fit.args$lambda.init <- NULL
   }
+  fit.args <- c(fit.args, settings)
   evaluate <- function(mu, deriv = FALSE, verify = FALSE) {
     check <- verify && type == "EL0"
     fit <- do.call(backend, c(list(z = z, ct = ct, mu = mu, deriv = deriv, return.weights = check), fit.args))

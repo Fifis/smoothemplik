@@ -64,3 +64,26 @@ test_that("exit codes of EL0", {
   expect_identical(codes, c(9L, 10L, 11L, 7L))
   expect_warning(EL0(1:5, verbose = TRUE), "in the convex hull")
 })
+
+test_that("EL0 uses lambda.init only in the bounded Newton fit", {
+  z <- c(-1.5, -0.4, 0.3, 1.1, 2.4, 0.9)
+  ct <- c(1, 2, 1, 3, 1, 2)
+  expect_warning(fit <- EL0(z, 0.2, ct, lambda.init = 0.3), "lambda.init is ignored")
+  expect_identical(fit, EL0(z, 0.2, ct))
+  cold <- EL0(z, 0.2, ct, lower = 0.6)
+  warm <- EL0(z, 0.2, ct, lower = 0.6, lambda.init = cold$lam)
+  expect_lt(warm$iter, cold$iter)
+  expect_equal(warm$logelr, cold$logelr, tolerance = 1e-12)
+  expect_error(EL0(z, 0.2, ct, lower = 0.6, lambda.init = c(0, 0)), "length of lambda.init")
+
+  # Repeated EL0 fits warn only once.
+  for (chull.fail in c("extended", "taylor")) {
+    messages <- character()
+    withCallingHandlers(GEL(z, mu = 5, ct = ct, chull.fail = chull.fail, lambda.init = 0.1),
+                        warning = function(w) {
+                          messages <<- c(messages, conditionMessage(w))
+                          invokeRestart("muffleWarning")
+                        })
+    expect_length(messages, 1L)
+  }
+})

@@ -45,7 +45,8 @@ log-ratio. For multivariate data it defaults to a chi-squared quantile with para
 \code{weight.control}.}
 
 \item{newton.control}{Newton settings described in \code{\link[=EL1]{EL1()}} and passed to the
-solver for the exact score. \code{\link[=EL0]{EL0()}} accepts only \code{verbose} in this list.}
+solver for the exact score. \code{\link[=EL0]{EL0()}} accepts only \code{verbose} in this list.
+An explicit \code{verbose} entry takes precedence over a \code{verbose} argument.}
 }
 \value{
 A numeric vector of extrapolated log-ratios in target order.

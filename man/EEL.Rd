@@ -54,7 +54,8 @@ frequency counts contribute their full value to this total.}
 the bounded-domain extension of \insertCite{tsao2013extending;textual}{smoothemplik}.
 It replaces the composite mapping.}
 
-\item{verbose}{Logical. Print fit diagnostics and set the default solver verbosity.}
+\item{verbose}{Logical: print fit diagnostics. An explicit
+\code{newton.control$verbose} takes precedence over \code{verbose}.}
 
 \item{weight.control}{List of arguments passed to \code{\link[=processWeights]{processWeights()}}.}
 

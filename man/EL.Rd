@@ -35,12 +35,14 @@ for a scalar moment.}
 \item{return.weights}{Logical: if \code{TRUE}, returns the empirical probabilities.
 Default is memory-saving (\code{FALSE}).}
 
-\item{verbose}{Logical. Print fit diagnostics and set the default solver verbosity.}
+\item{verbose}{Logical: print fit diagnostics. An explicit
+\code{newton.control$verbose} takes precedence over \code{verbose}.}
 
-\item{...}{Additional arguments passed to the selected solver.}
+\item{...}{Additional arguments passed to the selected solver. Without ratio
+bounds, \code{\link[=EL0]{EL0()}} ignores \code{lambda.init} with a warning.}
 
 \item{newton.control}{Newton settings passed to \code{\link[=EL1]{EL1()}} or to the bounded
-solver. The unbounded \code{\link[=EL0]{EL0()}} fit accepts \code{verbose} in this list.}
+solver. The unbounded \code{\link[=EL0]{EL0()}} fit accepts only \code{verbose} in this list.}
 
 \item{lower, upper}{Multiplicative bounds on each implied probability divided
 by its normalised processed count. Supply scalars or vectors in the original

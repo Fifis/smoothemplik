@@ -12,8 +12,15 @@ CR(
   return.weights = FALSE,
   newton.control = list(),
   ...,
+  verbose = FALSE,
+  shift = NULL,
+  lambda.init = NULL,
+  deriv = FALSE,
+  weight.control = list(),
+  log.control = list(),
   lower = NULL,
-  upper = NULL
+  upper = NULL,
+  quartic = FALSE
 )
 }
 \arguments{
@@ -24,9 +31,10 @@ coordinates in columns.}
 
 \item{ct}{Numeric count variable with non-negative values that indicates the multiplicity of observations.}
 
-\item{gamma}{Finite numeric power. Exact powers \code{-1}, \code{-0.5},
-\code{0}, and \code{1} use \code{\link[=EL]{EL()}}, \code{\link[=HD]{HD()}}, \code{\link[=ET]{ET()}}, and \code{\link[=EuL]{EuL()}},
-respectively.}
+\item{gamma}{Finite numeric power. The particular cases are empirical
+likelihood at \code{-1} (see \code{\link[=EL]{EL()}}, \code{\link[=EL1]{EL1()}}, and \code{\link[=QEL]{QEL()}}), the Hellinger
+distance at \code{-0.5} (\code{\link[=HD]{HD()}}), exponential tilting at \code{0} (\code{\link[=ET]{ET()}}), and
+Euclidean likelihood at \code{1} (\code{\link[=EuL]{EuL()}}).}
 
 \item{return.weights}{Logical: if \code{TRUE}, returns the empirical probabilities.
 Default is memory-saving (\code{FALSE}).}
@@ -47,16 +55,44 @@ Default is memory-saving (\code{FALSE}).}
 
 For \code{\link[=HD]{HD()}} and general-power \code{\link[=CR]{CR()}}, \code{steptol} and \code{ftol} default to zero.}
 
-\item{...}{Additional arguments passed to the selected solver. For example,
-\code{type = "EL1"} selects the multivariate EL solver for a scalar
-moment, and \code{vt} overrides the variance weights of \code{\link[=EuL]{EuL()}}. For
-other powers, the numerical controls are those documented in \code{\link[=HD]{HD()}}.}
+\item{...}{Further arguments of the particular cases. With \code{gamma = -1},
+\code{type} and \code{boundary.tolerance} are passed to \code{\link[=EL]{EL()}};
+for example, \code{type = "EL1"} selects the multivariate solver for a scalar
+moment. With \code{gamma = 1}, \code{vt} sets the variance weights of \code{\link[=EuL]{EuL()}}.
+Other powers accept no further arguments.}
+
+\item{verbose}{Logical: report the weight processing and fit diagnostics.
+An explicit \code{newton.control$verbose} takes precedence over \code{verbose}.}
+
+\item{shift}{The value to add in the denominator (useful in case there are extra
+Lagrange multipliers): \eqn{1 + \lambda'Z + shift}{1 + lambda'Z + shift}.}
+
+\item{lambda.init}{Starting lambda, default \verb{(0 ... 0)}. Improves speed and accuracy
+in sequential problems if supplied from the previous iteration.}
+
+\item{deriv}{Logical. Return the first two directional derivatives of
+\code{logelr} with respect to \code{mu} along the ray from the
+count-weighted sample mean towards \code{mu}. When the target coincides with
+the weighted mean to numerical precision, both derivatives are zero by convention.}
+
+\item{weight.control}{List of arguments passed to \code{\link[=processWeights]{processWeights()}}.
+Omitted entries take their default values there, except that Euclidean
+likelihood (\code{gamma = 1}) allows signed counts by default.}
+
+\item{log.control}{A named list containing the order of Taylor expansion of the logarithm
+(positive even integer such that the Taylor approximation of this order to
+\eqn{\log x}{log(x)} is self-concordant; usually 4 or 2) and the
+lower (default \code{1/NROW(z)}) and upper (default \code{Inf}) bounds beyond which it should occur
+(all three are passed to \code{\link[=logTaylor]{logTaylor()}}). The default uses the ordinary logarithm.}
 
 \item{lower, upper}{Multiplicative bounds on each implied probability divided
 by its normalised processed count. Supply scalars or vectors in the original
 row order. \code{NULL} means zero for \code{lower} and infinity for \code{upper}.
 In a bounded fit, rows with zero processed counts have zero implied
 probability. Vacuous bounds select the ordinary fit.}
+
+\item{quartic}{Logical: if \code{TRUE}, replace the logarithm of empirical
+likelihood by its quartic Taylor polynomial, as in \code{\link[=QEL]{QEL()}}. Requires \code{gamma = -1}.}
 }
 \value{
 A list in the format of the selected solver. General powers use
@@ -68,32 +104,62 @@ Directional derivatives are unavailable along rays that
 cross a hull face. If requested, the second directional derivative can be
 \code{NA} at a clipping threshold or with a singular Hessian. Derivatives
 can be unavailable when the fitted probabilities require a rounding
-correction near a power cutoff.
+correction near a power cutoff. Empirical likelihood reports its solver
+in the \code{"method"} attribute, as \code{\link[=EL]{EL()}} does.
 }
 \description{
 Fits implied probabilities with hypothesised mean \code{mu} using the
-Cressie--Read discrepancy with power \code{gamma}.
+Cressie--Read discrepancy with power \code{gamma}. Empirical likelihood and its
+quartic variant, the Hellinger distance, exponential tilting, and Euclidean
+likelihood are particular cases.
 }
 \details{
 For a general power the fitted probabilities minimise
 \eqn{\sum_i w_i h_\gamma(p_i/w_i)} subject to
 \eqn{\sum_i p_i=1}, \eqn{\sum_i p_i(z_i-\mu)=0}, and \eqn{p_i\geq0}.
 Here \eqn{w_i} are the normalised processed counts, and
-\eqn{h_\gamma(r)=[r^{\gamma+1}-1-(\gamma+1)(r-1)]/[\gamma(\gamma+1)]}.
+\eqn{h_\gamma(r)=[r^{\gamma+1}-1-(\gamma+1)(r-1)]/[\gamma(\gamma+1)]}
+\insertCite{newey2004higher,schennach2007point}{smoothemplik}.
 The score is minus the exact fitted discrepancy times the total processed
 count. Non-negative implied probabilities can be zero when \code{gamma > 0}.
 Large absolute powers or highly uneven counts can make the tilt near a
 cutoff difficult to resolve numerically; the solver checks the fitted moments.
 
-At \code{gamma = 1}, \code{\link[=EuL]{EuL()}} provides the signed quadratic fit. The
-variance weights default to \code{vt = ct} in this branch, so both sets
-of weights agree for the one-weight Cressie--Read problem. An explicit
-\code{vt} is passed through to \code{\link[=EuL]{EuL()}}. For the unbounded Euclidean fit
-\code{newton.control} accepts \code{verbose}.
+The particular cases use dedicated forms of the dual problem, and each
+returns the result of its own function. At \code{gamma = -1}, empirical
+likelihood minimises the logarithmic dual, and \code{shift} adds a constant to
+the argument of its logarithm. Below a cutoff, \code{log.control} can continue
+the logarithm by a Taylor polynomial, which keeps the dual finite outside the
+convex hull; the quartic continuation is also self-concordant
+\insertCite{owen2013self}{smoothemplik}.
+For a scalar moment, the default \code{type} uses the one-dimensional solver
+\code{\link[=EL0]{EL0()}}; without ratio bounds, it brackets the multiplier for Brent's method
+and ignores \code{lambda.init} with a warning. With \code{quartic = TRUE}, the quartic polynomial replaces the logarithm,
+and the normalisation multiplier is fitted jointly with \code{lam}. At \code{gamma = 0},
+exponential tilting minimises the logarithm of the tilted mass.
+At \code{gamma = 1}, the implied probabilities are linear in the multipliers, so
+the signed Euclidean fit has a closed form. Its variance weights default to
+\code{vt = ct}, so both sets of weights agree for the one-weight Cressie--Read
+problem. An explicit \code{vt}, including \code{NULL}, replaces them. The Euclidean fit
+does not use \code{lambda.init} or \code{deriv}, and unless bounded, it accepts only
+\code{verbose} in \code{newton.control}. Only empirical likelihood with the logarithm
+accepts \code{log.control} or a non-zero \code{shift}.
 
 A bounded fit reports the moment multiplier of the joint normalisation and
 calibration problem, and uses exit code 6 for certified infeasibility.
 }
+\examples{
+z <- cbind(c(-2, -1, 0.5, 2, 4), c(1, 3, 2, 0, 1))
+mu <- c(0.5, 1.2)
+vapply(c(-2, -1, -0.5, 0, 0.6, 1), function(g) CR(z, mu, gamma = g)$logelr, numeric(1))
+
+# Particular cases of empirical likelihood with all the arguments of EL1()
+CR(z, mu = c(5, 1), gamma = -1, log.control = list(order = 4))$logelr
+CR(z, mu = c(5, 1), gamma = -1, quartic = TRUE)$logelr  # Finite outside the hull
+}
+\references{
+\insertAllCited{}
+}
 \seealso{
-\code{\link[=EL]{EL()}}, \code{\link[=GEL]{GEL()}}, \code{\link[=SGEL]{SGEL()}}
+\code{\link[=EL]{EL()}}, \code{\link[=EL1]{EL1()}}, \code{\link[=QEL]{QEL()}}, \code{\link[=ET]{ET()}}, \code{\link[=HD]{HD()}}, \code{\link[=EuL]{EuL()}}, \code{\link[=GEL]{GEL()}}, \code{\link[=SGEL]{SGEL()}}
 }

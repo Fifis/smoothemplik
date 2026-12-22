@@ -140,6 +140,21 @@ test_that("CR delegates the special powers to the established estimators", {
   routed <- GEL(z, ct = ct, type = "CR", gamma = 1, return.weights = TRUE)
   expect_equal(routed[c("logelr", "wts", "lam")], quadratic[c("logelr", "wts", "lam")])
 
+  # CR takes all the arguments of EL1 and selects quartic EL within gamma = -1.
+  X <- cbind(c(-1.2, 0.4, 2.1, -0.3, 1.7, 0.9, -2, 0.1), c(0.5, 1.3, 0.2, 2.2, 0.8, 1.9, 0.4, 1.1))
+  w <- c(2, 1, 3, 1, 2, 2, 1, 3)
+  mu <- c(0.3, 1.2)
+  el.args <- list(shift = 0.05, lambda.init = c(0.1, -0.1), deriv = TRUE, log.control = list(order = 4),
+                  weight.control = list(renormalise = TRUE), newton.control = list(itermax = 50))
+  expect_identical(do.call(CR, c(list(X, mu, w, gamma = -1, return.weights = TRUE), el.args)),
+                   structure(do.call(EL1, c(list(X, mu, w, return.weights = TRUE), el.args)), method = "EL1"))
+  expect_identical(CR(X, c(3, 0), w, gamma = -1, quartic = TRUE, lambda.init = c(0.1, 0), deriv = TRUE, return.weights = TRUE),
+                   QEL(X, c(3, 0), w, lambda.init = c(0.1, 0), deriv = TRUE, return.weights = TRUE))
+  # GEL routes the quartic case to QEL, including its convex-hull options.
+  expect_identical(GEL(X, mu = c(3, 0), ct = w, type = "CR", gamma = -1, quartic = TRUE, chull.fail = "taylor"),
+                   GEL(X, mu = c(3, 0), ct = w, type = "QEL", chull.fail = "taylor"))
+  expect_error(GEL(X, mu = c(3, 0), ct = w, type = "CR", gamma = -1, quartic = TRUE, chull.fail = "extended"), "unavailable for quartic")
+
   # The family dispatcher preserves the selected method alongside the backend result.
   global <- CR(z, ct = ct, gamma = 0.6, return.weights = TRUE)
   routed.hd <- GEL(z, ct = ct, type = "HD", return.weights = TRUE)
@@ -242,14 +257,35 @@ test_that("SGEL forwards model-specific gamma and criterion arguments", {
   expect_equal(forwarded, rep(list(reference), 3))
 })
 
+test_that("An explicit newton.control$verbose takes precedence over verbose in every estimator", {
+  z <- c(-1.5, -0.4, 0.3, 1.1, 2.4, 0.9)
+  expect_output(CR(z, 0.2, gamma = -1, verbose = TRUE), "brentZero")
+  expect_output(CR(cbind(z, z^2), c(0.2, 1.5), gamma = -1, verbose = TRUE), "Iter 1")
+  expect_output(CR(z, 0.2, gamma = 0.6, verbose = TRUE), "Iter 1")
+  expect_silent(CR(z, 0.2, gamma = 0.6, verbose = TRUE, newton.control = list(verbose = FALSE)))
+  # The unbounded Brent and Euclidean fits follow the same rule.
+  expect_output(EL0(z, 0.2, newton.control = list(verbose = TRUE)), "brentZero")
+  expect_silent(EL0(z, 0.2, verbose = TRUE, newton.control = list(verbose = FALSE)))
+  expect_warning(EuL(z, 0.2, ct = c(1, 2, 1e-12, 3, 1, 2), newton.control = list(verbose = TRUE)), "closer to 0")
+  # A bounded scalar EL fit also reports its processed weights.
+  expect_warning(capture.output(CR(z, 0.2, ct = c(1, 2, 1e-12, 3, 1, 2), gamma = -1, verbose = TRUE, lower = 0.6)),
+                 "Positive counts closer to 0")
+})
+
 test_that("Standalone CR validates its power, moment data, counts, and extra controls", {
   z <- c(-2, -1, 1, 3)
   expect_error(CR(z, gamma = "HD"), "finite numeric scalar")
   expect_error(CR(z, mu = c(0, 1), gamma = 0.6), "length of mu")
   expect_error(CR(z, ct = c(1, 2), gamma = 0.6), "length of ct")
   expect_error(CR(z, gamma = 0.6, extra = TRUE), "Unused CR arguments")
-  expect_error(CR(z, gamma = 0.6, deriv = FALSE, deriv = TRUE), "Duplicated extra arguments")
+  expect_error(CR(z, gamma = 1, vt = rep(1, 4), vt = 1:4), "Duplicated extra arguments")
   expect_error(CR(z, gamma = 0.6, lambda.init = 1:2), "length of lambda.init")
+
+  # Only EL has a shifted or Taylor-extended logarithm, and its quartic variant needs gamma = -1.
+  expect_error(CR(z, gamma = 0.6, quartic = TRUE), "requires gamma = -1")
+  expect_error(CR(z, gamma = 0.6, shift = 0.1), "requires gamma = -1")
+  expect_error(CR(z, gamma = -1, quartic = TRUE, log.control = list(order = 4)), "log.control requires")
+  expect_error(CR(z, gamma = 1, deriv = TRUE), "does not use")
 
   # Negative powers need positive masses, so a target on a face is infeasible.
   corners <- rbind(c(0, 0), c(2, 0), c(0, 2))

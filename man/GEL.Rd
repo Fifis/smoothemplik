@@ -53,7 +53,8 @@ the target differs from the weighted sample mean.}
 \item{return.weights}{Logical: if \code{TRUE}, returns the empirical probabilities.
 Default is memory-saving (\code{FALSE}).}
 
-\item{verbose}{Logical. Report weight processing and set the default solver verbosity.}
+\item{verbose}{Logical: report weight processing and fit diagnostics.
+An explicit \code{newton.control$verbose} takes precedence over \code{verbose}.}
 
 \item{...}{Named arguments passed to the selected estimator.
 For \code{type = "CR"}, supply the power as \code{gamma}. With extrapolation or
@@ -70,9 +71,8 @@ its absolute values among the retained original observations. If that
 percentile is zero, use the smallest non-zero absolute value, or one for
 an identically zero column. Use \code{FALSE} to bypass this scaling.}
 
-\item{newton.control}{Newton settings described in \code{\link[=EL1]{EL1()}}. An explicit
-\code{newton.control$verbose} overrides \code{verbose} for the selected solver.
-The unbounded Brent and Euclidean solvers accept \code{verbose} in this list.}
+\item{newton.control}{Newton settings described in \code{\link[=EL1]{EL1()}}.
+The unbounded Brent and Euclidean solvers accept only \code{verbose} in this list.}
 
 \item{eel.control}{Named controls for \code{chull.fail = "extended"}.
 See \code{order}, \code{expansion}, \code{bartlett}, and \code{fixed.factor} in \code{\link[=EEL]{EEL()}}.}

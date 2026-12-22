@@ -11,9 +11,9 @@ Rcpp::Rostream<true>&  Rcpp::Rcout = Rcpp::Rcpp_cout_get();
 Rcpp::Rostream<false>& Rcpp::Rcerr = Rcpp::Rcpp_cerr_get();
 #endif
 
-// GELCPP
-List GELCPP(NumericMatrix z, NumericVector ct, NumericVector mu, NumericVector lambda_init, bool return_weights, double gamma, List newton_control, bool deriv, bool quartic, bool scalar, Nullable<NumericVector> vt, Nullable<NumericVector> ratio_lower, Nullable<NumericVector> ratio_upper, double shift, int order, Nullable<NumericVector> log_lower, Nullable<NumericVector> log_upper, double total_count);
-RcppExport SEXP _smoothemplik_GELCPP(SEXP zSEXP, SEXP ctSEXP, SEXP muSEXP, SEXP lambda_initSEXP, SEXP return_weightsSEXP, SEXP gammaSEXP, SEXP newton_controlSEXP, SEXP derivSEXP, SEXP quarticSEXP, SEXP scalarSEXP, SEXP vtSEXP, SEXP ratio_lowerSEXP, SEXP ratio_upperSEXP, SEXP shiftSEXP, SEXP orderSEXP, SEXP log_lowerSEXP, SEXP log_upperSEXP, SEXP total_countSEXP) {
+// CRCPP
+List CRCPP(NumericMatrix z, NumericVector ct, NumericVector mu, NumericVector lambda_init, bool return_weights, double gamma, List newton_control, bool deriv, bool quartic, bool scalar, Nullable<NumericVector> vt, Nullable<NumericVector> ratio_lower, Nullable<NumericVector> ratio_upper, double shift, int order, Nullable<NumericVector> log_lower, Nullable<NumericVector> log_upper, double total_count);
+RcppExport SEXP _smoothemplik_CRCPP(SEXP zSEXP, SEXP ctSEXP, SEXP muSEXP, SEXP lambda_initSEXP, SEXP return_weightsSEXP, SEXP gammaSEXP, SEXP newton_controlSEXP, SEXP derivSEXP, SEXP quarticSEXP, SEXP scalarSEXP, SEXP vtSEXP, SEXP ratio_lowerSEXP, SEXP ratio_upperSEXP, SEXP shiftSEXP, SEXP orderSEXP, SEXP log_lowerSEXP, SEXP log_upperSEXP, SEXP total_countSEXP) {
 BEGIN_RCPP
     Rcpp::RObject rcpp_result_gen;
     Rcpp::RNGScope rcpp_rngScope_gen;
@@ -35,7 +35,7 @@ BEGIN_RCPP
     Rcpp::traits::input_parameter< Nullable<NumericVector> >::type log_lower(log_lowerSEXP);
     Rcpp::traits::input_parameter< Nullable<NumericVector> >::type log_upper(log_upperSEXP);
     Rcpp::traits::input_parameter< double >::type total_count(total_countSEXP);
-    rcpp_result_gen = Rcpp::wrap(GELCPP(z, ct, mu, lambda_init, return_weights, gamma, newton_control, deriv, quartic, scalar, vt, ratio_lower, ratio_upper, shift, order, log_lower, log_upper, total_count));
+    rcpp_result_gen = Rcpp::wrap(CRCPP(z, ct, mu, lambda_init, return_weights, gamma, newton_control, deriv, quartic, scalar, vt, ratio_lower, ratio_upper, shift, order, log_lower, log_upper, total_count));
     return rcpp_result_gen;
 END_RCPP
 }
@@ -271,7 +271,7 @@ END_RCPP
 }
 
 static const R_CallMethodDef CallEntries[] = {
-    {"_smoothemplik_GELCPP", (DL_FUNC) &_smoothemplik_GELCPP, 18},
+    {"_smoothemplik_CRCPP", (DL_FUNC) &_smoothemplik_CRCPP, 18},
     {"_smoothemplik_brentMinCPP", (DL_FUNC) &_smoothemplik_brentMinCPP, 7},
     {"_smoothemplik_brentZeroCPP", (DL_FUNC) &_smoothemplik_brentZeroCPP, 10},
     {"_smoothemplik_dampedNewtonCPP", (DL_FUNC) &_smoothemplik_dampedNewtonCPP, 12},
