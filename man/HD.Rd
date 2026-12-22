@@ -47,7 +47,8 @@ the weighted mean to numerical precision, both derivatives are zero by conventio
 \item \code{alpha} is the Armijo sufficient-decrease factor (default \code{0.3}).
 \item \code{beta} is the backtracking step multiplier (default \code{0.8}).
 \item \code{backeps} is the slack in the Armijo condition (default \code{0}).
-\item \code{gradtol} is the gradient-norm tolerance (default \code{0}).
+\item \code{gradtol} is the gradient-norm tolerance (default \code{0}). The solvers apply it after dividing each centred
+column by the power of two in \eqn{(q/2, q]}, where \eqn{q} is the 90th percentile of its non-zero absolute values.
 \item \code{steptol} is the relative step tolerance (default \code{0}).
 \item \code{ftol} is the relative objective-change tolerance (default \code{0}).
 \item \code{stallmax} is the number of consecutive iterations below both relative tolerances (default \code{5L}).
@@ -100,7 +101,7 @@ over positive denominators. The fitted probabilities are proportional
 to \eqn{w_i/(1-\widehat\lambda^\top g_i/2)^2}. This uses the
 \insertCite{newey2004higher}{smoothemplik} multiplier convention.
 The tolerance \code{newton.control$gradtol} applies to the moment residual
-after each non-zero centred column has been divided by its largest absolute value.
+in the solver's column units described in \code{\link[=EL1]{EL1()}}.
 
 The fit requires non-negative counts. Zero counts are excluded from the
 optimisation and receive zero probability. A finite multiplier fit

@@ -88,7 +88,7 @@ test_that("GEL preconditions mixed units and returns multipliers and derivatives
   expect_equal(GEL(z, mu = drop(crossprod(ct / sum(ct), z)), ct = ct, deriv = TRUE)$deriv[1], 0, tolerance = 1e-12)
 })
 
-test_that("GEL restores the scalar multiplier bracket and chooses scales from the original observations", {
+test_that("GEL restores the scalar multiplier bracket, and the solver applies gradtol in power-of-two quantile units", {
   x <- c(-2, -1, 0, 1, 3)
   units <- 1e5
   reference <- GEL(x, mu = 0.25, deriv = TRUE, scale = FALSE)
@@ -96,15 +96,18 @@ test_that("GEL restores the scalar multiplier bracket and chooses scales from th
   expect_equal(c(fit$lam, fit$bracket) * units, c(reference$lam, reference$bracket), tolerance = 1e-10)
   expect_equal(fit$deriv * c(units, units^2), reference$deriv, tolerance = 1e-10)
 
-  # The original columns use the 95th percentile, the smallest positive
-  # magnitude, and unit scale, respectively. The pseudo-point would alter the first two.
+  # Each column is divided by the power of two in (q/2, q], q being the 90th percentile of its non-zero
+  # magnitudes, here including the pseudo-point near (-116, -0.3, 0): 91 among 101 values gives 64,
+  # 3 among {0.3, 3, 10} gives 2, and the zero column keeps 1.
   moments <- cbind(seq_len(100L), c(rep(0, 98L), 3, 10), 0)
-  scaled <- sweep(moments, 2L, c(95.05, 3, 1), "/")
-  manual <- GEL(scaled, type = "ET", chull.fail = "adjusted", scale = FALSE, newton.control = list(itermax = 1L, gradtol = 0))
+  one.step <- GEL(moments, type = "ET", chull.fail = "adjusted", return.weights = TRUE,
+                  newton.control = list(itermax = 1L, gradtol = 0))
+  residual <- crossprod(rbind(moments, attr(one.step, "point1")), one.step$wts)
+  expect_equal(one.step$gradnorm, norm(residual, "F"), tolerance = 1e-9)
 
   # After one Newton step, the gradient tolerance just below or above the
-  # manually scaled norm should determine whether the fit has converged.
-  exitcodes <- vapply(c(0.999, 1.001) * manual$gradnorm, function(tol) {
+  # norm in the solver's units should determine whether the fit has converged.
+  exitcodes <- vapply(c(0.999, 1.001) * norm(residual / c(64, 2, 1), "F"), function(tol) {
     GEL(moments, type = "ET", chull.fail = "adjusted", newton.control = list(itermax = 1L, gradtol = tol))$exitcode
   }, integer(1L))
   expect_identical(exitcodes, c(1L, 0L))

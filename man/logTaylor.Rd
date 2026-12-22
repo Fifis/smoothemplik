@@ -13,12 +13,13 @@ logTaylor(x, lower = NULL, upper = NULL, der = 0, order = 4)
 
 \item{upper}{Upper threshold above which approximation starts; can be a scalar of a vector of the same length as \code{x}.}
 
-\item{der}{Non-negative integer: 0 yields the function, 1 and higher yields derivatives}
+\item{der}{Non-negative integer vector of derivative orders: 0 yields the function, 1 and higher its derivatives.}
 
-\item{order}{Positive integer: Taylor approximation order. If \code{NA}, returns \code{log(x)} or its derivative.}
+\item{order}{Positive integer: Taylor approximation order. If \code{NULL}, \code{NA}, infinite, or zero, returns \code{log(x)} or its derivatives.}
 }
 \value{
-A numeric matrix with \code{(order+1)} columns containing the values of the modified log and its derivatives.
+For a single derivative order, a numeric vector of the same length as \code{x}; otherwise a numeric matrix
+with a row for each element of \code{x} and a column for each element of \code{der}.
 }
 \description{
 Modified logarithm with derivatives

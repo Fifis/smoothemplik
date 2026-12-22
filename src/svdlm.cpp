@@ -1,13 +1,10 @@
-#include <RcppArmadillo.h>
+#include "smoothemplik.h"
 using namespace Rcpp;
 
 // [[Rcpp::depends(RcppArmadillo)]]
 
 // svdlm: least-squares coefficients via SVD with Moore--Penrose inverse
-// [[Rcpp::export]]
-NumericVector svdlmCPP(const arma::mat& x, const arma::vec& y,
-                        double rel_tol = 1e-9, double abs_tol = 1e-100) {
-  if (x.n_rows != y.n_elem) stop("The number of rows in x must be equal to the length of y.");
+arma::vec svdlmSolve(const arma::mat& x, const arma::vec& y, double rel_tol, double abs_tol) {
   arma::mat U, V;
   arma::vec s;
   // economy-size SVD (U: m×r,  V: n×r,  s: r)
@@ -23,8 +20,7 @@ NumericVector svdlmCPP(const arma::mat& x, const arma::vec& y,
     // Moore–Penrose pseudo-inverse  X+ = V * Sigma^-1 * U'
     // Dimensions:  (n.r) x (r.r) x (r.m)  ->  n.m
     arma::mat X_plus = V * arma::diagmat(s_inv) * U.t();
-    arma::vec coef   = X_plus * y;
-    return Rcpp::NumericVector(coef.begin(), coef.end());
+    return X_plus * y;
   }
 
   // (2) Try pinv (non-throwing overload first)
@@ -45,9 +41,7 @@ NumericVector svdlmCPP(const arma::mat& x, const arma::vec& y,
   }
   if (ok_pinv) {
     arma::vec coef = X_plus * y;
-    if (coef.is_finite()) {
-      return Rcpp::NumericVector(coef.begin(), coef.end());
-    }
+    if (coef.is_finite()) return coef;
   }
 
   // If all else fails
@@ -78,7 +72,14 @@ NumericVector svdlmCPP(const arma::mat& x, const arma::vec& y,
   }
 
   if (!solved) {
-    stop("svdlmCPP: SVD and pinv failed; LM ridge solve also failed.");
+    stop("svdlm: SVD and pinv failed; LM ridge solve also failed.");
   }
-  return Rcpp::NumericVector(coef_lm.begin(), coef_lm.end());
+  return coef_lm;
+}
+
+// [[Rcpp::export]]
+NumericVector svdlmCPP(const arma::mat& x, const arma::vec& y, double rel_tol = 1e-9, double abs_tol = 1e-100) {
+  if (x.n_rows != y.n_elem) stop("The number of rows in x must be equal to the length of y.");
+  const arma::vec coef = svdlmSolve(x, y, rel_tol, abs_tol);
+  return NumericVector(coef.begin(), coef.end());
 }

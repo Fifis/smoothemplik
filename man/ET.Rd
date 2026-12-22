@@ -45,7 +45,8 @@ the count-weighted sample mean towards the hypothesised value.}
 \item \code{alpha} is the Armijo sufficient-decrease factor (default \code{0.3}).
 \item \code{beta} is the backtracking step multiplier (default \code{0.8}).
 \item \code{backeps} is the slack in the Armijo condition (default \code{0}).
-\item \code{gradtol} is the gradient-norm tolerance (default \code{0}).
+\item \code{gradtol} is the gradient-norm tolerance (default \code{0}). The solvers apply it after dividing each centred
+column by the power of two in \eqn{(q/2, q]}, where \eqn{q} is the 90th percentile of its non-zero absolute values.
 \item \code{steptol} is the relative step tolerance (default \code{0}).
 \item \code{ftol} is the relative objective-change tolerance (default \code{0}).
 \item \code{stallmax} is the number of consecutive iterations below both relative tolerances (default \code{5L}).

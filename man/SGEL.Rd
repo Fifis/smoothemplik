@@ -97,7 +97,7 @@ an explicitly supplied \code{criterion} is passed to the moment function.}
 
 \item{exgel.control}{Splice controls passed to \code{\link[=GEL]{GEL()}} for Taylor or Wald extrapolation.}
 
-\item{scale}{Logical. Apply \code{\link[=GEL]{GEL()}}'s moment scaling separately to each local fit.
+\item{scale}{Logical. Apply \code{\link[=GEL]{GEL()}}'s moment scaling of the continuations separately to each local fit.
 If \code{rho} also takes an argument named \code{scale}, supply it through the moment function itself.}
 
 \item{newton.control}{Newton settings passed to \code{\link[=GEL]{GEL()}} for each local fit.}
@@ -130,6 +130,12 @@ inverse image. Fitted probabilities and multipliers correspond to that
 inverse image. For \code{criterion = "gel"}, the fitted discrepancy is
 converted to the local GEL score before summing the rows. If a local
 inverse cannot be verified, its score is replaced with \code{bad.value}.
+
+With \code{chull.fail = "none"} and any type except \code{"EuL"}, one compiled call
+fits all the rows of a chunk, processing each row's counts as \code{\link[=GEL]{GEL()}} does.
+The other options, and a verbose \code{newton.control}, which reports every
+fit, take the slower row-by-row route through \code{\link[=GEL]{GEL()}}. Both routes give the
+same values.
 }
 \examples{
 set.seed(1)

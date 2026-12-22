@@ -497,36 +497,34 @@ exgelSample <- function(z, gamma, type, args, prepared) {
   transform <- private$.score.transform
   if (!is.null(transform) && !is.function(transform)) stop(".score.transform must be a function.")
   quartic <- isTRUE(private$.quartic)
-  if (quartic) {
+  # Ordinary EL uses Brent's method for a scalar moment unless EL1 is requested.
+  if (quartic || gamma != -1) {
     type <- "EL"
-    backend <- QEL
-  } else if (gamma == -1) {
-    type <- if (ncol(z) > 1L) "EL1" else if (type == "EL") "EL0" else type
-    backend <- if (type == "EL0") EL0 else EL1
-  } else {
-    type <- "EL"
-    backend <- if (gamma == 0) ET else if (gamma == -0.5) HD else function(...) CR(..., gamma = gamma)
+  } else if (ncol(z) > 1L) {
+    type <- "EL1"
+  } else if (type == "EL") {
+    type <- "EL0"
   }
+  scalar <- type == "EL0"
 
-  # Use one set of processed counts for the geometry and all exact fits.
-  wc <- args$weight.control
-  if (!identical(wc, gelPreparedCounts)) {
-    defaults <- list(allow.negative = FALSE, renormalise = FALSE, tolerance = NULL, truncate.to = 0)
-    wc <- utils::modifyList(defaults, if (is.null(wc)) list() else wc, keep.null = TRUE)
-    wc$allow.negative <- FALSE
-  }
+  # Use one set of processed counts for the geometry and all exact fits. GEL and the
+  # reductions below pass prepared counts; extrapolation requires positive ones.
   n <- nrow(z)
   # An explicit newton.control$verbose takes precedence over verbose, as in every estimator.
   verbose <- if ("verbose" %in% names(args)) args[["verbose"]] else FALSE
   newton.control <- args[["newton.control"]]
   if (is.list(newton.control) && "verbose" %in% names(newton.control)) verbose <- newton.control$verbose
-  weights <- gelSolverWeights(args$ct, n, isTRUE(verbose), wc)
-  active <- weights$nonz
+  ct <- args$ct
+  if (!prepared) {
+    control <- args$weight.control
+    control$allow.negative <- FALSE
+    ct <- do.call(processWeights, c(list(ct = ct, n = n, verbose = isTRUE(verbose)), control))$ct
+  }
+  active <- which(ct != 0)
   z <- z[active, , drop = FALSE]
-  ct <- weights$ct[active]
+  ct <- ct[active]
   if (!prepared && any(!is.finite(z))) stop("Extrapolation requires finite observations on the positive-weight support.")
   total <- sum(ct)
-  args$weight.control <- gelPreparedCounts
   # Subset observation-specific controls along with their observations.
   if (length(args$shift) == n && n > 1L) args$shift <- args$shift[active]
   for (field in c("lower", "upper")) {
@@ -537,18 +535,18 @@ exgelSample <- function(z, gamma, type, args, prepared) {
   order <- args$log.control$order
   ordinary.el <- !quartic && gamma == -1 && is.null(transform) && all(args$shift == 0) &&
     (is.null(order) || is.na(order) || order == 0)
-  settings <- newtonFitArguments(newton.control, verbose, uses.newton = !identical(backend, EL0))
   fit.args <- args
-  fit.args[c("verbose", "newton.control")] <- NULL
+  fit.args[c("verbose", "newton.control", "weight.control")] <- NULL
   # Brent's method ignores a starting multiplier; warn once, not at every evaluation.
-  if (identical(backend, EL0) && !is.null(fit.args$lambda.init)) {
+  if (scalar && !is.null(fit.args$lambda.init)) {
     warning("lambda.init is ignored: without ratio bounds, EL0 finds lambda by Brent's method within a bracket.", call. = FALSE)
     fit.args$lambda.init <- NULL
   }
-  fit.args <- c(fit.args, settings)
+  fit.args <- c(list(gamma = gamma, quartic = quartic, scalar = scalar,
+                     newton = newtonControls(newton.control, verbose, uses.newton = !scalar), prepared = TRUE), fit.args)
   evaluate <- function(mu, deriv = FALSE, verify = FALSE) {
-    check <- verify && type == "EL0"
-    fit <- do.call(backend, c(list(z = z, ct = ct, mu = mu, deriv = deriv, return.weights = check), fit.args))
+    check <- verify && scalar
+    fit <- do.call(crFit, c(list(z = z, ct = ct, mu = mu, deriv = deriv, return.weights = check), fit.args))
     if (check && is.finite(fit$logelr)) {
       # EL0 can return a finite trial near the boundary with a non-zero exit
       # code. Check its actual probabilities before using it as a level witness.

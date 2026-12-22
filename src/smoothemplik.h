@@ -1,9 +1,10 @@
-// Declarations shared by the solver translation units: the moment checks
-// (momentChecks.cpp) and the damped Newton method (dampedNewton.cpp), which
-// the Cressie--Read fits (CR.cpp) and the public R optimiser use.
+// Internal declarations shared by the translation units: the moment checks (momentChecks.cpp),
+// the damped Newton method (dampedNewton.cpp), the least-squares solver (svdlm.cpp), Brent's
+// root finder (brent.cpp), and the extended logarithm (logTaylor.cpp), which the Cressie--Read
+// fits (CR.cpp) and the R interface use.
 
-#ifndef SMOOTHEMPLIK_MOMENT_CHECKS_DECLARATIONS
-#define SMOOTHEMPLIK_MOMENT_CHECKS_DECLARATIONS
+#ifndef SMOOTHEMPLIK_H
+#define SMOOTHEMPLIK_H
 
 #include <RcppArmadillo.h>
 #include <functional>
@@ -12,12 +13,12 @@ namespace moments {
 
 enum class Sign { positive, nonnegative, signed_weights };
 
+// Power-of-two column units near the 90% quantile of the non-zero magnitudes of each column.
 arma::vec columnUnits(const arma::mat& centred);
-arma::vec binaryUnits(const arma::vec& magnitudes);
 bool illConditioned(const arma::mat& Z);
 double massError(const arma::vec& p, Sign sign);
 
-// The scaled columns and hint help find a plane. Its signs are verified on z and mu.
+// The columns scaled by the power-of-two units and the hint help find a plane. Its signs are verified on z and mu.
 bool hullInfeasible(const Rcpp::NumericMatrix& z, const Rcpp::NumericVector& mu, const arma::mat& Z,
                     const arma::vec& units, const arma::vec& hint, bool require_positive);
 
@@ -60,5 +61,23 @@ struct NewtonControl {
   int stallmax;
   Rcpp::List minimise(const arma::vec& start, const NewtonObjective& objective, const NewtonStop& stop = nullptr) const;
 };
+
+// Least-squares coefficients of y on x through the Moore--Penrose inverse from the SVD, discarding
+// singular values below max(rel_tol * largest, abs_tol), with pinv and ridge fallbacks.
+arma::vec svdlmSolve(const arma::mat& x, const arma::vec& y, double rel_tol, double abs_tol);
+
+// The der-th derivative at x of the logarithm, continued below lower and above upper by its Taylor
+// polynomial of the given order about that cutoff. A missing (NA) or negative order selects the plain
+// logarithm everywhere.
+double logTaylorDerivative(double x, double lower, double upper, int der, int order);
+
+// Brent's root finder, optionally extending the initial bracket until the signs differ.
+enum ExtendIntMode { EXT_NO = 0, EXT_YES, EXT_DOWN, EXT_UP, EXT_RIGHT, EXT_LEFT };
+struct BrentRoot {
+  double root, f_root, estim_prec;
+  int iter, init_it, exitcode;  // init_it is NA_INTEGER when no extension step was taken
+};
+BrentRoot brentZeroCore(const std::function<double(double)>& f, double lower, double upper, double f_lower,
+                        double f_upper, ExtendIntMode mode, double tol, int maxiter, int trace);
 
 #endif

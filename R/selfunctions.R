@@ -27,7 +27,7 @@
 #' @param exgel.control Splice controls passed to [GEL()] for Taylor or Wald extrapolation.
 #' @param eel.control Similarity mapping controls passed to [GEL()] for `chull.fail = "extended"`.
 #' @param newton.control Newton settings passed to [GEL()] for each local fit.
-#' @param scale Logical. Apply [GEL()]'s moment scaling separately to each local fit.
+#' @param scale Logical. Apply [GEL()]'s moment scaling of the continuations separately to each local fit.
 #'   If `rho` also takes an argument named `scale`, supply it through the moment function itself.
 #' @param kernel.args A list of arguments passed to `kernelWeights()` if
 #'   `sel.weights` is a function.
@@ -72,6 +72,12 @@
 #' inverse image. For `criterion = "gel"`, the fitted discrepancy is
 #' converted to the local GEL score before summing the rows. If a local
 #' inverse cannot be verified, its score is replaced with `bad.value`.
+#'
+#' With `chull.fail = "none"` and any type except `"EuL"`, one compiled call
+#' fits all the rows of a chunk, processing each row's counts as [GEL()] does.
+#' The other options, and a verbose `newton.control`, which reports every
+#' fit, take the slower row-by-row route through [GEL()]. Both routes give the
+#' same values.
 #'
 #' @return The sum of the local criterion values, with diagnostic attributes if requested.
 #'
@@ -278,23 +284,49 @@ SGEL <- function(rho, theta, data, sel.weights = NULL,
       checked.data <- TRUE
       counts <- as.numeric(wrow)
     }
-
-    res <- gelFit(zi, counts, moments$mu, options, inner.args, return.weights = attach.probs,
-                  weight.control = weight.control, exgel.control = exgel.control, checked.data = checked.data,
-                  newton.control = newton.control)
-
-    # Convert the fitted row before summing it. Smith's GEL score and the exact
-    # discrepancy share a row optimiser, but their nonlinear transformation
-    # does not commute with the outer sum.
-    if (!extrapolate && criterion == "gel" && gamma != -1 && is.finite(res$logelr)) {
-      total <- attr(res, "total.count", exact = TRUE)
-      res$logelr <- crLocalGELScore(res$logelr, gamma, total)
-    }
-    res
+    gelFit(zi, counts, moments$mu, options, inner.args, return.weights = attach.probs,
+           weight.control = weight.control, exgel.control = exgel.control, checked.data = checked.data,
+           newton.control = newton.control)
   }
 
-  # Storage for per-point EL evaluations
-  empliklist <- vector("list", n)
+  # Without a continuation, one native call fits the local GELs of a chunk, processing the counts as GEL does.
+  # Euclidean likelihood also uses zero-count rows through its variance weights, and per-fit diagnostics are
+  # reported row by row, so both keep the R path.
+  d <- ncol(moments$z)
+  native <- chull.fail == "none" && !options$euclidean
+  if (native) {
+    scalar <- options$type == "EL0" || (options$type == "CR" && gamma == -1 && d == 1L)
+    newton <- newtonControls(newton.control, FALSE, uses.newton = !scalar)
+    native <- !isTRUE(newton$verbose)
+  }
+  if (native) {
+    counts <- utils::modifyList(list(allow.negative = FALSE, renormalise = FALSE, tolerance = NULL, truncate.to = 0),
+                                if (is.null(weight.control)) list() else weight.control, keep.null = TRUE)
+    if (length(counts) != 4L)
+      stop("weight.control accepts only allow.negative, renormalise, tolerance, and truncate.to.", call. = FALSE)
+    tolerance <- counts$tolerance
+    if (!is.null(tolerance) && (length(tolerance) != 1L || !is.finite(tolerance) || tolerance < 0))
+      stop("Weight tolerance must be a non-negative scalar.")
+    if (length(counts$truncate.to) != 1L || !is.finite(counts$truncate.to) || counts$truncate.to < 0)
+      stop("The truncation floor must be a non-negative scalar.")
+    power <- switch(options$type, CR = gamma, ET = 0, HD = -0.5, -1)
+    fitColumns <- function(columns, csc) {
+      first <- columns[1L]
+      last <- columns[length(columns)]
+      entries <- seq.int(csc$p[first] + 1L, length.out = csc$p[last + 1L] - csc$p[first])
+      localGELCPP(moments$z, moments$mu, csc$p[first:(last + 1L)] - csc$p[first], csc$i[entries], csc$x[entries],
+                  power, options$type == "QEL", scalar, newton, isTRUE(counts$allow.negative),
+                  if (is.null(tolerance)) NA_real_ else tolerance, counts$truncate.to, isTRUE(counts$renormalise),
+                  attach.probs)
+    }
+  }
+
+  # Storage for the local fits
+  logelr <- nabla <- total <- numeric(n)
+  exitcode <- integer(n)
+  lam <- matrix(NA_real_, d, n)
+  probabilities <- vector("list", n)
+  names.z <- rownames(moments$z)
 
   # Loop over chunks
   for (k in seq_along(chunk.list)) {
@@ -307,53 +339,116 @@ SGEL <- function(rho, theta, data, sel.weights = NULL,
       # where each element has $idx, $ct (as produced by getSELWeights()/sparseVectorToList()).
       suppressWarnings(sel.weights(inds, data))
     }
-    # Two supported shapes: matrix/sparseMatrix OR list
+    # Two supported shapes: matrix/sparseMatrix OR list, with a single compact row allowed for one index
     if (is.matrix(wobj) || inherits(wobj, "dgCMatrix") || inherits(wobj, "dgeMatrix")) {
       if (nrow(wobj) != length(inds) || ncol(wobj) != n)
         stop("SGEL: sel.weights returned a matrix with incompatible dimensions.")
-      # Apply evaluator row-wise
-      if (cores > 1) {
-        empliklist[inds] <- parallel::mclapply(seq_len(nrow(wobj)), function(ii) eval_one(wobj[ii, ]), mc.cores = cores)
-      } else {
-        empliklist[inds] <- lapply(seq_len(nrow(wobj)), function(ii) eval_one(wobj[ii, ]))
-      }
+      rows <- NULL
     } else if (is.list(wobj)) {
-      # Either a single list (when length(inds) == 1) or a list per i in inds
-      if (length(inds) == 1 && !is.null(wobj$idx) && !is.null(wobj$ct)) {
-        empliklist[[inds]] <- eval_one(wobj)
-      } else {
-        if (length(wobj) != length(inds))
-          stop("SGEL: sel.weights returned a list of wrong length for this chunk.")
-        if (cores > 1) {
-          empliklist[inds] <- parallel::mclapply(wobj, eval_one, mc.cores = cores)
-        } else {
-          empliklist[inds] <- lapply(wobj, eval_one)
-        }
-      }
+      rows <- if (length(inds) == 1 && !is.null(wobj$idx) && !is.null(wobj$ct)) list(wobj) else wobj
+      if (length(rows) != length(inds))
+        stop("SGEL: sel.weights returned a list of wrong length for this chunk.")
     } else {
       stop("SGEL: sel.weights returned an unsupported type (must be function, list, or matrix).")
     }
 
+    if (native) {
+      # Column j of a compressed sparse column (CSC) matrix holds the observations and counts of the j-th local fit.
+      if (is.null(rows)) {
+        if (inherits(wobj, "dgCMatrix")) {
+          transposed <- Matrix::t(wobj)
+          csc <- list(p = transposed@p, i = transposed@i, x = transposed@x)
+        } else {
+          transposed <- t(as.matrix(wobj))
+          stored <- which(transposed != 0 | is.na(transposed)) - 1L
+          csc <- list(p = c(0L, cumsum(tabulate(stored %/% n + 1L, ncol(transposed)))), i = stored %% n,
+                      x = transposed[stored + 1L])
+        }
+        compact <- logical(length(inds))
+      } else {
+        compact <- vapply(rows, function(row) is.list(row) && !is.null(row$idx) && !is.null(row$ct), NA)
+        idx <- lapply(seq_along(rows), function(r) if (compact[r]) rows[[r]]$idx else seq_len(n))
+        x <- lapply(seq_along(rows), function(r) if (compact[r]) rows[[r]]$ct else as.numeric(rows[[r]]))
+        if (any(lengths(idx) != lengths(x))) stop("The length of ct must equal the number of rows in z")
+        csc <- list(p = c(0L, cumsum(lengths(x))), i = as.integer(unlist(idx)) - 1L, x = as.numeric(unlist(x)))
+      }
+      m <- length(inds)
+      groups <- list(seq_len(m))
+      if (cores > 1 && m > 1) groups <- split(seq_len(m), cut(seq_len(m), min(cores, m), labels = FALSE))
+      parts <- if (length(groups) > 1L) {
+        parallel::mclapply(groups, fitColumns, csc = csc, mc.cores = cores)
+      } else {
+        lapply(groups, fitColumns, csc = csc)
+      }
+      fits <- parts[[1L]]
+      if (length(parts) > 1L) {
+        for (field in c("logelr", "exitcode", "nabla", "total", "wts")) {
+          fits[[field]] <- do.call(c, lapply(parts, "[[", field))
+        }
+        fits$lam <- do.call(cbind, lapply(parts, "[[", "lam"))
+      }
+      if (attach.probs) {
+        # Align the weights with the original rows: every observation of a matrix row, the listed ones of a compact row.
+        probabilities[inds] <- lapply(seq_len(m), function(r) {
+          weights <- fits$wts[[r]]
+          if (is.null(weights)) return(NULL)
+          rows.z <- csc$i[seq.int(csc$p[r] + 1L, length.out = csc$p[r + 1L] - csc$p[r])] + 1L
+          if (compact[r]) {
+            names(weights) <- names.z[rows.z]
+            return(weights)
+          }
+          full <- numeric(n)
+          full[rows.z] <- weights
+          names(full) <- names.z
+          full
+        })
+      }
+    } else {
+      evaluateRow <- if (is.null(rows)) function(ii) eval_one(wobj[ii, ]) else function(ii) eval_one(rows[[ii]])
+      fits <- if (cores > 1) {
+        parallel::mclapply(seq_along(inds), evaluateRow, mc.cores = cores)
+      } else {
+        lapply(seq_along(inds), evaluateRow)
+      }
+      fits <- list(logelr = vapply(fits, function(fit) as.numeric(fit$logelr), 0),
+                   exitcode = unlist(lapply(fits, "[[", "exitcode")),
+                   lam = vapply(fits, function(fit) as.numeric(fit$lam), numeric(d)),
+                   nabla = vapply(fits, function(fit) {
+                     as.numeric(if (is.null(fit$gradnorm)) fit$f.root else fit$gradnorm)
+                   }, 0),
+                   total = vapply(fits, function(fit) {
+                     count <- attr(fit, "total.count", exact = TRUE)
+                     if (is.null(count)) NA_real_ else as.numeric(count)
+                   }, 0),
+                   wts = if (attach.probs) lapply(fits, "[[", "wts"))
+      if (attach.probs) probabilities[inds] <- fits$wts
+    }
+    logelr[inds] <- fits$logelr
+    exitcode[inds] <- fits$exitcode
+    lam[, inds] <- fits$lam
+    nabla[inds] <- fits$nabla
+    total[inds] <- fits$total
+
     if (verbose) cat(sprintf("SGEL: processed chunk %d/%d.\n", k, length(chunk.list)))
   }
 
-  log.ELR.values <- unlist(lapply(empliklist, "[[", "logelr"))
-  if (any(bad <- !is.finite(log.ELR.values))) log.ELR.values[bad] <- bad.value
-  if (minus) log.ELR.values <- -log.ELR.values
-  log.SELR <- sum(log.ELR.values)
-  ret <- log.SELR
+  # Convert each fitted row before summing. Smith's GEL score and the exact discrepancy share a row
+  # optimiser, but their nonlinear transformation does not commute with the outer sum.
+  if (!extrapolate && criterion == "gel" && gamma != -1) {
+    for (j in which(is.finite(logelr))) logelr[j] <- crLocalGELScore(logelr[j], gamma, total[j])
+  }
+  if (any(bad <- !is.finite(logelr))) logelr[bad] <- bad.value
+  if (minus) logelr <- -logelr
+  ret <- sum(logelr)
   if (isTRUE(attach.attributes == "none")) return(ret)
   aa <- isTRUE(attach.attributes == "all")
 
-  if ("ELRs" %in% attach.attributes || aa) attr(ret, "ELRs") <- log.ELR.values
+  if ("ELRs" %in% attach.attributes || aa) attr(ret, "ELRs") <- logelr
   if ("residuals" %in% attach.attributes || aa) attr(ret, "residuals") <- rho.series
-  if ("lam" %in% attach.attributes || aa) attr(ret, "lam") <- unlist(lapply(empliklist, "[[", "lam"))
-  if ("nabla" %in% attach.attributes || aa)
-    attr(ret, "nabla") <- unlist(lapply(empliklist, function(fit) {
-      if (is.null(fit$gradnorm)) fit$f.root else fit$gradnorm
-    }))
-  if ("exitcode" %in% attach.attributes || aa) attr(ret, "exitcode") <- unlist(lapply(empliklist, "[[", "exitcode"))
-  if (attach.probs) attr(ret, "probabilities") <- lapply(empliklist, "[[", "wts")
+  if ("lam" %in% attach.attributes || aa) attr(ret, "lam") <- as.vector(lam)
+  if ("nabla" %in% attach.attributes || aa) attr(ret, "nabla") <- nabla
+  if ("exitcode" %in% attach.attributes || aa) attr(ret, "exitcode") <- exitcode
+  if (attach.probs) attr(ret, "probabilities") <- probabilities
 
   return(ret)
 }

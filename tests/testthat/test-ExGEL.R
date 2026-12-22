@@ -64,10 +64,9 @@ test_that("Extrapolation uses the processed count scale and transformed score", 
   raw <- ExGEL1(z, mu, gamma = "ET", ct = ct, exgel.control = control)
   normalised <- ExGEL1(z, mu, gamma = "ET", ct = ct, exgel.control = control,
                        weight.control = list(renormalise = TRUE))
-  prepared <- ExGEL1(z, mu, gamma = "ET", ct = ct / sum(ct), exgel.control = control,
-                     weight.control = getFromNamespace("gelPreparedCounts", "smoothemplik"))
+  shares <- ExGEL1(z, mu, gamma = "ET", ct = ct / sum(ct), exgel.control = control)
   expect_equal(as.numeric(normalised), as.numeric(raw) / sum(ct), tolerance = 1e-10)
-  expect_equal(prepared, normalised, tolerance = 1e-10)
+  expect_equal(shares, normalised, tolerance = 1e-10)
 
   halve <- function(fit, total) {
     expect_equal(total, sum(ct))

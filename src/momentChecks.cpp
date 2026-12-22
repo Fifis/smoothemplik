@@ -1,4 +1,4 @@
-#include "momentChecksDeclarations.cpp"
+#include "smoothemplik.h"
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -54,17 +54,26 @@ bool separates(const NumericMatrix& z, const NumericVector& mu, const std::vecto
 
 } // namespace
 
+// Each unit is the power of two in (q/2, q], where q is the 90% quantile of the non-zero magnitudes
+// in its column, found by selection in linear time. Dividing by a power of two is exact. Unlike the
+// maximum, the quantile ignores a few outlying rows, which would otherwise shrink the bulk of the
+// column and inflate its multiplier. A column of zeros keeps the unit 1.
 arma::vec columnUnits(const arma::mat& centred) {
-  arma::vec units = arma::max(arma::abs(centred), 0).t();
-  units.elem(arma::find(units == 0.0)).ones();
-  return units;
-}
-
-arma::vec binaryUnits(const arma::vec& magnitudes) {
-  arma::vec units(magnitudes.n_elem, arma::fill::ones);
-  for (arma::uword j = 0; j < magnitudes.n_elem; ++j) {
+  arma::vec units(centred.n_cols, arma::fill::ones);
+  std::vector<double> magnitude;
+  magnitude.reserve(centred.n_rows);
+  for (arma::uword j = 0; j < centred.n_cols; ++j) {
+    const double* column = centred.colptr(j);
+    magnitude.clear();
+    for (arma::uword i = 0; i < centred.n_rows; ++i) {
+      if (column[i] != 0.0) magnitude.push_back(std::abs(column[i]));
+    }
+    if (magnitude.empty()) continue;
+    const std::size_t rank = static_cast<std::size_t>(0.9 * (magnitude.size() - 1));
+    std::nth_element(magnitude.begin(), magnitude.begin() + rank, magnitude.end());
     int exponent;
-    if (std::frexp(magnitudes[j], &exponent) != 0.0) units[j] = std::ldexp(1.0, exponent - 1);
+    std::frexp(magnitude[rank], &exponent);
+    units[j] = std::ldexp(1.0, exponent - 1);
   }
   return units;
 }
@@ -100,7 +109,8 @@ bool separatesDirection(const NumericMatrix& z, const NumericVector& mu, const a
   const double scale = arma::norm(direction, "inf");
   if (!std::isfinite(scale) || scale == 0.0) return false;
   const arma::vec projection = Z * (direction / scale);
-  const double rounding = 64.0 * std::numeric_limits<double>::epsilon() * d;
+  // Scaled columns may exceed one in magnitude, and the rounding of a projection grows with them.
+  const double rounding = 64.0 * std::numeric_limits<double>::epsilon() * d * std::max({1.0, Z.max(), -Z.min()});
   if (projection.min() < -rounding && projection.max() > rounding) return false;
   int exponent;
   std::frexp(scale, &exponent);
@@ -159,10 +169,8 @@ bool hullInfeasible(const NumericMatrix& z, const NumericVector& mu, const arma:
   if (d <= 2) return false;
 
   // An approximate normal can miss an exact face. Use it to order candidate
-  // vertices, then reconstruct the face normal in power-of-two units, which
+  // vertices, then reconstruct the face normal in the power-of-two units, which
   // preserve exactly representable differences and normal components.
-  const arma::vec face_units = binaryUnits(units);
-  const arma::vec to_face_units = face_units / units;
   auto facet = [&](const arma::vec& direction) {
     if (!direction.is_finite()) return false;
     const double scale = arma::norm(direction, "inf");
@@ -170,14 +178,14 @@ bool hullInfeasible(const NumericMatrix& z, const NumericVector& mu, const arma:
     arma::vec projection = Z * (direction / scale);
     if (projection.max() < -projection.min()) projection = -projection;
     const arma::uvec nearest = arma::sort_index(projection);
-    const arma::uword pivot = arma::index_max(arma::abs(direction / scale) % to_face_units);
+    const arma::uword pivot = arma::index_max(arma::abs(direction / scale));
     const arma::uvec columns = arma::find(arma::regspace<arma::uvec>(0, d - 1) != pivot);
     arma::mat face(d - 1, d), basis(d - 1, d - 1);
     arma::uword used = 0;
     for (arma::uword i = 1; i < nearest.n_elem && used < d - 1; ++i) {
       arma::rowvec difference(d);
       for (arma::uword j = 0; j < d; ++j)
-        difference[j] = (static_cast<long double>(z(nearest[i], j)) - z(nearest[0], j)) / face_units[j];
+        difference[j] = (static_cast<long double>(z(nearest[i], j)) - z(nearest[0], j)) / units[j];
       arma::vec component = difference.elem(columns);
       if (used > 0) component -= basis.cols(0, used - 1) * (basis.cols(0, used - 1).t() * component);
       const double length = arma::norm(component, 2);
@@ -192,7 +200,7 @@ bool hullInfeasible(const NumericMatrix& z, const NumericVector& mu, const arma:
     normal.elem(columns) = components;
     normal[pivot] = 1.0;
     std::vector<long double> original(d);
-    for (arma::uword j = 0; j < d; ++j) original[j] = static_cast<long double>(normal[j]) / face_units[j];
+    for (arma::uword j = 0; j < d; ++j) original[j] = static_cast<long double>(normal[j]) / units[j];
     return separates(z, mu, original, require_positive);
   };
   if (facet(hint) || facet(mean)) return true;

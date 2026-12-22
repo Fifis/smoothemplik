@@ -65,11 +65,12 @@ similarity mapping, \code{gamma} also accepts \code{"EL"}, \code{"ET"}, and \cod
 \item{exgel.control}{Splice controls passed to \code{\link[=ExGEL1]{ExGEL1()}}
 or \code{\link[=ExGEL2]{ExGEL2()}} when extrapolation is selected.}
 
-\item{scale}{Logical. Improve numerical stability and Hessian condition number by
-dividing each centred moment by the 95th percentile of
-its absolute values among the retained original observations. If that
-percentile is zero, use the smallest non-zero absolute value, or one for
-an identically zero column. Use \code{FALSE} to bypass this scaling.}
+\item{scale}{Logical. For Taylor or Wald extrapolation and the similarity mapping, which work
+in scaled coordinates, divide each centred moment by the power of two in \eqn{(q/2, q]}, where
+\eqn{q} is the 90th percentile of its non-zero absolute values among the retained original
+observations, or by one for an identically zero column. The solvers always scale their working
+columns by the same rule, so the setting does not affect the other modes. Use \code{FALSE} to bypass
+the scaling of the continuations.}
 
 \item{newton.control}{Newton settings described in \code{\link[=EL1]{EL1()}}.
 The unbounded Brent and Euclidean solvers accept only \code{verbose} in this list.}
@@ -114,8 +115,7 @@ empirical likelihood. For other estimators the pseudo-points provide a
 convex-hull adjustment. The balanced adjustment uses \eqn{s=1.6}. For
 integer frequency counts, each pseudo-point has count one.
 
-Moment scaling uses unweighted quantiles on the retained observations.
-Euclidean likelihood uses the variance-weight support. Pseudo-points are
+Moment scaling uses unweighted quantiles on the retained observations. Pseudo-points are
 constructed in the original coordinates and use the same scales as the data.
 Columns use a divisor of one if scaling would overflow or round non-zero
 retained values to zero.

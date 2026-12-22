@@ -12,8 +12,8 @@ Rcpp::Rostream<false>& Rcpp::Rcerr = Rcpp::Rcpp_cerr_get();
 #endif
 
 // CRCPP
-List CRCPP(NumericMatrix z, NumericVector ct, NumericVector mu, NumericVector lambda_init, bool return_weights, double gamma, List newton_control, bool deriv, bool quartic, bool scalar, Nullable<NumericVector> vt, Nullable<NumericVector> ratio_lower, Nullable<NumericVector> ratio_upper, double shift, int order, Nullable<NumericVector> log_lower, Nullable<NumericVector> log_upper, double total_count);
-RcppExport SEXP _smoothemplik_CRCPP(SEXP zSEXP, SEXP ctSEXP, SEXP muSEXP, SEXP lambda_initSEXP, SEXP return_weightsSEXP, SEXP gammaSEXP, SEXP newton_controlSEXP, SEXP derivSEXP, SEXP quarticSEXP, SEXP scalarSEXP, SEXP vtSEXP, SEXP ratio_lowerSEXP, SEXP ratio_upperSEXP, SEXP shiftSEXP, SEXP orderSEXP, SEXP log_lowerSEXP, SEXP log_upperSEXP, SEXP total_countSEXP) {
+List CRCPP(NumericMatrix z, NumericVector ct, NumericVector mu, NumericVector lambda_init, bool return_weights, double gamma, List newton_control, bool deriv, bool quartic, bool scalar, Nullable<NumericVector> vt, Nullable<NumericVector> ratio_lower, Nullable<NumericVector> ratio_upper, NumericVector shift, int order, Nullable<NumericVector> log_lower, Nullable<NumericVector> log_upper, double total_count, double boundary_tolerance);
+RcppExport SEXP _smoothemplik_CRCPP(SEXP zSEXP, SEXP ctSEXP, SEXP muSEXP, SEXP lambda_initSEXP, SEXP return_weightsSEXP, SEXP gammaSEXP, SEXP newton_controlSEXP, SEXP derivSEXP, SEXP quarticSEXP, SEXP scalarSEXP, SEXP vtSEXP, SEXP ratio_lowerSEXP, SEXP ratio_upperSEXP, SEXP shiftSEXP, SEXP orderSEXP, SEXP log_lowerSEXP, SEXP log_upperSEXP, SEXP total_countSEXP, SEXP boundary_toleranceSEXP) {
 BEGIN_RCPP
     Rcpp::RObject rcpp_result_gen;
     Rcpp::RNGScope rcpp_rngScope_gen;
@@ -30,12 +30,37 @@ BEGIN_RCPP
     Rcpp::traits::input_parameter< Nullable<NumericVector> >::type vt(vtSEXP);
     Rcpp::traits::input_parameter< Nullable<NumericVector> >::type ratio_lower(ratio_lowerSEXP);
     Rcpp::traits::input_parameter< Nullable<NumericVector> >::type ratio_upper(ratio_upperSEXP);
-    Rcpp::traits::input_parameter< double >::type shift(shiftSEXP);
+    Rcpp::traits::input_parameter< NumericVector >::type shift(shiftSEXP);
     Rcpp::traits::input_parameter< int >::type order(orderSEXP);
     Rcpp::traits::input_parameter< Nullable<NumericVector> >::type log_lower(log_lowerSEXP);
     Rcpp::traits::input_parameter< Nullable<NumericVector> >::type log_upper(log_upperSEXP);
     Rcpp::traits::input_parameter< double >::type total_count(total_countSEXP);
-    rcpp_result_gen = Rcpp::wrap(CRCPP(z, ct, mu, lambda_init, return_weights, gamma, newton_control, deriv, quartic, scalar, vt, ratio_lower, ratio_upper, shift, order, log_lower, log_upper, total_count));
+    Rcpp::traits::input_parameter< double >::type boundary_tolerance(boundary_toleranceSEXP);
+    rcpp_result_gen = Rcpp::wrap(CRCPP(z, ct, mu, lambda_init, return_weights, gamma, newton_control, deriv, quartic, scalar, vt, ratio_lower, ratio_upper, shift, order, log_lower, log_upper, total_count, boundary_tolerance));
+    return rcpp_result_gen;
+END_RCPP
+}
+// localGELCPP
+List localGELCPP(NumericMatrix z, NumericVector mu, IntegerVector p, IntegerVector i, NumericVector x, double gamma, bool quartic, bool scalar, List newton_control, bool allow_negative, double tolerance, double truncate_to, bool renormalise, bool return_weights);
+RcppExport SEXP _smoothemplik_localGELCPP(SEXP zSEXP, SEXP muSEXP, SEXP pSEXP, SEXP iSEXP, SEXP xSEXP, SEXP gammaSEXP, SEXP quarticSEXP, SEXP scalarSEXP, SEXP newton_controlSEXP, SEXP allow_negativeSEXP, SEXP toleranceSEXP, SEXP truncate_toSEXP, SEXP renormaliseSEXP, SEXP return_weightsSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< NumericMatrix >::type z(zSEXP);
+    Rcpp::traits::input_parameter< NumericVector >::type mu(muSEXP);
+    Rcpp::traits::input_parameter< IntegerVector >::type p(pSEXP);
+    Rcpp::traits::input_parameter< IntegerVector >::type i(iSEXP);
+    Rcpp::traits::input_parameter< NumericVector >::type x(xSEXP);
+    Rcpp::traits::input_parameter< double >::type gamma(gammaSEXP);
+    Rcpp::traits::input_parameter< bool >::type quartic(quarticSEXP);
+    Rcpp::traits::input_parameter< bool >::type scalar(scalarSEXP);
+    Rcpp::traits::input_parameter< List >::type newton_control(newton_controlSEXP);
+    Rcpp::traits::input_parameter< bool >::type allow_negative(allow_negativeSEXP);
+    Rcpp::traits::input_parameter< double >::type tolerance(toleranceSEXP);
+    Rcpp::traits::input_parameter< double >::type truncate_to(truncate_toSEXP);
+    Rcpp::traits::input_parameter< bool >::type renormalise(renormaliseSEXP);
+    Rcpp::traits::input_parameter< bool >::type return_weights(return_weightsSEXP);
+    rcpp_result_gen = Rcpp::wrap(localGELCPP(z, mu, p, i, x, gamma, quartic, scalar, newton_control, allow_negative, tolerance, truncate_to, renormalise, return_weights));
     return rcpp_result_gen;
 END_RCPP
 }
@@ -214,18 +239,6 @@ BEGIN_RCPP
     return rcpp_result_gen;
 END_RCPP
 }
-// dlogCPP
-NumericVector dlogCPP(const NumericVector& x, int d);
-RcppExport SEXP _smoothemplik_dlogCPP(SEXP xSEXP, SEXP dSEXP) {
-BEGIN_RCPP
-    Rcpp::RObject rcpp_result_gen;
-    Rcpp::RNGScope rcpp_rngScope_gen;
-    Rcpp::traits::input_parameter< const NumericVector& >::type x(xSEXP);
-    Rcpp::traits::input_parameter< int >::type d(dSEXP);
-    rcpp_result_gen = Rcpp::wrap(dlogCPP(x, d));
-    return rcpp_result_gen;
-END_RCPP
-}
 // tlogCPP
 NumericVector tlogCPP(NumericVector x, NumericVector a, int k, int d);
 RcppExport SEXP _smoothemplik_tlogCPP(SEXP xSEXP, SEXP aSEXP, SEXP kSEXP, SEXP dSEXP) {
@@ -271,7 +284,8 @@ END_RCPP
 }
 
 static const R_CallMethodDef CallEntries[] = {
-    {"_smoothemplik_CRCPP", (DL_FUNC) &_smoothemplik_CRCPP, 18},
+    {"_smoothemplik_CRCPP", (DL_FUNC) &_smoothemplik_CRCPP, 19},
+    {"_smoothemplik_localGELCPP", (DL_FUNC) &_smoothemplik_localGELCPP, 14},
     {"_smoothemplik_brentMinCPP", (DL_FUNC) &_smoothemplik_brentMinCPP, 7},
     {"_smoothemplik_brentZeroCPP", (DL_FUNC) &_smoothemplik_brentZeroCPP, 10},
     {"_smoothemplik_dampedNewtonCPP", (DL_FUNC) &_smoothemplik_dampedNewtonCPP, 12},
@@ -282,7 +296,6 @@ static const R_CallMethodDef CallEntries[] = {
     {"_smoothemplik_sparseKernelWeightsCPP", (DL_FUNC) &_smoothemplik_sparseKernelWeightsCPP, 6},
     {"_smoothemplik_kernelDensityCPP", (DL_FUNC) &_smoothemplik_kernelDensityCPP, 8},
     {"_smoothemplik_kernelSmoothCPP", (DL_FUNC) &_smoothemplik_kernelSmoothCPP, 10},
-    {"_smoothemplik_dlogCPP", (DL_FUNC) &_smoothemplik_dlogCPP, 2},
     {"_smoothemplik_tlogCPP", (DL_FUNC) &_smoothemplik_tlogCPP, 4},
     {"_smoothemplik_logTaylorCPP", (DL_FUNC) &_smoothemplik_logTaylorCPP, 5},
     {"_smoothemplik_svdlmCPP", (DL_FUNC) &_smoothemplik_svdlmCPP, 4},

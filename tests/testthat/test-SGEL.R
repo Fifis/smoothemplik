@@ -71,6 +71,32 @@ test_that("weight matrices, lists, and chunked weight functions give identical r
 })
 
 
+test_that("the batched local fits reproduce GEL row by row", {
+  set.seed(7)
+  n <- 30
+  x <- sort(runif(n))
+  y <- cbind(rnorm(n) + x, rexp(n) - 1)
+  w <- kernelWeights(x, bw = 0.12, kernel = "epanechnikov")
+  w[1, ] <- c(2, 3, rep(0, n - 2))  # Two observations cannot surround the target: the coordinate box settles it.
+  rho <- function(theta, data) y - rep(theta, each = n)
+  for (type in c("EL", "ET", "QEL")) {
+    s <- SGEL(rho, c(0, 0), sel.weights = w, type = type, attach.attributes = "all")
+    rows <- lapply(seq_len(n), function(i) {
+      GEL(y, ct = w[i, ], type = type, return.weights = TRUE, weight.control = list(renormalise = TRUE, tolerance = 0))
+    })
+    expect_equal(attr(s, "ELRs"), vapply(rows, function(fit) fit$logelr, 0), tolerance = 1e-12)
+    expect_equal(attr(s, "lam"), unlist(lapply(rows, "[[", "lam")), tolerance = 1e-12)
+    expect_equal(attr(s, "nabla"), vapply(rows, function(fit) fit$gradnorm, 0), tolerance = 1e-12)
+    expect_identical(attr(s, "exitcode"), vapply(rows, function(fit) fit$exitcode, 0L))
+    expect_equal(attr(s, "probabilities"), lapply(rows, "[[", "wts"), tolerance = 1e-12)
+  }
+  expect_identical(attr(SGEL(rho, c(0, 0), sel.weights = w, attach.attributes = "exitcode"), "exitcode")[1L], 5L)
+  if (.Platform$OS.type == "unix")
+    expect_identical(SGEL(rho, c(0, 0), sel.weights = w, cores = 2, attach.attributes = "all"),
+                     SGEL(rho, c(0, 0), sel.weights = w, attach.attributes = "all"))
+})
+
+
 test_that("SGEL returns the bad value for non-finite moments and rejects an incompatible adjustment early", {
   rho <- function(theta, data) data * NA
   expect_identical(c(SGEL(rho, 0, 1:4, sel.weights = diag(4)), SGEL(rho, 0, 1:4, sel.weights = diag(4), minus = TRUE)), c(-Inf, Inf))

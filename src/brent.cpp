@@ -1,4 +1,4 @@
-#include <Rcpp.h>
+#include "smoothemplik.h"
 #include <cmath>
 #include <cfloat>  // for DBL_EPSILON
 #include <string>
@@ -189,17 +189,8 @@ static inline double getsign(double x) {
   return (x > 0.0) ? 1.0 : (x < 0.0 ? -1.0 : 0.0);
 }
 
-// The "extendInt" logic from R's uniroot.
+// The "extendInt" logic from R's uniroot (ExtendIntMode is declared in smoothemplik.h).
 // match.arg(extendInt) in R is one of {"no","yes","downX","upX"}.
-enum ExtendIntMode {
-  EXT_NO = 0,
-  EXT_YES,
-  EXT_DOWN,
-  EXT_UP,
-  EXT_RIGHT,
-  EXT_LEFT
-};
-
 static ExtendIntMode parseExtendInt(const std::string &str) {
   if (str == "no")    return EXT_NO;
   if (str == "yes")   return EXT_YES;
@@ -566,91 +557,34 @@ void doExtendInterval(
 
 
 // This is an adaptation of Brent's root search from John Burkardt's code
-//   1. Take an R function f + a bracket [a, upper].
-//   2. Assume that f(lower) and f(upper) have opposite signs (so there's a root).
-//   3. Return a list analogous to uniroot's output in base R:
-//      $root        the final solution
-//      $f.root      the function value at that solution
-//      $iter        the number of iterations used
-//      $init.it     the number of initial iterations to find the sign change
-//      $estim.prec  the approximate final bracket width
-//                   (NA if the solution is at an endpoint)
-//      $exitcode    0 ok, 1 extension max steps, 2 main-loop maxiter
-
-// [[Rcpp::export]]
-List brentZeroCPP(
-  Function f,
-  NumericVector interval = NumericVector(),
-  double lower = NA_REAL,
-  double upper = NA_REAL,
-  Nullable<NumericVector> f_lower = R_NilValue,
-  Nullable<NumericVector> f_upper = R_NilValue,
-  std::string extendInt = "no",
-  double tol = 1e-8,
-  int maxiter = 500,
-  int trace = 0
-) {
-
-  // Count all function evaluations (nfeval) and use a single wrapper
-  long long nfeval = 0;
-  auto eval = [&](double x)->double {
-    double y = as<double>(f(x));
-    ++nfeval;
-    return y;
-  };
-
-  // If the user gave an interval, replicate "if (!missing(interval) && length(interval)==2)"
-  if (interval.size() == 2) {
-    lower = std::min(interval[0], interval[1]);
-    upper = std::max(interval[0], interval[1]);
-  } else if (interval.size() != 0 && interval.size() != 2) {
-    stop("brentZero: 'interval' must be a vector of length 2 if given, else empty.");
-  }
+//   1. Take a function f, a bracket [lower, upper], and the values of f at its ends.
+//   2. If the signs agree, extend the bracket as requested; shrink a non-finite end inwards.
+//   3. Return the analogue of uniroot's output in base R:
+//      root        the final solution
+//      f_root      the function value at that solution
+//      iter        the number of iterations used, including the extension steps
+//      init_it     the number of initial iterations to find the sign change
+//      estim_prec  the approximate final bracket width
+//                  (NA if the solution is at an endpoint)
+//      exitcode    0 ok, 1 extension max steps, 2 main-loop maxiter
+BrentRoot brentZeroCore(const std::function<double(double)>& f, double lower, double upper, double f_lower,
+                        double f_upper, ExtendIntMode mode, double tol, int maxiter, int trace) {
   if (!R_finite(lower) || !R_finite(upper) || lower >= upper) {
     stop("brentZero: 'lower' must be strictly less than 'upper'.");
   }
-
-  // Evaluate f at lower, upper if not supplied
-  double fa, fb;
-  if (f_lower.isNotNull()) {
-    NumericVector tmp(f_lower);
-    if (tmp.size() < 1) stop("f.lower invalid");
-    fa = tmp[0];
-  } else {
-    fa = eval(lower);
-  }
-  if (f_upper.isNotNull()) {
-    NumericVector tmp(f_upper);
-    if (tmp.size() < 1) stop("f.upper invalid");
-    fb = tmp[0];
-  } else {
-    fb = eval(upper);
-  }
-
+  double fa = f_lower, fb = f_upper;
   if (ISNAN(fa)) stop("f.lower = f(lower) is NA");
   if (ISNAN(fb)) stop("f.upper = f(upper) is NA");
-
-  ExtendIntMode mode = parseExtendInt(extendInt);
 
   // Preliminary extension pass if necessary
   int initSteps = 0;
   bool softFail = false;
   double candX = NA_REAL, candFX = NA_REAL;
 
-  doExtendInterval(
-    [&](double xx){ return eval(xx); },
-    lower, upper, fa, fb, initSteps, maxiter, mode, trace, softFail, candX, candFX
-  );
+  doExtendInterval(f, lower, upper, fa, fb, initSteps, maxiter, mode, trace, softFail, candX, candFX);
 
-  if (softFail) {  // Soft stop: return the current best endpoint
-    return List::create(
-      _["root"]       = candX,
-      _["f.root"]     = candFX,
-      _["iter"]       = initSteps,  // only extension iters
-      _["init.it"]    = (initSteps > 0 ? initSteps : R_NaInt),
-      _["estim.prec"] = NA_REAL,
-      _["exitcode"]   = 1
-    );
+  if (softFail) {  // Soft stop: return the current best endpoint, counting only extension iterations
+    return {candX, candFX, NA_REAL, initSteps, initSteps > 0 ? initSteps : NA_INTEGER, 1};
   }
 
   // Now [lower, upper] should have opposite signs
@@ -658,14 +592,7 @@ List brentZeroCPP(
     // Shouldn't happen due to soft handling; safeguard any way
     double root = (std::fabs(fa) <= std::fabs(fb)) ? lower : upper;
     double froot = (std::fabs(fa) <= std::fabs(fb)) ? fa : fb;
-    return List::create(
-      _["root"]       = root,
-      _["f.root"]     = froot,
-      _["iter"]       = initSteps,
-      _["init.it"]    = (initSteps > 0 ? initSteps : R_NaInt),
-      _["estim.prec"] = NA_REAL,
-      _["exitcode"]   = 1
-    );
+    return {root, froot, NA_REAL, initSteps, initSteps > 0 ? initSteps : NA_INTEGER, 1};
   }
 
   // Ensure BOTH end-points are finite; if one end is not, shrink it inward
@@ -675,7 +602,7 @@ List brentZeroCPP(
       Rcpp::Rcout << "Shrinking right endpoint to obtain finite f(upper) ...\n";
     while (!R_finite(fb) && tries < maxiter) {
       upper = 0.5 * (upper + lower);     // move inward
-      fb = eval(upper)  ;
+      fb = f(upper);
       tries++;
       if (trace >= 2)
         Rcpp::Rcout << " .. right => upper=" << upper << ", f(upper)=" << fb << "\n";
@@ -690,7 +617,7 @@ List brentZeroCPP(
       Rcpp::Rcout << "Shrinking left endpoint to obtain finite f(lower) ...\n";
     while (!R_finite(fa) && tries < maxiter) {
       lower = 0.5 * (lower + upper);     // move inward
-      fa = eval(lower);
+      fa = f(lower);
       tries++;
       if (trace >= 2)
         Rcpp::Rcout << " .. left => lower=" << lower << ", f(lower)=" << fa << "\n";
@@ -719,21 +646,12 @@ List brentZeroCPP(
     else if (mode == EXT_NO)                       reMode = EXT_YES;  // allow either side
     // EXT_YES stays EXT_YES
 
-    doExtendInterval(
-      [&](double xx){ return eval(xx); },
-      lo2, hi2, fLo2, fHi2, addInit, maxiter, reMode, trace, sf2, cx, cfx
-    );
+    doExtendInterval(f, lo2, hi2, fLo2, fHi2, addInit, maxiter, reMode, trace, sf2, cx, cfx);
 
     if (sf2) {
       // Could not recover a bracket: return best endpoint
-      return List::create(
-        _["root"]       = cx,
-        _["f.root"]     = cfx,
-        _["iter"]       = initSteps + addInit,
-        _["init.it"]    = (initSteps + addInit > 0 ? initSteps + addInit : R_NaInt),
-        _["estim.prec"] = NA_REAL,
-        _["exitcode"]   = 1
-      );
+      const int steps = initSteps + addInit;
+      return {cx, cfx, NA_REAL, steps, steps > 0 ? steps : NA_INTEGER, 1};
     }
 
     // Adopt the recovered bracket
@@ -745,14 +663,7 @@ List brentZeroCPP(
   if (getsign(fa) * getsign(fb) > 0) {
     double root = (std::fabs(fa) <= std::fabs(fb)) ? lower : upper;
     double froot = (root == lower) ? fa : fb;
-    return List::create(
-      _["root"]       = root,
-      _["f.root"]     = froot,
-      _["iter"]       = initSteps,
-      _["init.it"]    = (initSteps ? initSteps : R_NaInt),
-      _["estim.prec"] = NA_REAL,
-      _["exitcode"]   = 1
-    );
+    return {root, froot, NA_REAL, initSteps, initSteps ? initSteps : NA_INTEGER, 1};
   }
 
 
@@ -764,22 +675,8 @@ List brentZeroCPP(
   double fsb = fb;
 
   // If f=0 at an endpoint, done
-  if (fsa == 0.0) {
-    int finalIter = 0 + initSteps;
-    return List::create(
-      _["root"]       = sa, _["f.root"] = fsa,
-      _["iter"]       = finalIter, _["init.it"] = initSteps,
-      _["estim.prec"] = 0.0, _["exitcode"]   = 0
-    );
-  }
-  if (fsb == 0.0) {
-    int finalIter = 0 + initSteps;
-    return List::create(
-      _["root"]       = sb, _["f.root"] = fsb,
-      _["iter"]       = finalIter, _["init.it"] = initSteps,
-      _["estim.prec"] = 0.0, _["exitcode"]   = 0
-    );
-  }
+  if (fsa == 0.0) return {sa, fsa, 0.0, initSteps, initSteps, 0};
+  if (fsb == 0.0) return {sb, fsb, 0.0, initSteps, initSteps, 0};
 
   // Standard brent loop
   double c  = sa;
@@ -854,15 +751,14 @@ List brentZeroCPP(
     } else {
       sb -= tol1;
     }
-    fsb = eval(sb);
-    // if (!R_finite(fsb)) fsb=0.0; // or handle NA as 0, etc.
+    fsb = f(sb);
     // Reject non-finite trial points; bisect inside the bracket
     if (!R_finite(fsb)) {
       // Fall back to bisection toward the interior of [sb,c]
       // (sb and c carry opposite signs by construction)
       do {
         sb = 0.5 * (sb + c);
-        fsb = eval(sb);
+        fsb = f(sb);
         tol1 = 2.0*DBL_EPSILON*std::fabs(sb) + tol;
       } while (!R_finite(fsb) && std::fabs(c - sb) > tol1);
 
@@ -870,13 +766,7 @@ List brentZeroCPP(
       if (!R_finite(fsb)) {
         double rootCand = (std::isfinite(fsa) && (std::fabs(fsa) <= std::fabs(fc))) ? sa : c;
         double fCand    = (rootCand == sa) ? fsa : fc;
-        return List::create(
-          _["root"] = rootCand, _["f.root"] = fCand,
-          _["iter"] = iterCount + initSteps,
-          _["init.it"] = (initSteps ? initSteps : R_NaInt),
-          _["estim.prec"] = std::fabs(c - sb),
-          _["exitcode"] = 2
-        );
+        return {rootCand, fCand, std::fabs(c - sb), iterCount + initSteps, initSteps ? initSteps : NA_INTEGER, 2};
       }
     }
 
@@ -911,10 +801,57 @@ List brentZeroCPP(
   // The total iteration is "main brent iteration + initSteps"
   int totalIter = finalIter + initSteps;
 
-  // Return
+  return {root, froot, estimPrec, totalIter, initSteps > 0 ? initSteps : NA_INTEGER, exitcode};
+}
+
+// [[Rcpp::export]]
+List brentZeroCPP(
+  Function f,
+  NumericVector interval = NumericVector(),
+  double lower = NA_REAL,
+  double upper = NA_REAL,
+  Nullable<NumericVector> f_lower = R_NilValue,
+  Nullable<NumericVector> f_upper = R_NilValue,
+  std::string extendInt = "no",
+  double tol = 1e-8,
+  int maxiter = 500,
+  int trace = 0
+) {
+  auto eval = [&](double x) { return as<double>(f(x)); };
+
+  // If the user gave an interval, replicate "if (!missing(interval) && length(interval)==2)"
+  if (interval.size() == 2) {
+    lower = std::min(interval[0], interval[1]);
+    upper = std::max(interval[0], interval[1]);
+  } else if (interval.size() != 0) {
+    stop("brentZero: 'interval' must be a vector of length 2 if given, else empty.");
+  }
+  // Check before evaluating f at the ends.
+  if (!R_finite(lower) || !R_finite(upper) || lower >= upper) {
+    stop("brentZero: 'lower' must be strictly less than 'upper'.");
+  }
+
+  // Evaluate f at lower, upper if not supplied
+  double fa, fb;
+  if (f_lower.isNotNull()) {
+    NumericVector tmp(f_lower);
+    if (tmp.size() < 1) stop("f.lower invalid");
+    fa = tmp[0];
+  } else {
+    fa = eval(lower);
+  }
+  if (f_upper.isNotNull()) {
+    NumericVector tmp(f_upper);
+    if (tmp.size() < 1) stop("f.upper invalid");
+    fb = tmp[0];
+  } else {
+    fb = eval(upper);
+  }
+
+  const BrentRoot result = brentZeroCore(eval, lower, upper, fa, fb, parseExtendInt(extendInt), tol, maxiter, trace);
   return List::create(
-    _["root"] = root, _["f.root"] = froot,
-    _["iter"] = totalIter, _["init.it"] = (initSteps > 0 ? initSteps : R_NaInt),
-    _["estim.prec"] = estimPrec, _["exitcode"] = exitcode
+    _["root"] = result.root, _["f.root"] = result.f_root,
+    _["iter"] = result.iter, _["init.it"] = result.init_it,
+    _["estim.prec"] = result.estim_prec, _["exitcode"] = result.exitcode
   );
 }

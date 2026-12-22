@@ -1,4 +1,4 @@
-#include "momentChecksDeclarations.cpp"
+#include "smoothemplik.h"
 #include <limits>
 #include <algorithm>
 #include <cmath>
@@ -6,13 +6,8 @@
 using namespace Rcpp;
 using namespace arma;
 
-// Forward declaration from svdlm.cpp
-NumericVector svdlmCPP(const arma::mat& x, const arma::vec& y,
-                       double rel_tol = 1e-9, double abs_tol = 1e-100);
-
 List NewtonControl::minimise(const arma::vec& start, const NewtonObjective& objective, const NewtonStop& stop) const {
   const double eps = std::numeric_limits<double>::epsilon();
-  const int d = start.n_elem;
   arma::vec x = start;
   NewtonValue current = objective(x, true);
 
@@ -35,8 +30,7 @@ List NewtonControl::minimise(const arma::vec& start, const NewtonObjective& obje
     const arma::vec g = current.gradient;
 
     // Newton step (pseudo-inverse if singular); steepest descent if it is not a descent direction
-    NumericVector stepR = svdlmCPP(current.hessian, -g);
-    arma::vec step(stepR.begin(), d);
+    arma::vec step = svdlmSolve(current.hessian, -g, 1e-9, 1e-100);
     double gTp = arma::dot(g, step);
     const bool newton = step.is_finite() && std::isfinite(gTp) && gTp < 0.0;
     if (!newton) {
@@ -67,10 +61,13 @@ List NewtonControl::minimise(const arma::vec& start, const NewtonObjective& obje
     } else {
       // Backtracking with the Armijo condition. Only an accepted point needs the Hessian.
       for (int n_back = 0; n_back < max_backtracks && t >= t_min; ++n_back, t *= beta) {
+        // The Armijo test needs only the value, but the full step is usually accepted, and in these
+        // duals the transcendental terms dominate the cost of the value, gradient, and Hessian alike.
+        // So the full step is evaluated once with its Hessian, and a shorter one only after acceptance.
         const arma::vec x_trial = x + t * step;
-        const double f_trial = objective(x_trial, false).value;
-        if (!std::isfinite(f_trial) || f_trial > current.value + alpha * t * gTp + backeps) continue;
-        NewtonValue trial = objective(x_trial, true);
+        NewtonValue trial = objective(x_trial, n_back == 0);
+        if (!std::isfinite(trial.value) || trial.value > current.value + alpha * t * gTp + backeps) continue;
+        if (n_back > 0) trial = objective(x_trial, true);
         if (!trial.gradient.is_finite() || !trial.hessian.is_finite()) continue;
         x = x_trial;
         current = std::move(trial);

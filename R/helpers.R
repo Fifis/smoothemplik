@@ -1,6 +1,3 @@
-# d-th derivative of the k-th-order Taylor expansion of log(x)
-dlog <- function(x, d = 0L) dlogCPP(x, d)
-
 #' d-th derivative of the k-th-order Taylor expansion of log(x)
 #'
 #' @param x Numeric: a vector of points for which the logarithm is to be evaluated
@@ -67,10 +64,10 @@ svdlm <- function(x, y, rel.tol = 1e-9, abs.tol = 1e-100) {
 #' Modified logarithm with derivatives
 #'
 #' @param x Numeric vector for which approximated logarithm is to be computed.
-#' @param order Positive integer: Taylor approximation order. If `NA`, returns `log(x)` or its derivative.
+#' @param order Positive integer: Taylor approximation order. If `NULL`, `NA`, infinite, or zero, returns `log(x)` or its derivatives.
 #' @param lower Lower threshold below which approximation starts; can be a scalar of a vector of the same length as `x`.
 #' @param upper Upper threshold above which approximation starts; can be a scalar of a vector of the same length as `x`.
-#' @param der Non-negative integer: 0 yields the function, 1 and higher yields derivatives
+#' @param der Non-negative integer vector of derivative orders: 0 yields the function, 1 and higher its derivatives.
 #'
 #' @details
 #' Provides a family of alternatives to -log() and derivative thereof in order to attain self-concordance and
@@ -78,7 +75,8 @@ svdlm <- function(x, y, rel.tol = 1e-9, abs.tol = 1e-100) {
 #' For lower <= x <= upper, returns just the logarithm. For x < lower and x > upper, returns the Taylor approximation of the given `order`.
 #' 4th order is the lowest that gives self concordance.
 #'
-#' @return A numeric matrix with `(order+1)` columns containing the values of the modified log and its derivatives.
+#' @return For a single derivative order, a numeric vector of the same length as `x`; otherwise a numeric matrix
+#'   with a row for each element of `x` and a column for each element of `der`.
 #' @export
 #'
 #' @examples
@@ -98,13 +96,10 @@ svdlm <- function(x, y, rel.tol = 1e-9, abs.tol = 1e-100) {
 #' identical(logTaylor(2, order = NA), log(2))
 logTaylor <- function(x, lower = NULL, upper = NULL, der = 0, order = 4) {
   n <- length(x)
-  if (is.null(order) || !is.finite(order) || identical(order, 0) || identical(order, 0L)) {
-    dlog(x, d = der)
-  } else {
-    if (is.null(lower)) lower <- rep(1/n, n)
-    if (is.null(upper)) upper <- rep(Inf, n)
-    logTaylorCPP(x, lower, upper, der, order)
-  }
+  if (is.null(order) || !is.finite(order) || identical(order, 0) || identical(order, 0L)) order <- NA_integer_
+  if (is.null(lower)) lower <- rep(1/n, n)
+  if (is.null(upper)) upper <- rep(Inf, n)
+  logTaylorCPP(x, lower, upper, der, order)
 }
 
 
@@ -368,41 +363,3 @@ processWeights <- function(ct, n, verbose = FALSE, renormalise = FALSE,
 
   return(list(ct = ct, nonz = nonz))
 }
-
-# GEL dispatches with counts already prepared. Direct solver calls validate and process
-# their own counts. This private token keeps the public weight controls unchanged.
-gelPreparedCounts <- new.env(parent = emptyenv())
-
-gelSolverWeights <- function(ct, n, verbose, control) {
-  if (identical(control, gelPreparedCounts)) return(list(ct = ct, nonz = which(ct != 0)))
-  do.call(processWeights, c(list(ct = ct, n = n, verbose = verbose), control))
-}
-
-# Compare exact coordinate bounds on the retained support. Equality in a constant
-# column is an affine restriction. Equality in a varying one forces zero masses.
-momentBoxStatus <- function(z, mu, ct) {
-  if (!nrow(z) || !all(is.finite(z)) || !all(is.finite(mu)) || any(ct <= 0)) return("undetermined")
-  bounds <- vapply(seq_along(mu), function(j) range(z[, j]), numeric(2L))
-  lower <- bounds[1L, ]
-  upper <- bounds[2L, ]
-  if (any(mu < lower | mu > upper)) return("exterior")
-  if (any(lower < upper & (mu == lower | mu == upper))) return("face")
-  "undetermined"
-}
-
-outsideMomentBox <- function(z, mu, ct) momentBoxStatus(z, mu, ct) == "exterior"
-
-# Report proven infeasibility in the same list shape as the native EL and ET solvers.
-momentBoxFailure <- function(n, d, row.names, return.weights, deriv, verbose, face = FALSE) {
-  if (verbose) {
-    message <- if (face) "The target is on a boundary of the positive-weight support." else
-      "The target is strictly outside the coordinate bounds of the positive-weight support."
-    warning(message, call. = FALSE)
-  }
-  wts <- if (return.weights) stats::setNames(numeric(n), row.names) else NULL
-  list(logelr = -Inf, lam = rep(NA_real_, d), wts = wts, deriv = if (deriv) rep(NA_real_, 2L) else NULL,
-       exitcode = 5L, iter = 0L, ndec = NA_real_, gradnorm = NA_real_)
-}
-
-
-
