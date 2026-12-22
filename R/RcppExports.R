@@ -60,14 +60,6 @@ logTaylorCPP <- function(x, lower, upper, der = as.integer( c(0)), order = 4L) {
     .Call(`_smoothemplik_logTaylorCPP`, x, lower, upper, der, order)
 }
 
-getParabola3CPP <- function(x, y) {
-    .Call(`_smoothemplik_getParabola3CPP`, x, y)
-}
-
-getParabolaCPP <- function(x, f, fp, fpp) {
-    .Call(`_smoothemplik_getParabolaCPP`, x, f, fp, fpp)
-}
-
 svdlmCPP <- function(x, y, rel_tol = 1e-9, abs_tol = 1e-100) {
     .Call(`_smoothemplik_svdlmCPP`, x, y, rel_tol, abs_tol)
 }

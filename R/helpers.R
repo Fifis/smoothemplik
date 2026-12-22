@@ -115,7 +115,30 @@ logTaylor <- function(x, lower = NULL, upper = NULL, der = 0, order = 4) {
 # abc <- smoothemplik:::getParabola3(x0, y0)
 # f <- function(x) abc[1]*x^2 + abc[2]*x + abc[3]
 # curve(f, -1.5, 2.5); points(x0, y0)
-getParabola3 <- function(x, y) getParabola3CPP(x, y)
+getParabola3 <- function(x, y) {
+  if (length(x) != 3 || length(y) != 3)
+    stop("getParabola3: Input vectors x and y must each be of length 3.", call. = FALSE)
+  x <- as.numeric(x)
+  y <- as.numeric(y)
+  if (!all(is.finite(c(x, y)))) return(rep(NA_real_, 3))
+  if (x[1] == x[2] || x[1] == x[3] || x[2] == x[3])
+    stop("getParabola3: Input x values must be distinct.", call. = FALSE)
+
+  # Subtracting consecutive equations eliminates c and leaves a 2x2 system in (a, b)
+  A1 <- x[1]*x[1] - x[2]*x[2]
+  B1 <- x[1] - x[2]
+  C1 <- y[1] - y[2]
+  A2 <- x[2]*x[2] - x[3]*x[3]
+  B2 <- x[2] - x[3]
+  C2 <- y[2] - y[3]
+  det <- A1*B2 - A2*B1
+  if (abs(det) < .Machine$double.eps)
+    warning("getParabola3: Poor quality of fitted parabola (the determinant in the denominator is less than the machine epsilon).", call. = FALSE)
+
+  a <- (C1*B2 - C2*B1) / det
+  b <- (A1*C2 - A2*C1) / det
+  c(a, b, y[1] - a*x[1]*x[1] - b*x[1])
+}
 
 
 # Get the coefficients of a parabola with f(x), f'(x), f''
@@ -124,7 +147,13 @@ getParabola3 <- function(x, y) getParabola3CPP(x, y)
 # f'' = 4
 # If x = -1, (f, f', f'') = (-6, -1, 4)
 # smoothemplik:::getParabola(-1, -6, -1, 4)
-getParabola <- function(x, f, fp, fpp) getParabolaCPP(x, f, fp, fpp)
+getParabola <- function(x, f, fp, fpp) {
+  if (length(x) != 1 || length(f) != 1 || length(fp) != 1 || length(fpp) != 1)
+    stop("getParabola: Inputs x, f, fp, fpp must be scalars.", call. = FALSE)
+  if (!all(is.finite(c(x, f, fp, fpp)))) return(rep(NA_real_, 3))
+  # a = f''/2, b = f' - f''*x, c = f - f'*x + f''*x^2/2
+  c(0.5*fpp, fp - fpp*x, f - fp*x + 0.5*fpp*x*x)
+}
 
 
 #' Damped Newton optimiser

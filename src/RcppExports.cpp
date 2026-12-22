@@ -255,32 +255,6 @@ BEGIN_RCPP
     return rcpp_result_gen;
 END_RCPP
 }
-// getParabola3CPP
-NumericVector getParabola3CPP(const NumericVector& x, const NumericVector& y);
-RcppExport SEXP _smoothemplik_getParabola3CPP(SEXP xSEXP, SEXP ySEXP) {
-BEGIN_RCPP
-    Rcpp::RObject rcpp_result_gen;
-    Rcpp::RNGScope rcpp_rngScope_gen;
-    Rcpp::traits::input_parameter< const NumericVector& >::type x(xSEXP);
-    Rcpp::traits::input_parameter< const NumericVector& >::type y(ySEXP);
-    rcpp_result_gen = Rcpp::wrap(getParabola3CPP(x, y));
-    return rcpp_result_gen;
-END_RCPP
-}
-// getParabolaCPP
-NumericVector getParabolaCPP(double x, double f, double fp, double fpp);
-RcppExport SEXP _smoothemplik_getParabolaCPP(SEXP xSEXP, SEXP fSEXP, SEXP fpSEXP, SEXP fppSEXP) {
-BEGIN_RCPP
-    Rcpp::RObject rcpp_result_gen;
-    Rcpp::RNGScope rcpp_rngScope_gen;
-    Rcpp::traits::input_parameter< double >::type x(xSEXP);
-    Rcpp::traits::input_parameter< double >::type f(fSEXP);
-    Rcpp::traits::input_parameter< double >::type fp(fpSEXP);
-    Rcpp::traits::input_parameter< double >::type fpp(fppSEXP);
-    rcpp_result_gen = Rcpp::wrap(getParabolaCPP(x, f, fp, fpp));
-    return rcpp_result_gen;
-END_RCPP
-}
 // svdlmCPP
 NumericVector svdlmCPP(const arma::mat& x, const arma::vec& y, double rel_tol, double abs_tol);
 RcppExport SEXP _smoothemplik_svdlmCPP(SEXP xSEXP, SEXP ySEXP, SEXP rel_tolSEXP, SEXP abs_tolSEXP) {
@@ -311,8 +285,6 @@ static const R_CallMethodDef CallEntries[] = {
     {"_smoothemplik_dlogCPP", (DL_FUNC) &_smoothemplik_dlogCPP, 2},
     {"_smoothemplik_tlogCPP", (DL_FUNC) &_smoothemplik_tlogCPP, 4},
     {"_smoothemplik_logTaylorCPP", (DL_FUNC) &_smoothemplik_logTaylorCPP, 5},
-    {"_smoothemplik_getParabola3CPP", (DL_FUNC) &_smoothemplik_getParabola3CPP, 2},
-    {"_smoothemplik_getParabolaCPP", (DL_FUNC) &_smoothemplik_getParabolaCPP, 4},
     {"_smoothemplik_svdlmCPP", (DL_FUNC) &_smoothemplik_svdlmCPP, 4},
     {NULL, NULL, 0}
 };
