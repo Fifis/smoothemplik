@@ -6,7 +6,7 @@ test_that("input validation for ET", {
   expect_error(ET(z, lambda.init = c(0, 0)), "length of lambda.init")
   expect_error(ET(z, ct = c(-1, 2, 3, 4)), "Negative weights")
   expect_error(ET(c(-1, NA)), "Non-finite centred observations")
-  expect_error(ET(z, lambda.init = Inf), "Non-finite lambda_init")
+  expect_error(ET(z, lambda.init = Inf), "Non-finite starting lambdas")
   expect_error(ET(z, newton.control = list(itermax = 0)), "Invalid iteration limit")
 
   # Negative counts must not reach the optimiser even if allowed in R

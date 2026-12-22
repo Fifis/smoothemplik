@@ -61,13 +61,17 @@ lower (default \code{1/NROW(z)}) and upper (default \code{Inf}) bounds beyond wh
 \item \code{alpha} is the Armijo sufficient-decrease factor (default \code{0.3}).
 \item \code{beta} is the backtracking step multiplier (default \code{0.8}).
 \item \code{backeps} is the slack in the Armijo condition (default \code{0}).
-\item \code{gradtol} is the gradient-norm tolerance (default \code{1e-12}).
-\item \code{steptol} is the relative step tolerance (default \code{1e-12}).
-\item \code{ftol} is the relative objective-change tolerance (default \code{1e-14}).
+\item \code{gradtol} is the gradient-norm tolerance (default \code{0}).
+\item \code{steptol} is the relative step tolerance (default \code{0}).
+\item \code{ftol} is the relative objective-change tolerance (default \code{0}).
 \item \code{stallmax} is the number of consecutive iterations below both relative tolerances (default \code{5L}).
 }
 
-For \code{\link[=HD]{HD()}} and general-power \code{\link[=CR]{CR()}}, \code{steptol} and \code{ftol} default to zero.}
+With the zero defaults, the search runs until rounding error stops it. It ends once the
+gradient is no larger than machine epsilon times the size of the terms summed into it.
+It also ends when the predicted decrease falls below the rounding error of the objective and a
+full Newton step fails to halve the gradient, or when no step length gives a measurable decrease.
+Positive tolerances end the search earlier.}
 
 \item{lower, upper}{Multiplicative bounds on each implied probability divided
 by its normalised processed count. Supply scalars or vectors in the original
@@ -85,7 +89,9 @@ failure the last trial weights may be returned for diagnosis.
 \item \code{deriv} Length-2 vector: directional first and second derivatives along the ray toward mu (if \code{deriv = TRUE})
 \item \code{exitcode} Integer termination code. Zero indicates success, 1 indicates an
 exhausted iteration budget, and 3 indicates an unverified numerical solution.
-Code 5 indicates certified infeasibility of strictly positive weights for ordinary EL.
+Code 5 indicates a certified separating plane, so no strictly positive weights exist. A shifted
+or Taylor-extended logarithm with the default \code{upper = Inf} then has a dual unbounded below,
+and \code{logelr} is \code{-Inf}.
 Code 6 indicates that the target has no finite EL fit under the ratio bounds.
 \item \code{iter} Number of iterations taken.
 \item \code{ndec} Newton decrement (see Boyd & Vandenberghe).

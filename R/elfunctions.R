@@ -274,7 +274,14 @@ EL0 <- function(z, mu = NULL, ct = NULL, shift = NULL, return.weights = FALSE,
       # Normalise implied weights unconditionally
       wvec <- ct / n.denom * logTaylor(1 + z*lam + shift, der = 1, order = log.control$order, lower = log.control$lower, upper = log.control$upper)
       if (return.weights) wts[nonz] <- wvec
-      logelr <- llik(lam)
+      # Near the weighted mean the score is of order N s^2, while rounding 1 + s costs eps in every
+      # term. On the exact branch of the logarithm, log1p of the deviation keeps the relative error near eps.
+      deviation <- z*lam + shift
+      terms <- logTaylor(1 + deviation, der = 0, order = log.control$order, lower = log.control$lower, upper = log.control$upper)
+      exact <- if (is.na(log.control$order)) TRUE else
+        1 + deviation >= rep_len(log.control$lower, length(deviation)) & 1 + deviation <= rep_len(log.control$upper, length(deviation))
+      terms[exact] <- log1p(deviation[exact])
+      logelr <- -sum(ct * terms)
       # Empirical fix for nonsensical probabilities
       # This should not happen unless the spanning condition fails and the Taylor expansion is very inaccurate
       if (any(wvec < 0) && logelr > 0) logelr <- -logelr
@@ -389,12 +396,16 @@ EL0 <- function(z, mu = NULL, ct = NULL, shift = NULL, return.weights = FALSE,
 #'   - `alpha` is the Armijo sufficient-decrease factor (default `0.3`).
 #'   - `beta` is the backtracking step multiplier (default `0.8`).
 #'   - `backeps` is the slack in the Armijo condition (default `0`).
-#'   - `gradtol` is the gradient-norm tolerance (default `1e-12`).
-#'   - `steptol` is the relative step tolerance (default `1e-12`).
-#'   - `ftol` is the relative objective-change tolerance (default `1e-14`).
+#'   - `gradtol` is the gradient-norm tolerance (default `0`).
+#'   - `steptol` is the relative step tolerance (default `0`).
+#'   - `ftol` is the relative objective-change tolerance (default `0`).
 #'   - `stallmax` is the number of consecutive iterations below both relative tolerances (default `5L`).
 #'
-#'   For [HD()] and general-power [CR()], `steptol` and `ftol` default to zero.
+#'   With the zero defaults, the search runs until rounding error stops it. It ends once the
+#'   gradient is no larger than machine epsilon times the size of the terms summed into it.
+#'   It also ends when the predicted decrease falls below the rounding error of the objective and a
+#'   full Newton step fails to halve the gradient, or when no step length gives a measurable decrease.
+#'   Positive tolerances end the search earlier.
 #'
 #'
 #' @details
@@ -437,7 +448,9 @@ EL0 <- function(z, mu = NULL, ct = NULL, shift = NULL, return.weights = FALSE,
 #' - `deriv` Length-2 vector: directional first and second derivatives along the ray toward mu (if `deriv = TRUE`)
 #' - `exitcode` Integer termination code. Zero indicates success, 1 indicates an
 #'   exhausted iteration budget, and 3 indicates an unverified numerical solution.
-#'   Code 5 indicates certified infeasibility of strictly positive weights for ordinary EL.
+#'   Code 5 indicates a certified separating plane, so no strictly positive weights exist. A shifted
+#'   or Taylor-extended logarithm with the default `upper = Inf` then has a dual unbounded below,
+#'   and `logelr` is `-Inf`.
 #'   Code 6 indicates that the target has no finite EL fit under the ratio bounds.
 #' - `iter` Number of iterations taken.
 #' - `ndec` Newton decrement (see Boyd & Vandenberghe).
@@ -948,8 +961,7 @@ HD <- function(z, mu = NULL, ct = NULL, lambda.init = NULL,
                return.weights = FALSE, deriv = FALSE,
                weight.control = list(allow.negative = FALSE, renormalise = FALSE, tolerance = NULL, truncate.to = 0),
                newton.control = list(), lower = NULL, upper = NULL) {
-  crFit(z, mu, ct, -0.5, lambda.init, return.weights, deriv, weight.control, newtonControls(newton.control, steptol = 0, ftol = 0),
-        lower, upper)
+  crFit(z, mu, ct, -0.5, lambda.init, return.weights, deriv, weight.control, newtonControls(newton.control), lower, upper)
 }
 
 
@@ -1458,85 +1470,62 @@ CR <- function(z, mu = NULL, ct = NULL, gamma = -1, return.weights = FALSE, newt
   if (length(log.control)) stop("log.control requires gamma = -1 and quartic = FALSE.", call. = FALSE)
   if (!quartic && !is.null(shift) && (any(!is.finite(shift)) || any(shift != 0)))
     stop("Non-zero shift requires gamma = -1.", call. = FALSE)
-  # Like EL1, QEL and ET also stop after a run of small relative changes.
-  tolerance <- if (quartic || gamma == 0) c(1e-12, 1e-14) else c(0, 0)
   newton <- newtonFitArguments(newton.control, verbose)$newton.control
-  crFit(z, mu, ct, gamma, lambda.init, return.weights, deriv, weight.control,
-        newtonControls(newton, steptol = tolerance[1L], ftol = tolerance[2L]), lower, upper,
+  crFit(z, mu, ct, gamma, lambda.init, return.weights, deriv, weight.control, newtonControls(newton), lower, upper,
         shift = if (quartic) shift, quartic = quartic)
 }
 
 # Prepare and fit the members of the Cressie--Read family that use the damped
 # Newton solver: EL1 and QEL at gamma = -1, ET at 0, HD at -0.5, and the other
-# powers. Each keeps the argument checks of its public function. Preserve the
-# active rows and count scale throughout.
+# powers. All share one preparation; only ordinary EL takes a shift and log.control.
+# Preserve the active rows and count scale throughout.
 crFit <- function(z, mu, ct, gamma, lambda.init, return.weights, deriv, weight.control, newton, lower, upper,
                   shift = NULL, log.control = NULL, quartic = FALSE) {
-  prepared <- identical(weight.control, gelPreparedCounts)
-  if (gamma == -1) {
-    if (is.null(dim(z)) || is.data.frame(z)) z <- as.matrix(z)
-    n <- nrow(z)
-    d <- ncol(z)
-    if (!prepared) {
-      if (length(mu) == 0) mu <- rep(0, d)
-      if (length(mu) != d) stop("The length of mu must be the same as the dimension of z.")
-      if (any(!is.finite(mu))) stop("Non-finite values of mu are not allowed.")
-    }
-    if (quartic) {
-      # The fitted normalisation multiplier plays the role of the shift.
-      if (!is.null(shift) && (any(!is.finite(shift)) || any(shift != 0)))
-        stop("Non-zero shift is not implemented for QEL.")
-      shift <- 0
-    } else {
-      if (is.null(shift)) shift <- 0
-      if (length(shift) != 1L || !is.finite(shift)) stop("shift must be a finite numeric scalar.")
-    }
+  # Coercible matrices include logical indicator moments.
+  if (is.null(dim(z)) || is.data.frame(z)) z <- as.matrix(z)
+  if (!is.numeric(z) && !is.logical(z)) stop("z must be a numeric vector or matrix.")
+  n <- nrow(z)
+  d <- ncol(z)
+  if (n == 0L || d == 0L) stop("z must not be empty.")
+  # GEL has already checked the retained rows and supplied the target.
+  if (!identical(weight.control, gelPreparedCounts)) {
+    if (length(mu) == 0) mu <- rep(0, d)
+    if (length(mu) != d) stop("The length of mu must be the same as the dimension of z.")
+    if (any(!is.finite(mu))) stop("Non-finite values of mu are not allowed.")
+  }
+  if (length(lambda.init) == 0) lambda.init <- rep(0, d)
+  if (length(lambda.init) != d) stop("The length of lambda.init must be the same as the dimension of z.")
+  if (any(!is.finite(lambda.init))) stop("Non-finite starting lambdas are not allowed.")
 
-    if (length(lambda.init) == 0) lambda.init <- rep(0, d)
-    if (length(lambda.init) != d) stop("The length of lambda.init must be the same as the dimension of z.")
-    if (any(!is.finite(lambda.init))) stop("Non-finite starting lambdas are not allowed.")
-
-    if (!quartic) {
-      log.control0 <- list(order = NULL, lower = NULL, upper = NULL)
-      log.control <- utils::modifyList(log.control0, log.control, keep.null = TRUE)
-      if (is.null(log.control$order) || is.na(log.control$order) || log.control$order == 0) log.control$order <- NA_integer_
-      if (is.null(log.control$lower)) log.control$lower <- rep(1/n, n)
-      if (is.null(log.control$upper)) log.control$upper <- rep(Inf, n)
-      if (length(log.control$lower) == 1L) log.control$lower <- rep(log.control$lower, n)
-      if (length(log.control$upper) == 1L) log.control$upper <- rep(log.control$upper, n)
-      if (length(log.control$lower) != n) stop("The length of lower must be either 1 or n.")
-      if (length(log.control$upper) != n) stop("The length of upper must be either 1 or n.")
-    }
+  if (gamma == -1 && !quartic) {
+    if (is.null(shift)) shift <- 0
+    if (length(shift) != 1L || !is.finite(shift)) stop("shift must be a finite numeric scalar.")
+    log.control0 <- list(order = NULL, lower = NULL, upper = NULL)
+    log.control <- utils::modifyList(log.control0, log.control, keep.null = TRUE)
+    if (is.null(log.control$order) || is.na(log.control$order) || log.control$order == 0) log.control$order <- NA_integer_
+    if (is.null(log.control$lower)) log.control$lower <- rep(1/n, n)
+    if (is.null(log.control$upper)) log.control$upper <- rep(Inf, n)
+    if (length(log.control$lower) == 1L) log.control$lower <- rep(log.control$lower, n)
+    if (length(log.control$upper) == 1L) log.control$upper <- rep(log.control$upper, n)
+    if (length(log.control$lower) != n) stop("The length of lower must be either 1 or n.")
+    if (length(log.control$upper) != n) stop("The length of upper must be either 1 or n.")
   } else {
-    if (!prepared) {
-      if (gamma == 0 || gamma == -0.5) {
-        # The standalone ET and HD interfaces also accept coercible matrices,
-        # including logical indicator moments.
-        if (is.null(dim(z)) || is.data.frame(z)) z <- as.matrix(z)
-        if (!length(mu)) mu <- numeric(ncol(z))
-        if (length(mu) != ncol(z)) stop("The length of mu must be the same as the dimension of z.")
-      } else {
-        data <- gelData(z, mu)
-        z <- data$z
-        mu <- data$mu
-      }
-    }
-    d <- ncol(z)
-    if (length(lambda.init) == 0L) lambda.init <- numeric(d)
-    if (length(lambda.init) != d) stop("The length of lambda.init must be the same as the dimension of z.")
+    # The quartic fit estimates the normalisation multiplier, which plays the role of the shift.
+    if (!is.null(shift) && (any(!is.finite(shift)) || any(shift != 0)))
+      stop("Non-zero shift is implemented only for ordinary EL.")
     shift <- 0
   }
-  weights <- gelSolverWeights(ct, nrow(z), newton$verbose, weight.control)
+  weights <- gelSolverWeights(ct, n, newton$verbose, weight.control)
   nonz <- weights$nonz
-  if (gamma == -1 && length(nonz) == 0) stop("Processed weights ct must have at least one weight.")
+  if (length(nonz) == 0) stop("Processed weights ct must have at least one weight.")
   gelNativeFit(z, mu, weights$ct[nonz], nonz, lower, upper, lambda.init, return.weights, deriv, newton,
                gamma = gamma, quartic = quartic, shift = shift, log.control = log.control)
 }
 
 
-newtonControls <- function(control, steptol = 1e-12, ftol = 1e-14) {
+newtonControls <- function(control) {
   defaults <- list(thresh = 1e-30, itermax = 100L, verbose = FALSE, alpha = 0.3, beta = 0.8, backeps = 0,
-                   gradtol = 1e-12, steptol = steptol, ftol = ftol, stallmax = 5L)
+                   gradtol = 0, steptol = 0, ftol = 0, stallmax = 5L)
   keys <- names(control)
   if (!is.list(control) || (length(control) && (is.null(keys) || anyNA(keys) || any(keys == "") || anyDuplicated(keys))))
     stop("newton.control must be a named list with unique names.", call. = FALSE)

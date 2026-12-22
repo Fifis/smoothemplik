@@ -210,3 +210,35 @@ test_that("the certificate preserves near-face and relative-interior fits", {
   expect_equal(list(on.line = fit.line[fields], off.line = EL1(line, mu = c(0.5, 2 + 2^-49))$exitcode),
                list(on.line = EL1(line[, 1L], mu = 0.5, return.weights = TRUE)[fields], off.line = 5L))
 })
+
+test_that("log-ELR keeps its relative accuracy near the weighted mean", {
+  # Two points fix the weights at (1 -+ mu)/2, so log-ELR = log(1 - mu^2) for every variant whose logarithm
+  # is exact there. Rounding 1 + lambda'z would leave a relative error of order eps / mu^2 = 2e-6; log1p
+  # keeps it near eps / mu = 2e-11.
+  mu <- 1e-5
+  exact <- log1p(-mu^2)
+  fits <- c(EL1 = EL1(c(-1, 1), mu = mu)$logelr, EL0 = EL0(c(-1, 1), mu = mu)$logelr,
+            Taylor = EL1(c(-1, 1), mu = mu, log.control = list(order = 4))$logelr)
+  # A value this small is compared absolutely by expect_equal; the ratio keeps the test relative.
+  expect_equal(fits / exact, c(EL1 = 1, EL0 = 1, Taylor = 1), tolerance = 1e-8)
+})
+
+test_that("the Taylor-extended fit reproduces EL when every tilt stays on the exact branch", {
+  # Rounding noise in log(1 + s) once stopped Newton early here, with a relative error of 3e-8 in lambda.
+  z <- c(0.5, -1.6, -1.5, -0.1, 0.5, -0.5, 0.1, -0.8, -1.1, -1, -1.4, 0.1, 1.4, -1.3, 1.5, 0.7, -1.1, 0.6, -1,
+         2.2, -0.2, -0.5, 0.4, -0.6, -0.8, 0.7, -1.2, 0.4, 0.7, -1, -0.4, 1.1, -0.6, -0.4, -0.1)
+  mu <- -0.17464359874825311
+  fields <- c("exitcode", "lam", "logelr", "wts")
+  expect_equal(EL1(z, mu, log.control = list(order = 4), return.weights = TRUE)[fields],
+               EL1(z, mu, return.weights = TRUE)[fields], tolerance = 1e-10)
+})
+
+test_that("a separating plane certifies the extended logarithm only when its dual is unbounded", {
+  z <- cbind(c(0.1, 0.4, -0.3, 0.8, 0.2, -0.5), c(0.3, -0.2, 0.6, 0.1, -0.4, 0.2))
+  outside <- EL1(z, mu = c(2, 2), log.control = list(order = 4))
+  expect_equal(outside[c("exitcode", "logelr")], list(exitcode = 5L, logelr = -Inf))
+  expect_lt(outside$iter, 5)
+  # A Taylor branch above upper bounds the dual, which then has a finite optimum outside the hull.
+  bounded <- EL1(z, mu = c(2, 2), log.control = list(order = 4, upper = 2))
+  expect_true(bounded$exitcode == 0L && is.finite(bounded$logelr))
+})

@@ -47,13 +47,17 @@ Default is memory-saving (\code{FALSE}).}
 \item \code{alpha} is the Armijo sufficient-decrease factor (default \code{0.3}).
 \item \code{beta} is the backtracking step multiplier (default \code{0.8}).
 \item \code{backeps} is the slack in the Armijo condition (default \code{0}).
-\item \code{gradtol} is the gradient-norm tolerance (default \code{1e-12}).
-\item \code{steptol} is the relative step tolerance (default \code{1e-12}).
-\item \code{ftol} is the relative objective-change tolerance (default \code{1e-14}).
+\item \code{gradtol} is the gradient-norm tolerance (default \code{0}).
+\item \code{steptol} is the relative step tolerance (default \code{0}).
+\item \code{ftol} is the relative objective-change tolerance (default \code{0}).
 \item \code{stallmax} is the number of consecutive iterations below both relative tolerances (default \code{5L}).
 }
 
-For \code{\link[=HD]{HD()}} and general-power \code{\link[=CR]{CR()}}, \code{steptol} and \code{ftol} default to zero.}
+With the zero defaults, the search runs until rounding error stops it. It ends once the
+gradient is no larger than machine epsilon times the size of the terms summed into it.
+It also ends when the predicted decrease falls below the rounding error of the objective and a
+full Newton step fails to halve the gradient, or when no step length gives a measurable decrease.
+Positive tolerances end the search earlier.}
 
 \item{...}{Further arguments of the particular cases. With \code{gamma = -1},
 \code{type} and \code{boundary.tolerance} are passed to \code{\link[=EL]{EL()}};

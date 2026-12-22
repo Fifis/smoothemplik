@@ -91,22 +91,27 @@ double massError(const arma::vec& p, Sign sign) {
   return std::abs(arma::accu(p) - 1.0);
 }
 
+// Screen the direction in the scaled coordinates, then verify its plane on the original data.
+// The screen costs one product with Z and rejects any direction that splits the sample.
+bool separatesDirection(const NumericMatrix& z, const NumericVector& mu, const arma::mat& Z,
+                        const arma::vec& units, const arma::vec& direction, bool require_positive) {
+  const arma::uword d = Z.n_cols;
+  if (!direction.is_finite()) return false;
+  const double scale = arma::norm(direction, "inf");
+  if (!std::isfinite(scale) || scale == 0.0) return false;
+  const arma::vec projection = Z * (direction / scale);
+  const double rounding = 64.0 * std::numeric_limits<double>::epsilon() * d;
+  if (projection.min() < -rounding && projection.max() > rounding) return false;
+  int exponent;
+  std::frexp(scale, &exponent);
+  std::vector<long double> normal(d);
+  for (arma::uword j = 0; j < d; ++j) normal[j] = std::ldexp(static_cast<long double>(direction[j]), 1 - exponent) / units[j];
+  return separates(z, mu, normal, require_positive);
+}
+
 bool hullInfeasible(const NumericMatrix& z, const NumericVector& mu, const arma::mat& Z,
                     const arma::vec& units, const arma::vec& hint, bool require_positive) {
   const arma::uword d = Z.n_cols;
-  auto verify = [&](const arma::vec& direction) {
-    if (!direction.is_finite()) return false;
-    const double scale = arma::norm(direction, "inf");
-    if (!std::isfinite(scale) || scale == 0.0) return false;
-    const arma::vec projection = Z * (direction / scale);
-    const double rounding = 64.0 * std::numeric_limits<double>::epsilon() * d;
-    if (projection.min() < -rounding && projection.max() > rounding) return false;
-    int exponent;
-    std::frexp(scale, &exponent);
-    std::vector<long double> normal(d);
-    for (arma::uword j = 0; j < d; ++j) normal[j] = std::ldexp(static_cast<long double>(direction[j]), 1 - exponent) / units[j];
-    return separates(z, mu, normal, require_positive);
-  };
 
   if (d == 2) {
     // A separating half-plane leaves a gap of at least pi between consecutive
@@ -149,7 +154,8 @@ bool hullInfeasible(const NumericMatrix& z, const NumericVector& mu, const arma:
   // search independently for the closest point of the hull to the target by
   // moving mass between vertices. Only a verified plane can certify failure.
   const arma::vec mean = arma::mean(Z, 0).t();
-  if (verify(mean) || verify(hint)) return true;
+  if (separatesDirection(z, mu, Z, units, mean, require_positive) ||
+      separatesDirection(z, mu, Z, units, hint, require_positive)) return true;
   if (d <= 2) return false;
 
   // An approximate normal can miss an exact face. Use it to order candidate
@@ -196,7 +202,7 @@ bool hullInfeasible(const NumericMatrix& z, const NumericVector& mu, const arma:
   mass[norms.index_min()] = 1.0;
   for (int i = 0; i < 96; ++i) {
     const arma::vec closest = Z.t() * mass;
-    if (verify(closest)) return true;
+    if (separatesDirection(z, mu, Z, units, closest, require_positive)) return true;
     const arma::vec projection = Z * closest;
     const arma::uword toward = projection.index_min();
     const arma::uvec active = arma::find(mass > 0.0);

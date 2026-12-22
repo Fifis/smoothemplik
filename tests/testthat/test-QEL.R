@@ -115,3 +115,11 @@ test_that("QEL input validation and failure modes", {
 
   expect_equal(QEL(x, 2, newton.control = list(itermax = 1))[c("logelr", "exitcode")], list(logelr = -Inf, exitcode = 1L))
 })
+
+test_that("QEL keeps the relative accuracy of log-ELR near the weighted mean", {
+  # Two points fix x = 1 -+ mu, so log-ELR = sum(y - y^2/2 + y^3/3 - y^4/4) = -mu^2 - mu^4/2. Dual terms
+  # of order N left an absolute error of order eps N, a relative error of order eps / mu^2 = 2e-6.
+  mu <- 1e-5
+  # A value this small is compared absolutely by expect_equal; the ratio keeps the test relative.
+  expect_equal(QEL(c(-1, 1), mu = mu)$logelr / (-mu^2 - mu^4 / 2), 1, tolerance = 1e-8)
+})

@@ -45,7 +45,10 @@ struct GELProblem : GELInput {
   explicit GELProblem(const GELInput& input);
   virtual ~GELProblem() = default;
   List solve();
-  virtual NewtonValue evaluate(const arma::vec& par) const = 0;
+  virtual NewtonValue evaluate(const arma::vec& par, bool hessian) const = 0;
+  // A fit whose dual is unbounded outside the hull stops as soon as its iterate
+  // certifies a separating plane (a theorem of the alternative for the weights).
+  virtual bool separated(const arma::vec&) const { return false; }
   virtual List finish(const List& opt) = 0;
 
   int n, d;
@@ -63,12 +66,50 @@ GELProblem::GELProblem(const GELInput& input)
   if (!counts.is_finite() || arma::any(counts <= 0.0)) stop("Only finite, strictly positive weights are expected.");
   if (!std::isfinite(N) || N <= 0.0) stop("Total weight must be finite and positive.");
   Z.each_row() -= target;
+  if (!Z.is_finite()) stop("Non-finite centred observations.");
 }
 
 List GELProblem::solve() {
   if (early.size()) return early;
-  List opt = stopping.minimise(start, [&](const arma::vec& par) { return evaluate(par); });
+  List opt = stopping.minimise(start, [&](const arma::vec& par, bool hessian) { return evaluate(par, hessian); },
+                               [&](const arma::vec& par) { return separated(par); });
   return finish(opt);
+}
+
+// The unit ray from the weighted mean towards the target, in working columns equal to the
+// centred moments divided by units, scaled to unit length in the original units. A ray within
+// rounding of zero has no direction: the target is the weighted mean, and both directional
+// derivatives are zero by convention.
+bool targetRay(const arma::mat& Z, const arma::vec& w, const arma::vec& units, arma::vec& direction) {
+  direction = -Z.t() * w;
+  const arma::vec magnitude = arma::abs(Z).t() * w;
+  if (arma::all(arma::abs(direction) <= 8.0 * std::numeric_limits<double>::epsilon() * magnitude)) return false;
+  direction /= arma::norm(direction % units, 2);
+  return true;
+}
+
+// Second directional derivative of a profiled score l(t) = min_theta F(theta; t), where moving
+// the target by t along the ray lowers every linear predictor X_i theta by t d'theta. With row
+// terms phi_i, mass_i = -phi_i' and curvature_i = phi_i'', the envelope theorem gives the first
+// derivative M d'theta, M = sum(mass), and the implicit-function theorem gives
+//   l'' = S1 (d'theta)^2 - r'H^{-1}r,  r = M d - (d'theta) X'curvature,
+// with S1 = sum(curvature) and H = X'diag(curvature)X. In a joint dual, X has a leading column
+// of ones and d a zero there, so X'curvature = H e_1 and l'' = -M^2 d'H^{-1}d. Every member is
+// an instance: EL in lambda alone, the others in the joint mass and moment multipliers.
+// The pseudo-inverse option keeps EL's minimum-norm answer for a singular Hessian.
+bool raySecondDerivative(const arma::mat& X, const arma::vec& curvature, double mass, double slope,
+                         const arma::vec& d, double& second, bool pseudo_inverse = false) {
+  const arma::mat H = X.t() * (X.each_col() % curvature);
+  const arma::vec r = mass * d - slope * (X.t() * curvature);
+  arma::vec solved;
+  bool ok = arma::solve(solved, H, r, arma::solve_opts::likely_sympd + arma::solve_opts::no_approx);
+  if (!ok && pseudo_inverse) {
+    arma::mat inverse;
+    ok = arma::pinv(inverse, H);
+    if (ok) solved = inverse * r;
+  }
+  if (ok) second = arma::accu(curvature) * slope * slope - arma::dot(r, solved);
+  return ok;
 }
 
 
@@ -150,26 +191,6 @@ arma::mat crHessian(const arma::mat& Z, const CRTilt& tilt) {
   return Z.t() * (Z.each_col() % tilt.curvature);
 }
 
-
-// HD evaluates the same power tilt with reciprocal products. This retains its
-// small centred objective and the operation order of its weights and curvature.
-bool hdTilt(const arma::vec& lambda, const CRData& data, CRTilt& tilt) {
-  // The reciprocal branch is defined only for positive denominators on the retained support.
-  tilt.s = data.Z * lambda;
-  if (!tilt.s.is_finite() || arma::any(tilt.s >= 2.0)) return false;
-
-  tilt.reciprocal = 1.0 / (1.0 - 0.5 * tilt.s);
-  const arma::vec weighted_reciprocal = data.w % tilt.reciprocal;
-  tilt.mass = weighted_reciprocal % tilt.reciprocal;
-
-  tilt.curvature = tilt.mass % tilt.reciprocal;
-
-  // Evaluate 2(A - 1) as sum(w * s / u) to retain precision near the weighted mean.
-  tilt.objective = arma::dot(data.w, tilt.s % tilt.reciprocal);
-  return std::isfinite(tilt.objective);
-}
-
-using TiltFunction = decltype(&crTilt);
 
 double crLogA(const CRTilt& tilt, double power) {
   // Near the weighted mean the centred criterion retains the deviation from A=1.
@@ -351,12 +372,13 @@ static bool ETtilt(const arma::vec& lambda, const arma::mat& Z,
   p = u / su;
   fn = amax + std::log(su);
 
-  // Near lambda = 0, avoid cancellation in log(sum(ct * exp(s))).
-  if (arma::abs(s).max() < 0.5) {
+  // A small value cancels between amax, which carries log(ct), and log(su), even when some tilts
+  // are large. Sum its deviation from zero directly: |fn| < 1 bounds every ct * exp(s) by e.
+  if (std::abs(fn) < 1.0) {
     double delta = 0.0;
     for (arma::uword j = 0; j < s.n_elem; ++j)
       delta += ct[j] * std::expm1(s[j]);
-    fn = std::log1p(delta);
+    if (std::isfinite(delta)) fn = std::log1p(delta);
   }
 
   return std::isfinite(fn) && p.is_finite();
@@ -372,48 +394,48 @@ static arma::mat ETcov(const arma::mat& Z, const arma::vec& p,
 
 struct ExponentialFit final : GELProblem {
   explicit ExponentialFit(const GELInput& input);
-  NewtonValue evaluate(const arma::vec& lambda) const override;
+  NewtonValue evaluate(const arma::vec& lambda, bool hessian) const override;
+  bool separated(const arma::vec& lambda) const override;
   List finish(const List& opt) override;
-  arma::vec w, log_w, v;
+  arma::vec w, log_w, units;
+  arma::mat scaled;
 };
 
-NewtonValue ExponentialFit::evaluate(const arma::vec& lambda) const {
+NewtonValue ExponentialFit::evaluate(const arma::vec& lambda, bool hessian) const {
   double fn;
   arma::vec p;
   arma::vec g(Z.n_cols);
-  arma::mat h(Z.n_cols, Z.n_cols);
+  arma::mat h;
+  double gradient_scale = 0.0;
 
   if (ETtilt(lambda, Z, w, log_w, fn, p)) {
-    g = Z.t() * p;          // Tilted mean
-    h = ETcov(Z, p, g);     // Tilted covariance
+    g = Z.t() * p;                   // Tilted mean
+    if (hessian) {
+      h = ETcov(Z, p, g);            // Tilted covariance
+      gradient_scale = arma::norm(arma::abs(Z).t() * p, 2);
+    }
   } else {
-    fn = R_PosInf;
+    fn = R_PosInf;                   // Let line search reject this trial
     g.fill(NA_REAL);
-    h.fill(NA_REAL);       // Let line search reject this trial
+    if (hessian) h.set_size(Z.n_cols, Z.n_cols).fill(NA_REAL);
   }
 
-  return {fn, std::move(g), std::move(h)};
+  return {fn, std::move(g), std::move(h), 0.0, gradient_scale};
 }
 
 ExponentialFit::ExponentialFit(const GELInput& input)
-  : GELProblem(input), w(counts / N), log_w(arma::log(counts) - std::log(N)), v(d, arma::fill::zeros) {
-  if (!Z.is_finite()) stop("ETCPP: Non-finite centred observations.");
-
-  // Direction of the ray: v = (mu - wm) / ||mu - wm||
-  if (deriv) {
-    v = -Z.t() * w;
-    const double nn = arma::norm(v, 2);
-    if (nn > 0.0) v /= nn;
-  }
-
+  : GELProblem(input), w(counts / N), log_w(arma::log(counts) - std::log(N)), units(moments::columnUnits(Z)),
+    scaled(Z.each_row() / units.t()) {
   // Decide the starting lambda: use zero if the proposed value is worse
-  if (!start.is_finite()) stop("ETCPP: Non-finite lambda_init.");
-
   if (arma::any(start != 0.0)) {
     double f1;
     arma::vec p1;
     if (!ETtilt(start, Z, w, log_w, f1, p1) || f1 > 0.0) start.zeros();
   }
+}
+
+bool ExponentialFit::separated(const arma::vec& lambda) const {
+  return moments::separatesDirection(z, mu, scaled, units, lambda % units, true);
 }
 
 List ExponentialFit::finish(const List& opt) {
@@ -424,19 +446,17 @@ List ExponentialFit::finish(const List& opt) {
 
   // Evaluate the log-partition function and probabilities at the solution
   double phi;
-  arma::vec p, m;
+  arma::vec p;
   const bool valid = ETtilt(lambda, Z, w, log_w, phi, p);
 
   double logelr = R_NegInf;
   double gradnorm = NA_REAL;
   const double roundoff = 64.0 * std::numeric_limits<double>::epsilon();
   const double resolution = std::sqrt(std::numeric_limits<double>::epsilon());
-  const arma::vec units = moments::columnUnits(Z);
-  const arma::mat scaled = Z.each_row() / units.t();
   bool near_face = false;
 
   if (valid) {
-    m = Z.t() * p;
+    const arma::vec m = Z.t() * p;
     gradnorm = arma::norm(m, 2);
 
     // Keep the optimiser tolerance in its original units and also check the
@@ -461,12 +481,12 @@ List ExponentialFit::finish(const List& opt) {
 
   // Tiny residuals can occur on a proper face or in a nearly dependent moment
   // direction. Only the original observations can verify a separating plane.
-  if ((exitcode != 0 || near_face || moments::illConditioned(scaled)) &&
-      moments::hullInfeasible(z, mu, scaled, units, lambda % units, true)) {
+  if (exitcode == 5 || ((exitcode != 0 || near_face || moments::illConditioned(scaled)) &&
+                        moments::hullInfeasible(z, mu, scaled, units, lambda % units, true))) {
     exitcode = 5;
     par = NumericVector(d, NA_REAL);
     gradnorm = NA_REAL;
-    if (control.verbose) warning("ET: A separating plane rules out a finite full-support tilt.");
+    if (control.verbose) warning("ET: A separating plane rules out strictly positive probabilities.");
   }
   if (exitcode == 0) {
     logelr = N * phi;
@@ -485,26 +505,20 @@ List ExponentialFit::finish(const List& opt) {
     else wts = NumericVector(n, NA_REAL);
   }
 
-  // Directional derivatives of the profiled log-ETR
+  // In the joint dual, ET has the moment multiplier -lambda and the curvature p.
   Rcpp::RObject derivs = R_NilValue;
   if (deriv) {
     double first = NA_REAL, second = NA_REAL;
-
-    if (exitcode == 0) {
-      if (arma::norm(v, 2) == 0.0) {
-        first = second = 0.0;
-      } else {
-        first = -N * arma::dot(lambda, v);
-
-        arma::mat H = ETcov(Z, p, m);
-        arma::vec Hv;
-        if (arma::solve(Hv, H, v, arma::solve_opts::likely_sympd + arma::solve_opts::no_approx))
-          second = -N * arma::dot(v, Hv);
-        else if (control.verbose)
-          warning("ETCPP: Could not compute the second directional derivative.");
-      }
+    arma::vec direction;
+    if (exitcode == 0 && !targetRay(scaled, w, units, direction)) {
+      first = second = 0.0;
+    } else if (exitcode == 0) {
+      const double slope = -arma::dot(lambda % units, direction);
+      first = N * slope;
+      const arma::mat X = arma::join_horiz(arma::ones<arma::vec>(n), scaled);
+      if (raySecondDerivative(X, p, 1.0, slope, arma::join_vert(arma::vec{0.0}, direction), second)) second *= N;
+      else if (control.verbose) warning("ET: Could not compute the second directional derivative.");
     }
-
     derivs = NumericVector::create(first, second);
   }
 
@@ -516,54 +530,51 @@ List ExponentialFit::finish(const List& opt) {
   );
 }
 
+// Every other power, including the Hellinger distance at gamma = -1/2, uses the power tilt.
 struct PowerFit final : GELProblem {
   PowerFit(const GELInput& input, double gamma);
-  NewtonValue evaluate(const arma::vec& lambda) const override;
+  NewtonValue evaluate(const arma::vec& lambda, bool hessian) const override;
+  bool separated(const arma::vec& lambda) const override;
   List finish(const List& opt) override;
   const double gamma;
-  const bool hellinger;
-  const TiltFunction compute;
+  const char* label;
   arma::vec w, log_w, units, face_normal, face_projection;
   CRData data;
   bool on_face;
 };
 
-NewtonValue PowerFit::evaluate(const arma::vec& lambda) const {
+NewtonValue PowerFit::evaluate(const arma::vec& lambda, bool hessian) const {
   CRTilt tilt;
   double fn = R_PosInf;
   arma::vec gradient(Z.n_cols);
-  arma::mat hessian(Z.n_cols, Z.n_cols);
+  arma::mat H;
+  double gradient_scale = 0.0;
 
   // The shared backtracking routine rejects trials outside the negative-power domain.
-  if (compute(lambda, data, tilt)) {
+  if (crTilt(lambda, data, tilt)) {
     fn = tilt.objective;
     gradient = Z.t() * tilt.mass;
-    hessian = crHessian(Z, tilt);
-    if (gamma > 0.0 && arma::any(tilt.mass == 0.0)) {
+    if (hessian) {
+      gradient_scale = arma::norm(arma::abs(Z).t() * arma::abs(tilt.mass), 2);
+      H = crHessian(Z, tilt);
       // Clipping can leave a gradient in directions the SVD would drop with
       // the active Hessian alone. A small ridge lets backtracking move there.
-      hessian.diag() += 2e-9 * arma::norm(hessian, "inf");
+      if (gamma > 0.0 && arma::any(tilt.mass == 0.0)) H.diag() += 2e-9 * arma::norm(H, "inf");
     }
   } else {
     gradient.fill(NA_REAL);
-    hessian.fill(NA_REAL);
+    if (hessian) H.set_size(Z.n_cols, Z.n_cols).fill(NA_REAL);
   }
 
-  return {fn, std::move(gradient), std::move(hessian)};
+  return {fn, std::move(gradient), std::move(H), 0.0, gradient_scale};
 }
 
 PowerFit::PowerFit(const GELInput& input, double gamma)
-  : GELProblem(input), gamma(gamma), hellinger(gamma == -0.5), compute(hellinger ? hdTilt : crTilt),
-    w(counts / N), log_w(n), face_normal(d, arma::fill::zeros), data{Z, w, log_w, face_projection, gamma} {
-  if (!Z.is_finite()) stop("Non-finite centred observations.");
-  if (!start.is_finite()) stop("Non-finite lambda_init.");
-  // HD also uses the general power evaluation during residual refinement.
-  if (hellinger) log_w = arma::log(w);
-  else {
-    const double log_N = std::log(N);
-    for (int i = 0; i < n; ++i)
-      log_w[i] = w[i] >= std::numeric_limits<double>::min() ? std::log(w[i]) : std::log(counts[i]) - log_N;
-  }
+  : GELProblem(input), gamma(gamma), label(gamma == -0.5 ? "HD" : "CR"), w(counts / N), log_w(n),
+    face_normal(d, arma::fill::zeros), data{Z, w, log_w, face_projection, gamma} {
+  const double log_N = std::log(N);
+  for (int i = 0; i < n; ++i)
+    log_w[i] = w[i] >= std::numeric_limits<double>::min() ? std::log(w[i]) : std::log(counts[i]) - log_N;
   units = moments::columnUnits(Z);
   Z.each_row() /= units.t();
   // At a coordinate hull face, feasibility fixes every off-face probability at
@@ -583,16 +594,19 @@ PowerFit::PowerFit(const GELInput& input, double gamma)
   CRTilt tilt;
   const double initial_objective = on_face ? -arma::accu(w.elem(arma::find(face_projection < 0.0))) / (gamma + 1.0) : 0.0;
   if (!start.is_finite() ||
-      (arma::any(start != 0.0) && (!compute(start, data, tilt) || tilt.objective > initial_objective)))
+      (arma::any(start != 0.0) && (!crTilt(start, data, tilt) || tilt.objective > initial_objective)))
     start.zeros();
 
-  // Keep the tighter residual target and the original relative stopping rules.
+  // Keep the tighter residual target. The default zero step and objective tolerances end
+  // the search only when an iterate stalls exactly, which happens at the solution and on a
+  // hull face, where the multiplier diverges ever more slowly. The final moment test
+  // refines and certifies whatever multiplier the optimiser returns.
   stopping.thresh *= face_mass;
   stopping.grad_tol = 0.125 * control.grad_tol * face_mass;
-  if (!hellinger) {
-    if (stopping.step_tol == 0.0) stopping.step_tol = -1.0;
-    if (stopping.f_tol == 0.0) stopping.f_tol = -1.0;
-  }
+}
+
+bool PowerFit::separated(const arma::vec& lambda) const {
+  return !on_face && moments::separatesDirection(z, mu, Z, units, lambda, gamma < 0.0);
 }
 
 List PowerFit::finish(const List& opt) {
@@ -601,14 +615,14 @@ List PowerFit::finish(const List& opt) {
   arma::vec lambda(par.begin(), d, /*copy_aux_mem =*/ true);
   int exitcode = opt["convergence"];
   // Certify the stopping point by the moment residual, refining it if necessary.
+  // A refinement replaces the multiplier returned by Newton only once certified.
   double certified = 0.0;
   if (exitcode <= 1 && lambda.is_finite()) {
-    // HD retains a partial refinement. General powers require certification
-    // before replacing the multiplier returned by Newton.
     arma::vec refined = lambda;
-    const bool success = crRefine(refined, data, control.grad_tol, control.itermax, certified);
-    if (success || hellinger) lambda = refined;
-    if (success) exitcode = 0;
+    if (crRefine(refined, data, control.grad_tol, control.itermax, certified)) {
+      lambda = refined;
+      exitcode = 0;
+    }
   }
   if (on_face) {
     // Recover a full-problem multiplier by moving along the supporting normal.
@@ -627,11 +641,11 @@ List PowerFit::finish(const List& opt) {
     else lambda.fill(NA_REAL);
   }
   arma::vec original_lambda = lambda / units;
-  double score = R_NegInf, root_A = NA_REAL;
+  double score = R_NegInf;
   double gradnorm = NA_REAL;
   arma::vec p;
 
-  const bool valid_tilt = compute(lambda, data, tilt);
+  const bool valid_tilt = crTilt(lambda, data, tilt);
   const double S = valid_tilt ? arma::accu(tilt.mass) : 0.0;
   const bool valid = std::isfinite(S) && S > 0.0;
   const bool require_positive = gamma < 0.0;
@@ -642,9 +656,7 @@ List PowerFit::finish(const List& opt) {
     const arma::vec moment = Z.t() * p;
     const double residual = arma::norm(moment, 2);
     gradnorm = arma::norm(moment % units, 2);
-    const double tol = hellinger
-      ? std::max({control.grad_tol, 64.0 * std::numeric_limits<double>::epsilon() * std::max(1.0, arma::norm(arma::abs(Z).t() * p, 2)), certified})
-      : std::max(crTolerance(data, tilt, S, control.grad_tol), certified);
+    const double tol = std::max(crTolerance(data, tilt, S, control.grad_tol), certified);
 
     // A rounded projection or a loss of visible rank signals a possible face.
     // Only the independent geometry check can turn this into a hull diagnosis.
@@ -667,27 +679,24 @@ List PowerFit::finish(const List& opt) {
 
   // Clipped fits can use zero masses on a supporting face. Require strict
   // separation to certify infeasibility for that branch.
-  if ((exitcode != 0 || near_face || moments::illConditioned(Z)) &&
-      moments::hullInfeasible(z, mu, Z, units, lambda, require_positive)) {
+  if (exitcode == 5 || ((exitcode != 0 || near_face || moments::illConditioned(Z)) &&
+                        moments::hullInfeasible(z, mu, Z, units, lambda, require_positive))) {
     exitcode = 5;
     original_lambda.fill(NA_REAL);
     gradnorm = NA_REAL;
-    if (control.verbose) warning("%s", hellinger ? "HD: A separating plane rules out a finite full-support tilt." : "CR: A separating plane rules out a feasible fit.");
+    if (control.verbose) warning("%s: A separating plane rules out a feasible fit.", label);
   }
 
   // At stationarity A=sum(w*t^(gamma+1)) equals S=sum(w*t). Applying the
   // dual value transformation to A keeps the small score near the weighted mean.
   if (exitcode == 0) {
-    if (hellinger) {
-      root_A = std::sqrt(arma::dot(w, tilt.reciprocal));
-      score = N * (2.0 * tilt.objective / (1.0 + root_A));
-    } else score = crScore(crLogA(tilt, gamma + 1.0), gamma, N);
+    score = crScore(crLogA(tilt, gamma + 1.0), gamma, N);
     if (!std::isfinite(score)) {
       exitcode = 3;
       score = R_NegInf;
     }
   }
-  if (control.verbose && exitcode == 3) warning("%s: Could not verify the probability mass and moment constraints.", hellinger ? "HD" : "CR");
+  if (control.verbose && exitcode == 3) warning("%s: Could not verify the probability mass and moment constraints.", label);
 
   RObject wts = R_NilValue;
   if (return_weights) {
@@ -696,62 +705,45 @@ List PowerFit::finish(const List& opt) {
     else wts = NumericVector(n, NA_REAL);
   }
 
-  // The exact moment multiplier is S^(-gamma)*lambda. Its derivative follows
-  // from eliminating the mass multiplier in the two constraint equations.
+  // In the joint dual the moment multiplier is -S^(-gamma) lambda and the curvature is
+  // S^(gamma - 1) times that of the power tilt, with normalised masses.
   RObject derivs = R_NilValue;
   if (deriv) {
     double first = NA_REAL;
     double second = NA_REAL;
-    if (exitcode == 0) {
-      arma::vec direction = -Z.t() * w;
-      // Round-off in the scaled weighted sum can leave a residual at the mean.
-      constexpr double roundoff = 8.0 * std::numeric_limits<double>::epsilon();
-      const arma::vec magnitude = arma::abs(Z).t() * w;
-      const double length = arma::all(arma::abs(direction) <= roundoff * magnitude) ? 0.0 : arma::norm(direction % units, 2);
-      if (length == 0.0) {
-        first = second = 0.0;
-      } else {
-        direction /= length;
-        const double slope = arma::dot(lambda, direction);
-        const double log_S = std::log(S);
+    arma::vec direction;
+    if (exitcode == 0 && !targetRay(Z, w, units, direction)) {
+      first = second = 0.0;
+    } else if (exitcode == 0) {
+      const double log_S = std::log(S);
+      const double slope = -std::exp(-gamma * log_S) * arma::dot(lambda, direction);
+      const arma::mat X = arma::join_horiz(arma::ones<arma::vec>(n), Z);
+      const arma::vec curvature = std::exp((gamma - 1.0) * log_S) * tilt.curvature;
+      const arma::vec joint_direction = arma::join_vert(arma::vec{0.0}, direction);
 
-        // A ray directed across a hull face has no two-sided derivative.
-        // The clipped optimum can have a non-unique normal moment multiplier there.
-        bool crosses_face = (on_face && arma::dot(direction, face_normal) != 0.0) ||
-          (gamma > 0.0 && crCrossesFace(Z, p, direction, control.grad_tol));
-
-        const arma::mat hessian = crHessian(Z, tilt);
-        arma::vec solved;
-        const bool available = !crosses_face &&
-          arma::solve(solved, hessian, direction, arma::solve_opts::likely_sympd + arma::solve_opts::no_approx);
-        if (!crosses_face && !available && gamma > 0.0 && arma::any(tilt.mass == 0.0)) {
-          // For an oblique face, check that the ray lies in the span of the active moments.
-          arma::mat inverse;
-          if (arma::pinv(inverse, hessian)) {
-            const double residual = arma::norm(hessian * (inverse * direction) - direction, 2);
-            crosses_face = residual > std::sqrt(std::numeric_limits<double>::epsilon()) * arma::norm(direction, 2);
-          }
-        }
-        if (hellinger) first = -N * (root_A * slope);
-        else if (!crosses_face) first = -N * (std::exp(-gamma * log_S) * slope);
-        if (available && !(gamma > 1.0 && tilt.at_knot)) {
-          if (hellinger) {
-            const double half_slope = 0.5 * slope;
-            const double curvature = root_A * root_A * arma::dot(direction, solved) + half_slope * half_slope;
-            second = -N * (root_A * curvature);
-          } else {
-            const double correction = gamma * slope;
-            const double curvature = arma::dot(direction, solved) + correction * correction / S;
-            second = -N * (std::exp((1.0 - gamma) * log_S) * curvature);
-          }
-        } else if (control.verbose) {
-          warning("%s: Could not compute the second directional derivative.", hellinger ? "HDCPP" : "CRCPP");
-        }
-        if (!hellinger) {
-          if (!std::isfinite(first)) first = NA_REAL;
-          if (!std::isfinite(second)) second = NA_REAL;
+      // A ray directed across a hull face has no two-sided derivative.
+      // The clipped optimum can have a non-unique normal moment multiplier there.
+      bool crosses_face = (on_face && arma::dot(direction, face_normal) != 0.0) ||
+        (gamma > 0.0 && crCrossesFace(Z, p, direction, control.grad_tol));
+      const bool available = !crosses_face && raySecondDerivative(X, curvature, 1.0, slope, joint_direction, second);
+      if (!crosses_face && !available && gamma > 0.0 && arma::any(tilt.mass == 0.0)) {
+        // For an oblique face, check that the ray lies in the span of the active moments.
+        const arma::mat hessian = X.t() * (X.each_col() % curvature);
+        arma::mat inverse;
+        if (arma::pinv(inverse, hessian)) {
+          const double residual = arma::norm(hessian * (inverse * joint_direction) - joint_direction, 2);
+          crosses_face = residual > std::sqrt(std::numeric_limits<double>::epsilon()) * arma::norm(direction, 2);
         }
       }
+      if (!crosses_face) first = N * slope;
+      if (available && !(gamma > 1.0 && tilt.at_knot)) {
+        second *= N;
+      } else {
+        second = NA_REAL;
+        if (control.verbose) warning("%s: Could not compute the second directional derivative.", label);
+      }
+      if (!std::isfinite(first)) first = NA_REAL;
+      if (!std::isfinite(second)) second = NA_REAL;
     }
     derivs = NumericVector::create(first, second);
   }
@@ -865,66 +857,69 @@ List fitEuclidean(const arma::mat& z, const arma::vec& mu, const arma::vec& ct, 
 //   F(eta, lambda) = N (1 + eta) + sum_i ct_i phi*(-u_i),
 // and logelr = min F <= 0, exactly as min_lambda -sum_i ct_i log(u_i) for EL.
 
-// x solving phi'(x) = -u, i.e. y^3 - y^2 + y - 1 + u = 0 with y = x - 1.
-// With y = t + 1/3: t^3 + P t + Q = 0, P = 2/3 > 0 (unique real root), Q = u - 20/27.
-// Stable Cardano form t = w - P/(3w), then two Newton polishing steps.
-double qelDeviation(double u) {
+// The deviation y = x - 1 solving phi'(x) = -u with u = 1 + w, i.e. y^3 - y^2 + y + w = 0.
+// Taking w rather than u keeps a small deviation to full relative precision.
+// With y = t + 1/3: t^3 + P t + Q = 0, P = 2/3 > 0 (unique real root), Q = w + 7/27.
+// Stable Cardano form t = c - P/(3c), then two Newton polishing steps.
+double qelDeviation(double w) {
   const double P = 2.0 / 3.0;
   const double P3 = P * P * P / 27.0;
-  const double h = -(u - 20.0 / 27.0) / 2.0;
+  const double h = -(w + 7.0 / 27.0) / 2.0;
   const double r = h + (h >= 0.0 ? 1.0 : -1.0) * std::sqrt(h * h + P3);
-  const double w = std::cbrt(r);
-  double y = w - P / (3.0 * w) + 1.0 / 3.0;
+  const double c = std::cbrt(r);
+  double y = c - P / (3.0 * c) + 1.0 / 3.0;
   for (int k = 0; k < 2; ++k)
-    y -= (((y - 1.0) * y + 1.0) * y - 1.0 + u) / ((3.0 * y - 2.0) * y + 1.0);
+    y -= (((y - 1.0) * y + 1.0) * y + w) / ((3.0 * y - 2.0) * y + 1.0);
   return y;
 }
 
-static arma::vec QELx(const arma::vec& u) {
-  arma::vec x(u.n_elem);
-  for (arma::uword i = 0; i < u.n_elem; ++i) x[i] = 1.0 + qelDeviation(u[i]);
-  return x;
-}
-
-// Objective, implied x_i, and curvature weights 1/phi''(x_i) at the given multipliers.
-// G = [1, Zc] with column-scaled centred data; lin carries the hypothesised mean.
+// Objective, implied deviations y_i = x_i - 1, and curvature weights 1/phi''(x_i) at the given
+// multipliers. G = [1, Zc] holds the column-scaled data centred at their weighted mean, so the
+// deviations w = G theta of u from one have the weighted sum N theta[0], and the terms of order N
+// in F cancel exactly. Since phi*(-u) = -u x - phi(x) and the cubic gives w y = -y^2 + y^3 - y^4,
+//   F = lin'theta + sum_i ct_i y_i^2 (1/2 - 2 y_i / 3 + 3 y_i^2 / 4),  lin = N (0, -wm/sc),
+// whose sum has only positive terms and keeps its relative precision near the weighted mean.
 static bool QELeval(const arma::vec& theta, const arma::mat& G, const arma::vec& ct,
-                    const arma::vec& lin, double& fn, arma::vec& x, arma::vec& w2) {
-  arma::vec u = 1.0 + G * theta;
-  if (!u.is_finite()) return false;
-  x = QELx(u);
-  arma::vec y = x - 1.0;
-  arma::vec phi = -(y - y % y / 2.0 + y % y % y / 3.0 - y % y % y % y / 4.0);
-  w2 = 1.0 / (1.0 - 2.0 * y + 3.0 * y % y);
-  // F = N (1 + eta) + sum ct_i phi*(-u_i) with phi*(-u) = -u x - phi(x); lin[0] = N
-  fn = lin[0] + arma::dot(lin, theta) + arma::dot(ct, -u % x - phi);
-  return std::isfinite(fn) && x.is_finite() && w2.is_finite();
+                    const arma::vec& lin, double& fn, arma::vec& y, arma::vec& w2, double* value_scale = nullptr) {
+  const arma::vec w = G * theta;
+  if (!w.is_finite()) return false;
+  y.set_size(w.n_elem);
+  for (arma::uword i = 0; i < w.n_elem; ++i) y[i] = qelDeviation(w[i]);
+  const arma::vec y2 = y % y;
+  w2 = 1.0 / (1.0 - 2.0 * y + 3.0 * y2);
+  fn = arma::dot(lin, theta) + arma::dot(ct, y2 % (0.5 - y * (2.0 / 3.0) + 0.75 * y2));
+  if (value_scale) *value_scale = arma::dot(arma::abs(lin), arma::abs(theta)) + arma::dot(ct, y2 % (0.5 + arma::abs(y) * (2.0 / 3.0) + 0.75 * y2));
+  return std::isfinite(fn) && y.is_finite() && w2.is_finite();
 }
 
 struct QuarticFit final : GELProblem {
   explicit QuarticFit(const GELInput& input);
-  NewtonValue evaluate(const arma::vec& theta) const override;
+  NewtonValue evaluate(const arma::vec& theta, bool hessian) const override;
   List finish(const List& opt) override;
   arma::mat G;
-  arma::vec lin, v;
+  arma::vec lin;
   arma::rowvec wm, sc;
 };
 
-NewtonValue QuarticFit::evaluate(const arma::vec& theta) const {
-  double fn;
-  arma::vec x, w2;
+NewtonValue QuarticFit::evaluate(const arma::vec& theta, bool hessian) const {
+  double fn, value_scale = 0.0, gradient_scale = 0.0;
+  arma::vec y, w2;
   const int k = G.n_cols;
-  if (!QELeval(theta, G, counts, lin, fn, x, w2)) {
-    return {R_PosInf, arma::vec(k, arma::fill::value(NA_REAL)), arma::mat(k, k, arma::fill::zeros)};
+  if (!QELeval(theta, G, counts, lin, fn, y, w2, hessian ? &value_scale : nullptr)) {
+    return {R_PosInf, arma::vec(k, arma::fill::value(NA_REAL)), hessian ? arma::mat(k, k, arma::fill::zeros) : arma::mat()};
   }
-  arma::vec g = lin - G.t() * (counts % x);                 // gradient
-  arma::mat h = G.t() * (G.each_col() % (counts % w2));     // Hessian
+  // dF/dw_i = -ct_i y_i, so the gradient carries no terms of order N either.
+  arma::vec g = lin - G.t() * (counts % y);
+  arma::mat h;
+  if (hessian) {
+    h = G.t() * (G.each_col() % (counts % w2));
+    gradient_scale = arma::norm(arma::abs(lin) + arma::abs(G).t() * arma::abs(counts % y), 2);
+  }
 
-  return {fn, std::move(g), std::move(h)};
+  return {fn, std::move(g), std::move(h), value_scale, gradient_scale};
 }
 
-QuarticFit::QuarticFit(const GELInput& input) : GELProblem(input), v(d, arma::fill::zeros) {
-  if (!Z.is_finite()) stop("QELCPP: Non-finite centred observations.");
+QuarticFit::QuarticFit(const GELInput& input) : GELProblem(input) {
 
   // Unlike EL, the dual is defined for every hypothesised mean, including distant ones, where the
   // columns of [1, z - mu] are nearly collinear. The optimiser therefore works with the data centred
@@ -937,26 +932,18 @@ QuarticFit::QuarticFit(const GELInput& input) : GELProblem(input), v(d, arma::fi
   sc = arma::max(arma::abs(Zc), 0);
   sc.transform([](double s) { return s > 0.0 ? s : 1.0; });
   G = arma::join_horiz(arma::ones<arma::vec>(n), Zc.each_row() / sc);
-  lin = N * arma::join_vert(arma::vec{1.0}, -(wm / sc).t());
-
-  // Direction of the ray: v = (mu - wm) / ||mu - wm||
-  if (deriv) {
-    v = -wm.t();
-    const double nn = arma::norm(v, 2);
-    if (nn > 0.0) v /= nn;
-  }
+  lin = N * arma::join_vert(arma::vec{0.0}, -(wm / sc).t());
 
   // Decide the starting multipliers: eta = 0 and the supplied lambda, or zero if it is worse
   const arma::vec lam = start;
-  if (!lam.is_finite()) stop("QELCPP: Non-finite lambda_init.");
   start.zeros(d + 1);
   arma::vec& theta = start;
   if (arma::any(lam != 0.0)) {
     theta[0] = arma::dot(lam, wm.t());
     theta.tail(d) = lam % sc.t();
     double f1;
-    arma::vec x1, w1;
-    if (!QELeval(theta, G, counts, lin, f1, x1, w1) || f1 > 0.0) theta.zeros();
+    arma::vec y1, w1;
+    if (!QELeval(theta, G, counts, lin, f1, y1, w1) || f1 > 0.0) theta.zeros();
   }
 }
 
@@ -969,25 +956,25 @@ List QuarticFit::finish(const List& opt) {
   // The relative-change stopping rules of the optimiser can stop before the constraints hold
   // when the statistic is very large; a few undamped Newton steps restore them.
   double fn;
-  arma::vec x, w2;
-  bool valid = QELeval(theta, G, counts, lin, fn, x, w2);
-  auto relres = [&](const arma::vec& xx) {
-    arma::vec p = counts % xx / N;
+  arma::vec y, w2;
+  bool valid = QELeval(theta, G, counts, lin, fn, y, w2);
+  auto relres = [&](const arma::vec& deviation) {
+    arma::vec p = counts % (1.0 + deviation) / N;
     const double sp = std::max(1.0, arma::accu(arma::abs(p)));
     const double r0 = std::abs(arma::accu(p) - 1.0) / sp;
     const double r1 = arma::abs(Z.t() * p).max() / (sp * arma::abs(Z).max());  // Moments about mu
     return std::max(r0, r1);
   };
   if (valid) {
-    for (int k = 0; k < 3 && relres(x) > 1e-10; ++k) {
-      arma::vec g = lin - G.t() * (counts % x);
+    for (int k = 0; k < 3 && relres(y) > 1e-10; ++k) {
+      arma::vec g = lin - G.t() * (counts % y);
       arma::mat h = G.t() * (G.each_col() % (counts % w2));
       arma::vec step;
       if (!arma::solve(step, h, -g, arma::solve_opts::likely_sympd + arma::solve_opts::no_approx)) break;
       double fn1;
-      arma::vec x1, w1;
-      if (!QELeval(theta + step, G, counts, lin, fn1, x1, w1) || relres(x1) >= relres(x)) break;
-      theta += step; fn = fn1; x = x1; w2 = w1;
+      arma::vec y1, w1;
+      if (!QELeval(theta + step, G, counts, lin, fn1, y1, w1) || relres(y1) >= relres(y)) break;
+      theta += step; fn = fn1; y = y1; w2 = w1;
     }
   }
 
@@ -1000,14 +987,14 @@ List QuarticFit::finish(const List& opt) {
   arma::vec p;
 
   if (valid) {
-    p = counts % x / N;
+    p = counts % (1.0 + y) / N;
     arma::vec m = arma::join_vert(arma::vec{arma::accu(p) - 1.0}, Z.t() * p);
     gradnorm = arma::norm(m, 2);
 
     // Check the final residuals, allowing for floating-point error
-    if (exitcode == 0 && relres(x) > std::sqrt(std::numeric_limits<double>::epsilon())) {
+    if (exitcode == 0 && relres(y) > std::sqrt(std::numeric_limits<double>::epsilon())) {
       exitcode = 3;
-      if (control.verbose) warning("QELCPP: Optimiser stopped before satisfying the constraints.");
+      if (control.verbose) warning("QEL: Optimiser stopped before satisfying the constraints.");
     }
 
     if (exitcode == 0) {
@@ -1028,41 +1015,22 @@ List QuarticFit::finish(const List& opt) {
     else wts = NumericVector(n, NA_REAL);
   }
 
-  // Directional derivatives of the profiled log-ELR along the ray towards mu.
-  // First (envelope theorem): d logelr / d mu = S0 lambda, S0 = sum ct_i x_i = N, as in EL.
-  // Second: with omega_i = ct_i / phi''(x_i), S1 = sum omega_i, T1 = sum omega_i Z_i,
-  // T2 = sum omega_i Z_i Z_i', the Hessian of F in (eta, lambda) is H = [S1, T1'; T1, T2], and
-  // the implicit-function theorem gives d(eta, lambda)/dmu v = -H^{-1} (-S1 lamv; S0 v - lamv T1).
+  // The quartic dual is joint in (eta, lambda), with masses p and curvature w / phi''(x).
   Rcpp::RObject derivs = R_NilValue;
   if (deriv) {
     double first = NA_REAL, second = NA_REAL;
-
-    if (exitcode == 0) {
-      if (arma::norm(v, 2) == 0.0) {
-        first = second = 0.0;
-      } else {
-        arma::vec wd2 = counts % w2;
-        const double S0 = arma::dot(counts, x);
-        const double S1 = arma::accu(wd2);
-        arma::vec T1 = Z.t() * wd2;
-        arma::mat T2 = Z.t() * (Z.each_col() % wd2);
-        const double lamv = arma::dot(lambda, v);
-        first = S0 * lamv;
-
-        arma::mat H(d + 1, d + 1);
-        H(0, 0) = S1;
-        H.submat(1, 0, d, 0) = T1;
-        H.submat(0, 1, 0, d) = T1.t();
-        H.submat(1, 1, d, d) = T2;
-        arma::vec Cv = arma::join_vert(arma::vec{-S1 * lamv}, S0 * v - lamv * T1);
-        arma::vec dth;
-        if (arma::solve(dth, H, Cv, arma::solve_opts::likely_sympd + arma::solve_opts::no_approx))
-          second = -S0 * arma::dot(v, dth.tail(d));
-        else if (control.verbose)
-          warning("QELCPP: Could not compute the second directional derivative.");
-      }
+    arma::vec direction;
+    const arma::vec w = counts / N;
+    if (exitcode == 0 && !targetRay(Z, w, arma::ones<arma::vec>(d), direction)) {
+      first = second = 0.0;
+    } else if (exitcode == 0) {
+      const double mass = arma::accu(p);
+      const double slope = arma::dot(lambda, direction);
+      first = N * mass * slope;
+      const arma::mat X = arma::join_horiz(arma::ones<arma::vec>(n), Z);
+      if (raySecondDerivative(X, w % w2, mass, slope, arma::join_vert(arma::vec{0.0}, direction), second)) second *= N;
+      else if (control.verbose) warning("QEL: Could not compute the second directional derivative.");
     }
-
     derivs = NumericVector::create(first, second);
   }
 
@@ -1207,15 +1175,14 @@ struct BoundedGEL {
       // near gamma = 0 and a fused sum when the power base nears its cutoff.
       double r, log_r = 0.0, base;
       if (quartic) {
-        const double y = qelDeviation(1.0 - s);
+        const double y = qelDeviation(-s);
         r = 1.0 + y;
         base = 1.0 + y * (3.0 * y - 2.0);
       } else if (gamma == -1.0 || gamma == -0.5) {
         base = 1.0 + gamma * s;
         r = 1.0 / base;
         if (gamma == -0.5) r *= r;
-        if (value && gamma == -1.0)
-          log_r = (std::abs(s) < 1e-4 ? std::log1p(gamma * s) : std::log(base)) / gamma;
+        if (value && gamma == -1.0) log_r = std::log1p(gamma * s) / gamma;
       } else if (gamma == 0.0) {
         base = 1.0;
         r = std::exp(s);
@@ -1233,7 +1200,7 @@ struct BoundedGEL {
         if (quartic) *value += s * p[i] - q[i] * loss(r, log_r);
         else if (gamma == -1.0) *value += q[i] * log_r;
         else if (gamma == -0.5) *value += s * (q[i] / base);
-        else if (gamma == 0.0) *value += q[i] * (std::abs(s) < 1e-4 ? std::expm1(s) : r - 1.0);
+        else if (gamma == 0.0) *value += q[i] * std::expm1(s);
         else if ((1.0 + gamma) * log_r > 0.5) *value += (p[i] * base - q[i]) / (1.0 + gamma);
         else *value += q[i] * powerDifference(log_r, 1.0 + gamma);
       }
@@ -1260,11 +1227,14 @@ struct BoundedGEL {
     return g;
   }
 
-  NewtonValue objective(const arma::vec& theta) const {
+  NewtonValue objective(const arma::vec& theta, bool hessian) const {
     arma::vec p, curvature;
     double value = theta[0];
     tilt(X * theta, p, &curvature, &value);
-    return {value, gradient(p), arma::mat(X.t() * (X.each_col() % curvature))};
+    if (!hessian) return {value, gradient(p), arma::mat()};
+    arma::vec magnitude = arma::abs(X).t() * arma::abs(p);
+    magnitude[0] += 1.0;
+    return {value, gradient(p), arma::mat(X.t() * (X.each_col() % curvature)), 0.0, arma::norm(magnitude, 2)};
   }
 };
 
@@ -1429,7 +1399,7 @@ List fitBoundedGEL(NumericMatrix z, const NumericVector& mu, const arma::vec& q,
   const arma::rowvec target(mu.begin(), d);
   arma::mat Z(X.colptr(1), X.n_rows, d, false, true);
   Z = observations.each_row() - target;
-  if (!Z.is_finite()) stop("Bounded GEL needs finite centred moments.");
+  if (!Z.is_finite()) stop("Non-finite centred observations.");
   const double eps = std::numeric_limits<double>::epsilon();
   const double tolerance = std::min(std::sqrt(eps), std::max(64.0 * eps, control.grad_tol));
   const bool require_positive = gamma <= -1.0 && !quartic && v.is_empty();
@@ -1466,13 +1436,13 @@ List fitBoundedGEL(NumericMatrix z, const NumericVector& mu, const arma::vec& q,
     arma::vec theta(d + 1, arma::fill::zeros);
     theta.tail(d) = multiplier_sign * arma::vec(lambda_init.begin(), d) % units;
     if (arma::any(theta != 0.0)) {
-      const double initial = std::get<0>(fit.objective(theta)), origin = std::get<0>(fit.objective(arma::zeros(d + 1)));
+      const double initial = fit.objective(theta, false).value, origin = fit.objective(arma::zeros(d + 1), false).value;
       if (!std::isfinite(initial) || initial > origin) theta.zeros();
     }
     // Reserve room for directional refinement after the initial Newton solve.
     NewtonControl stopping = control;
     stopping.itermax = gamma < -1.0 ? std::min(16, control.itermax) : control.itermax - std::min(24, control.itermax / 3);
-    List opt = stopping.minimise(theta, [&](const arma::vec& trial) { return fit.objective(trial); });
+    List opt = stopping.minimise(theta, [&](const arma::vec& trial, bool hessian) { return fit.objective(trial, hessian); });
     iter = opt["counts"];
     ndec = opt["ndec"];
     NumericVector par = opt["par"];
@@ -1513,22 +1483,20 @@ List fitBoundedGEL(NumericMatrix z, const NumericVector& mu, const arma::vec& q,
       }
       if (valid && deriv && !corrected) {
         bool knot = false;
-        arma::vec trial;
+        arma::vec trial, ray;
         fit.tilt(X * theta, trial, nullptr, nullptr, &knot);
-        const arma::vec ray = -Z.t() * q;
-        const double length = scalar ? units[0] : arma::norm(ray % units, 2);
-        if (!scalar && arma::norm(ray, "inf") <= 64.0 * eps) {
+        // The scalar interface differentiates along its target coordinate, the others along the ray.
+        if (!scalar && !targetRay(Z, q, units, ray)) {
           derivs = NumericVector::create(0.0, 0.0);
         } else {
           // The intercept absorbs the translation of the centred design.
           // The radial curvature is minus the inverse free-row Hessian along the ray.
-          arma::vec direction(d + 1, arma::fill::zeros), solved;
-          if (scalar) direction[1] = 1.0 / length; else direction.tail(d) = ray / length;
-          const arma::mat H = X.t() * (X.each_col() % curvature);
-          if (direction.is_finite() && H.is_finite() &&
-              arma::solve(solved, H, direction, arma::solve_opts::likely_sympd + arma::solve_opts::no_approx))
-            derivs = NumericVector::create(N * arma::dot(theta, direction),
-                                          knot ? NA_REAL : -N * arma::dot(direction, solved));
+          arma::vec direction(d + 1, arma::fill::zeros);
+          if (scalar) direction[1] = 1.0 / units[0]; else direction.tail(d) = ray;
+          const double slope = arma::dot(theta, direction);
+          double second = NA_REAL;
+          if (raySecondDerivative(X, curvature, 1.0, slope, direction, second))
+            derivs = NumericVector::create(N * slope, knot ? NA_REAL : N * second);
         }
       }
     } else {
@@ -1551,39 +1519,58 @@ List fitBoundedGEL(NumericMatrix z, const NumericVector& mu, const arma::vec& q,
 
 struct EmpiricalFit final : GELProblem {
   EmpiricalFit(const GELInput& input, double shift, NumericVector lower, NumericVector upper, int order);
-  NewtonValue evaluate(const arma::vec& lambda) const override;
+  NewtonValue evaluate(const arma::vec& lambda, bool hessian) const override;
+  bool separated(const arma::vec& lambda) const override;
   List finish(const List& opt) override;
 
   double shift;
   NumericVector lower, upper;
   int order;
   bool ordinary;
-  arma::vec units, v;
+  // With the plain logarithm on its upper branch, the dual of every variant decreases without bound
+  // along the normal of a plane that strictly separates the target, so a certified plane gives -Inf.
+  bool unbounded_outside;
+  arma::vec units;
   arma::mat scaled, to_original;
   arma::uword rank;
 };
 
-NewtonValue EmpiricalFit::evaluate(const arma::vec& lambda) const {
-  IntegerVector ders = IntegerVector::create(0, 1, 2);
-  arma::vec s = 1.0 + Z * lambda + shift;
-  NumericVector sR(s.begin(), s.end());
+// The objective is -sum(ct * log(1 + lambda'Z + shift)), with the possibly Taylor-extended logarithm.
+NewtonValue EmpiricalFit::evaluate(const arma::vec& lambda, bool hessian) const {
+  IntegerVector ders = hessian ? IntegerVector::create(0, 1, 2) : IntegerVector::create(0, 1);
+  const arma::vec deviation = Z * lambda + shift;
+  const arma::vec u = 1.0 + deviation;
+  NumericVector uR(u.begin(), u.end());
 
-  NumericMatrix LT = as<NumericMatrix>(logTaylorCPP(sR, lower, upper, ders, order));
-  const arma::mat LTm(LT.begin(), LT.nrow(), LT.ncol(), false);
-  arma::vec v0 = -LTm.col(0);  // Negative (possibly extrapolated) logarithm
-  arma::vec v1 = -LTm.col(1);  // -1/(1+l'Z) or its first derivative
-  arma::vec v2 = -LTm.col(2);  //  1/(1+l'Z)^2 or its second derivative
+  NumericMatrix LT = as<NumericMatrix>(logTaylorCPP(uR, lower, upper, ders, order));
+  arma::mat LTm(LT.begin(), LT.nrow(), LT.ncol(), false);
+  // Near the weighted mean the objective is of order N s^2, while rounding u = 1 + s costs eps in every
+  // term. On the exact branch of the logarithm, log1p of the deviation keeps the relative error near eps.
+  for (int i = 0; i < n; ++i) {
+    if (order == NA_INTEGER || (u[i] >= lower[i] && u[i] <= upper[i])) LTm(i, 0) = std::log1p(deviation[i]);
+  }
+  const double fn = -arma::dot(counts, LTm.col(0));
+  const arma::vec slope = counts % LTm.col(1);
+  arma::vec g = -Z.t() * slope;
+  if (!hessian) return {fn, std::move(g), arma::mat()};
 
-  const double fn = dot(counts, v0);
-  arma::vec g = Z.t() * (counts % v1);
-  arma::mat h = Z.t() * (Z.each_col() % (counts % v2));
+  // The logarithms of order s cancel near the solution, which leaves rounding errors of order eps sum(ct |log u|).
+  return {fn, std::move(g), -Z.t() * (Z.each_col() % (counts % LTm.col(2))),
+          arma::dot(counts, arma::abs(LTm.col(0))), arma::norm(arma::abs(Z).t() * arma::abs(slope), 2)};
+}
 
-  return {fn, std::move(g), std::move(h)};
+bool EmpiricalFit::separated(const arma::vec& lambda) const {
+  if (!unbounded_outside) return false;
+  // Only ordinary EL scales, and possibly whitens, the centred design.
+  const arma::mat& design = ordinary ? scaled : Z;
+  return moments::separatesDirection(z, mu, design, units, to_original.is_empty() ? lambda : arma::vec(to_original * lambda), true);
 }
 
 EmpiricalFit::EmpiricalFit(const GELInput& input, double shift, NumericVector lower, NumericVector upper, int order)
   : GELProblem(input), shift(shift), lower(lower), upper(upper), order(order),
-    ordinary(shift == 0.0 && order == NA_INTEGER && Z.is_finite()), units(d, arma::fill::ones), rank(d) {
+    ordinary(shift == 0.0 && order == NA_INTEGER),
+    unbounded_outside(order == NA_INTEGER || std::all_of(upper.begin(), upper.end(), [](double u) { return u == R_PosInf; })),
+    units(d, arma::fill::ones), rank(d) {
   arma::vec singular;
   arma::mat rotation;
   if (ordinary) {
@@ -1616,16 +1603,6 @@ EmpiricalFit::EmpiricalFit(const GELInput& input, double shift, NumericVector lo
         }
       }
     }
-  }
-
-  // Direction of the ray: v = (mu - wm) / ||mu - wm||
-  v.zeros(Z.n_cols);
-  if (deriv) {
-    const arma::vec w = counts / N;
-    arma::vec original_ray = (ordinary ? scaled : Z).t() * w;
-    if (ordinary) original_ray %= units;
-    const double nn = arma::norm(original_ray, 2);
-    if (nn > 0.0) v = -(Z.t() * w) / nn;
   }
 
   if (ordinary) {
@@ -1666,11 +1643,12 @@ List EmpiricalFit::finish(const List& opt) {
     u = 1.0 + Z * lambda;
     double error = elPrimalError(Z, w, u, p);
     arma::vec scaled_lambda = to_original.is_empty() ? lambda : to_original * lambda;
-    bool separated = false;
-    if (exitcode != 0 || error > primal_tol || p.min() < primal_tol || rank < static_cast<arma::uword>(d))
-      separated = moments::hullInfeasible(z, mu, scaled, units, scaled_lambda, true);
+    // Code 5 from the optimiser means that an iterate already certified a separating plane.
+    bool infeasible = exitcode == 5;
+    if (!infeasible && (exitcode != 0 || error > primal_tol || p.min() < primal_tol || rank < static_cast<arma::uword>(d)))
+      infeasible = moments::hullInfeasible(z, mu, scaled, units, scaled_lambda, true);
 
-    if (!separated && exitcode == 0) {
+    if (!infeasible && exitcode == 0) {
       // Respect the total iteration budget. A loose optimiser tolerance cannot
       // waive the absolute probability-mass and scaled-moment checks.
       elRefine(Z, w, lambda, u, p, error, std::min(primal_tol, std::max(64.0 * eps, control.grad_tol)), it, control.itermax);
@@ -1688,15 +1666,20 @@ List EmpiricalFit::finish(const List& opt) {
       } else {
         exitcode = 3;
       }
-      logelr = -arma::dot(counts, arma::log(u));
+      // Near the weighted mean the score is of order N s^2, while rounding 1 + s costs eps in every
+      // term. Taking log1p of s computed directly keeps the relative error near eps.
+      const arma::vec s = Z * lambda;
+      logelr = 0.0;
+      for (arma::uword i = 0; i < s.n_elem; ++i) logelr -= counts[i] * std::log1p(s[i]);
       gradnorm = arma::norm((scaled.t() * p) % units, 2) * N;
     }
 
     const arma::vec original_lambda = scaled_lambda / units;
     par = NumericVector(original_lambda.begin(), original_lambda.end());
-    if (separated) {
+    if (infeasible) {
       exitcode = 5;
       par = NumericVector(d, NA_REAL);
+      gradnorm = NA_REAL;
       p.zeros();
       if (control.verbose) warning("EL1: A separating plane rules out strictly positive probabilities on the eligible support.");
     } else if (exitcode == 0 && (!original_lambda.is_finite() || !std::isfinite(logelr))) {
@@ -1707,9 +1690,17 @@ List EmpiricalFit::finish(const List& opt) {
     if (deriv && exitcode != 0) derivs = NumericVector(2, NA_REAL);
   }
 
+  if (!ordinary && exitcode == 5) {
+    par = NumericVector(d, NA_REAL);
+    gradnorm = NA_REAL;
+    if (return_weights) wts = NumericVector(n);
+    if (deriv) derivs = NumericVector(2, NA_REAL);
+    if (control.verbose) warning("EL1: A separating plane makes the extended dual unbounded below.");
+  }
+
   // The shifted and Taylor-log objectives retain their own implied-weight
   // conventions. For ordinary EL, derivatives require a certified fit.
-  if ((!ordinary && (return_weights || deriv)) || (ordinary && deriv && exitcode == 0)) {
+  if ((!ordinary && exitcode != 5 && (return_weights || deriv)) || (ordinary && deriv && exitcode == 0)) {
     if (!ordinary) u = 1.0 + Z * lambda + shift;
     NumericVector uR(u.begin(), u.end());
 
@@ -1736,30 +1727,21 @@ List EmpiricalFit::finish(const List& opt) {
       wts = NumericVector(wtsA.begin(), wtsA.end());
     }
 
-    // Directional derivatives of the profiled log-ELR
+    // Directional derivatives of the profiled log-ELR. The extended logarithm is not a
+    // Cressie--Read discrepancy, so all variants use the form in lambda alone.
     if (deriv) {
-      const double S0 = arma::dot(counts, dl1);
-      arma::vec wd2 = -(counts % dl2);
-
-      const double S1 = arma::accu(wd2);
-      arma::vec T1 = Z.t() * wd2;
-      arma::mat T2 = Z.t() * (Z.each_col() % wd2);
-
-      const double lamv = arma::dot(lambda, v);
-      arma::vec wv = S0 * v - lamv * T1;
-
-      // Solve the linear system rather than inverting T2
-      arma::vec T2wv;
-      bool ok = arma::solve(T2wv, T2, wv, arma::solve_opts::likely_sympd + arma::solve_opts::no_approx);
-      if (!ok) T2wv = arma::pinv(T2) * wv;
-
-      const double first = S0 * lamv;
-      const double second = lamv * lamv * S1 - arma::dot(wv, T2wv);
-
+      double first = 0.0, second = 0.0;
+      arma::vec direction;
+      if (targetRay(ordinary ? scaled : Z, counts / N, units, direction)) {
+        if (!to_original.is_empty()) direction = to_original.t() * direction;
+        const double S0 = arma::dot(counts, dl1);
+        const double slope = arma::dot(lambda, direction);
+        first = S0 * slope;
+        if (!raySecondDerivative(Z, -(counts % dl2), S0, slope, direction, second, true)) second = NA_REAL;
+      }
       derivs = NumericVector::create(first, second);
     }
   }
-
 
   if (exitcode != 0 || !std::isfinite(logelr)) logelr = R_NegInf;
 
@@ -1847,7 +1829,10 @@ List CRCPP(NumericMatrix z, NumericVector ct, NumericVector mu, NumericVector la
     // normalisation multiplier cannot be profiled out and is fitted with lambda.
     if (quartic) return QuarticFit(input).solve();
     if (log_lower.isNull() || log_upper.isNull()) stop("EL requires lower and upper logarithm cutoffs.");
-    return EmpiricalFit(input, shift, NumericVector(log_lower), NumericVector(log_upper), order).solve();
+    const NumericVector cutoff_lower(log_lower), cutoff_upper(log_upper);
+    if (cutoff_lower.size() != n || cutoff_upper.size() != n)
+      stop("The logarithm cutoffs must match the number of retained observations.");
+    return EmpiricalFit(input, shift, cutoff_lower, cutoff_upper, order).solve();
   }
   if (gamma == 0.0) return ExponentialFit(input).solve();
   return PowerFit(input, gamma).solve();

@@ -10,115 +10,117 @@ using namespace arma;
 NumericVector svdlmCPP(const arma::mat& x, const arma::vec& y,
                        double rel_tol = 1e-9, double abs_tol = 1e-100);
 
-List NewtonControl::minimise(const arma::vec& start, const std::function<NewtonValue(const arma::vec&)>& objective) const {
+List NewtonControl::minimise(const arma::vec& start, const NewtonObjective& objective, const NewtonStop& stop) const {
+  const double eps = std::numeric_limits<double>::epsilon();
   const int d = start.n_elem;
   arma::vec x = start;
-
-  // Initial state
-  double f; arma::vec g; arma::mat h;
-  std::tie(f, g, h) = objective(x);
+  NewtonValue current = objective(x, true);
 
   bool converged = false;
+  bool separated = false;
   int iter = 0;
   double ndec = NA_REAL;
-  double gradnorm = norm(g, 2);
+  double gradnorm = arma::norm(current.gradient, 2);
 
-  double f_prev = f;
+  double f_prev = current.value;
   arma::vec x_prev = x;
   int stall = 0;
 
-  // Main loop
+  // Guards against infinite backtracking
+  const double t_min = 1e-12;
+  const int max_backtracks = 200;
+
   while (!converged && iter < itermax) {
     ++iter;
+    const arma::vec g = current.gradient;
 
-    // Newton step  (fallback to pseudo-inverse if singular)
-    arma::vec rhs = -g;
-    NumericVector stepR = svdlmCPP(h, rhs);
-    arma::vec step(stepR.begin(), d, false);
-
-    // Guarantee descent; fall back to steepest descent if needed
+    // Newton step (pseudo-inverse if singular); steepest descent if it is not a descent direction
+    NumericVector stepR = svdlmCPP(current.hessian, -g);
+    arma::vec step(stepR.begin(), d);
     double gTp = arma::dot(g, step);
-    if (!step.is_finite() || !std::isfinite(gTp) || gTp >= 0.0) {
-      step = -g;                      // steepest descent
-      gTp  = -arma::dot(g, g);        // = -||g||^2
+    const bool newton = step.is_finite() && std::isfinite(gTp) && gTp < 0.0;
+    if (!newton) {
+      step = -g;
+      gTp = -arma::dot(g, g);
     }
-    // Newton decrement & gradient norm (safe)
-    ndec      = std::sqrt(std::max(0.0, -arma::dot(g, step)));
-    gradnorm  = norm(g, 2);
+    ndec = std::sqrt(std::max(0.0, -gTp));
+    gradnorm = arma::norm(g, 2);
 
-    // Back-tracking line search
+    // A decrease below the rounding error of the objective cannot be measured.
+    const double value_noise = 8.0 * eps * std::max({1.0, std::abs(current.value), current.value_scale});
     double t = 1.0;
-    double fnew; arma::vec gnew; arma::mat hnew;
-
-    // Guards against infinite backtracking
-    const double t_min = 1e-12;
-    const int    max_backtracks = 200;
-    int          n_back = 0;
-
-    while (true) {
-      arma::vec x_trial = x + t * step;
-      std::tie(fnew, gnew, hnew) = objective(x_trial);
-
-      bool finite_trial = std::isfinite(fnew) && gnew.is_finite() && hnew.is_finite();
-      if (finite_trial) {
-        const double armijo = f + alpha * t * gTp + backeps;
-        // Allow for rounding errors when the predicted objective improvement is below floating-point resolution.
-        const double roundoff = 8.0 * std::numeric_limits<double>::epsilon() * std::max(1.0, std::abs(f));
-        // 3 conditions:
-        // - The predicted improvement is too small to measure reliably.
-        // - The objective has not deteriorated beyond the rounding allowance.
-        // - The gradient nevertheless improves, indicating that the trial step is numerically useful.
-        const bool near_optimum = std::abs(gTp) <= roundoff && fnew <= f + roundoff && arma::norm(gnew, 2) < gradnorm;
-        if (fnew <= armijo || near_optimum) {
-          x = x_trial;  f = fnew;  g = gnew;  h = hnew;
-          if (near_optimum && fnew > armijo && verbose)
-            Rcout << "Line search: round-off-limited step " << t << " accepted.\n";
-          break;
-        }
+    bool moved = false;
+    if (newton && -gTp <= value_noise) {
+      // The predicted decrease, half the squared Newton decrement, is lost in rounding, so values
+      // cannot be compared. So small a decrement lies deep in the region of quadratic convergence,
+      // where the full step shrinks the gradient by orders of magnitude in exact arithmetic. If it
+      // fails even to halve the gradient, the gradient is rounding noise and the point is final.
+      NewtonValue trial = objective(x + step, true);
+      if (std::isfinite(trial.value) && trial.gradient.is_finite() && trial.hessian.is_finite() &&
+          trial.value <= current.value + value_noise && arma::norm(trial.gradient, 2) <= 0.5 * gradnorm) {
+        x += step;
+        current = std::move(trial);
+        moved = true;
+      } else if (verbose) {
+        Rcout << "The gradient is at its rounding level: stopping.\n";
       }
-
-      t *= beta;  // Shrink the step
-      ++n_back;
-
-      // Global bail-out even when the trial is non-finite (may happen if logTaylor does not use Taylor)
-      if (t < t_min || n_back >= max_backtracks) {
-        if (verbose) Rcout << "Line search failed (non-finite or no Armijo). Proceeding without update.\n";
-        // Plan B: take a tiny gradient step instead of Newton
-        arma::vec gd_step = -g;
-        x += t_min * gd_step / std::max(1.0, norm(gd_step, 2));
-        std::tie(f, g, h) = objective(x);
+    } else {
+      // Backtracking with the Armijo condition. Only an accepted point needs the Hessian.
+      for (int n_back = 0; n_back < max_backtracks && t >= t_min; ++n_back, t *= beta) {
+        const arma::vec x_trial = x + t * step;
+        const double f_trial = objective(x_trial, false).value;
+        if (!std::isfinite(f_trial) || f_trial > current.value + alpha * t * gTp + backeps) continue;
+        NewtonValue trial = objective(x_trial, true);
+        if (!trial.gradient.is_finite() || !trial.hessian.is_finite()) continue;
+        x = x_trial;
+        current = std::move(trial);
+        moved = true;
         break;
       }
+      if (!moved && verbose) Rcout << "Line search found no measurable decrease: stopping.\n";
+    }
+    // Either the gradient is rounding noise, or no step length gives a measurable decrease along a
+    // descent direction. No further step can improve the point, and the caller certifies it.
+    if (!moved) {
+      converged = true;
+      break;
     }
 
-    gradnorm = arma::norm(g, 2);
-    double rel_step = arma::norm(x - x_prev, 2) / std::max(1.0, arma::norm(x, 2));
-    double rel_f    = std::abs(f - f_prev) / std::max(1.0, std::abs(f));
+    gradnorm = arma::norm(current.gradient, 2);
+    const double rel_step = arma::norm(x - x_prev, 2) / std::max(1.0, arma::norm(x, 2));
+    const double rel_f = std::abs(current.value - f_prev) / std::max(1.0, std::abs(current.value));
 
-    if (verbose) Rcout << "Iter " << iter << "  f=" << f << "  |grad|=" << gradnorm
+    if (verbose) Rcout << "Iter " << iter << "  f=" << current.value << "  |grad|=" << gradnorm
                        << "  decr=" << ndec << "  shrink=" << t
                        << "  g'p=" << gTp
-                       << "  trace(H)=" << arma::trace(h)
+                       << "  trace(H)=" << arma::trace(current.hessian)
                        << "  rel_step=" << rel_step
                        << "  rel_f=" << rel_f
-                       << (gTp >= 0.0 ? "  (steepest)" : "")  // flag if fallback was used
+                       << (newton ? "" : "  (steepest)")
                        << "\n";
 
     // Stall counting
     if (rel_f < f_tol && rel_step < step_tol) ++stall; else stall = 0;
     // Remember previous state
-    f_prev = f;
+    f_prev = current.value;
     x_prev = x;
 
-    // Multiple stop criteria
-    converged = (ndec * ndec <= thresh) || (gradnorm <= grad_tol)  || (rel_step  <= step_tol) ||
-      (rel_f     <= f_tol)    || (stall     >= stallmax);
+    // Multiple stop criteria. A gradient no larger than eps times the size of its terms
+    // is indistinguishable from zero in double precision.
+    const double gradient_noise = eps * current.gradient_scale;
+    converged = (ndec * ndec <= thresh) || (gradnorm <= std::max(grad_tol, gradient_noise)) ||
+      (rel_step <= step_tol) || (rel_f <= f_tol) || (stall >= stallmax);
 
+    // A certified infeasibility ends the search: no further step can satisfy the constraints.
+    if (!converged && stop && stop(x)) {
+      separated = true;
+      break;
+    }
   }
 
   return List::create(
     _["par"]       = NumericVector(x.begin(), x.end()),
-    _["value"]     = f, _["counts"]    = iter, _["convergence"] = converged ? 0 : 1,
+    _["value"]     = current.value, _["counts"]    = iter, _["convergence"] = separated ? 5 : (converged ? 0 : 1),
     _["ndec"]      = ndec, _["gradnorm"]  = gradnorm
   );
 }
@@ -130,11 +132,17 @@ List dampedNewtonCPP(Function fn, NumericVector par,
                   double grad_tol = 1e-12, double step_tol = 1e-12,
                   double f_tol = 1e-14, int stallmax = 5) {
   const NewtonControl control{thresh, itermax, verbose, alpha, beta, backeps, grad_tol, step_tol, f_tol, stallmax};
-  return control.minimise(arma::vec(par.begin(), par.size(), false), [&](const arma::vec& x) {
-    // Only the public R interface needs to unpack an R objective.
+  // An R objective returns its Hessian with every value. Keep the last evaluation, so
+  // the engine's request for the Hessian at an accepted trial does not call R again.
+  arma::vec last_x;
+  NewtonValue last{};
+  return control.minimise(arma::vec(par.begin(), par.size(), false), [&](const arma::vec& x, bool) {
+    if (last_x.n_elem == x.n_elem && arma::all(last_x == x)) return last;
     List result = fn(NumericVector(x.begin(), x.end()));
     NumericVector g = result["gradient"];
     NumericMatrix H = result["Hessian"];
-    return NewtonValue{as<double>(result["fn"]), arma::vec(g.begin(), g.size()), arma::mat(H.begin(), H.nrow(), H.ncol())};
+    last_x = x;
+    last = NewtonValue{as<double>(result["fn"]), arma::vec(g.begin(), g.size()), arma::mat(H.begin(), H.nrow(), H.ncol())};
+    return last;
   });
 }
