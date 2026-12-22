@@ -1,4 +1,4 @@
-#include <RcppArmadillo.h>
+#include "momentChecksDeclarations.cpp"
 #include <limits>
 #include <algorithm>
 #include <cmath>
@@ -10,33 +10,13 @@ using namespace arma;
 NumericVector svdlmCPP(const arma::mat& x, const arma::vec& y,
                        double rel_tol = 1e-9, double abs_tol = 1e-100);
 
-inline bool finite_all(const arma::vec& v) { return v.is_finite(); }
-inline bool finite_all(const arma::mat& M) { return M.is_finite(); }
-
-// [[Rcpp::export]]
-List dampedNewtonCPP(Function fn, NumericVector par,
-                  double thresh = 1e-16, int itermax = 100, bool verbose = false,
-                  double alpha = 0.3, double beta = 0.8, double backeps = 0.0,
-                  double grad_tol = 1e-12, double step_tol = 1e-12,
-                  double f_tol = 1e-14, int stallmax = 5) {
-  const int d = par.size();
-  arma::vec x(par.begin(), d);
-
-  // Adapter that evaluates fn and returns (f, g, H)
-  auto eval_fn = [&](const arma::vec& xx) {
-    NumericVector xR(xx.begin(), xx.end());      // armadillo -> Rcpp
-    List L = fn(xR);                             // call user function
-    double f = as<double>(L["fn"]);
-    NumericVector gR = L["gradient"];
-    arma::vec g(gR.begin(), gR.size(), true);
-    NumericMatrix Hnm = L["Hessian"];
-    arma::mat H(Hnm.begin(), Hnm.nrow(), Hnm.ncol(), true);
-    return std::tuple<double, arma::vec, arma::mat>(f, g, H);
-  };
+List NewtonControl::minimise(const arma::vec& start, const std::function<NewtonValue(const arma::vec&)>& objective) const {
+  const int d = start.n_elem;
+  arma::vec x = start;
 
   // Initial state
   double f; arma::vec g; arma::mat h;
-  std::tie(f, g, h) = eval_fn(x);
+  std::tie(f, g, h) = objective(x);
 
   bool converged = false;
   int iter = 0;
@@ -77,7 +57,7 @@ List dampedNewtonCPP(Function fn, NumericVector par,
 
     while (true) {
       arma::vec x_trial = x + t * step;
-      std::tie(fnew, gnew, hnew) = eval_fn(x_trial);
+      std::tie(fnew, gnew, hnew) = objective(x_trial);
 
       bool finite_trial = std::isfinite(fnew) && gnew.is_finite() && hnew.is_finite();
       if (finite_trial) {
@@ -106,7 +86,7 @@ List dampedNewtonCPP(Function fn, NumericVector par,
         // Plan B: take a tiny gradient step instead of Newton
         arma::vec gd_step = -g;
         x += t_min * gd_step / std::max(1.0, norm(gd_step, 2));
-        std::tie(f, g, h) = eval_fn(x);
+        std::tie(f, g, h) = objective(x);
         break;
       }
     }
@@ -141,4 +121,20 @@ List dampedNewtonCPP(Function fn, NumericVector par,
     _["value"]     = f, _["counts"]    = iter, _["convergence"] = converged ? 0 : 1,
     _["ndec"]      = ndec, _["gradnorm"]  = gradnorm
   );
+}
+
+// [[Rcpp::export]]
+List dampedNewtonCPP(Function fn, NumericVector par,
+                  double thresh = 1e-16, int itermax = 100, bool verbose = false,
+                  double alpha = 0.3, double beta = 0.8, double backeps = 0.0,
+                  double grad_tol = 1e-12, double step_tol = 1e-12,
+                  double f_tol = 1e-14, int stallmax = 5) {
+  const NewtonControl control{thresh, itermax, verbose, alpha, beta, backeps, grad_tol, step_tol, f_tol, stallmax};
+  return control.minimise(arma::vec(par.begin(), par.size(), false), [&](const arma::vec& x) {
+    // Only the public R interface needs to unpack an R objective.
+    List result = fn(NumericVector(x.begin(), x.end()));
+    NumericVector g = result["gradient"];
+    NumericMatrix H = result["Hessian"];
+    return NewtonValue{as<double>(result["fn"]), arma::vec(g.begin(), g.size()), arma::mat(H.begin(), H.nrow(), H.ncol())};
+  });
 }

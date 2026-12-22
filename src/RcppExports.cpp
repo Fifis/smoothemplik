@@ -11,189 +11,31 @@ Rcpp::Rostream<true>&  Rcpp::Rcout = Rcpp::Rcpp_cout_get();
 Rcpp::Rostream<false>& Rcpp::Rcerr = Rcpp::Rcpp_cerr_get();
 #endif
 
-// CRCPP
-List CRCPP(NumericMatrix z, NumericVector ct, NumericVector mu, double gamma, NumericVector lambda_init, bool return_weights, bool deriv, double thresh, int itermax, bool verbose, double alpha, double beta, double backeps, double grad_tol, double step_tol, double f_tol, int stallmax);
-RcppExport SEXP _smoothemplik_CRCPP(SEXP zSEXP, SEXP ctSEXP, SEXP muSEXP, SEXP gammaSEXP, SEXP lambda_initSEXP, SEXP return_weightsSEXP, SEXP derivSEXP, SEXP threshSEXP, SEXP itermaxSEXP, SEXP verboseSEXP, SEXP alphaSEXP, SEXP betaSEXP, SEXP backepsSEXP, SEXP grad_tolSEXP, SEXP step_tolSEXP, SEXP f_tolSEXP, SEXP stallmaxSEXP) {
+// GELCPP
+List GELCPP(NumericMatrix z, NumericVector ct, NumericVector mu, NumericVector lambda_init, bool return_weights, double gamma, List newton_control, bool deriv, bool quartic, bool scalar, Nullable<NumericVector> vt, Nullable<NumericVector> ratio_lower, Nullable<NumericVector> ratio_upper, double shift, int order, Nullable<NumericVector> log_lower, Nullable<NumericVector> log_upper, double total_count);
+RcppExport SEXP _smoothemplik_GELCPP(SEXP zSEXP, SEXP ctSEXP, SEXP muSEXP, SEXP lambda_initSEXP, SEXP return_weightsSEXP, SEXP gammaSEXP, SEXP newton_controlSEXP, SEXP derivSEXP, SEXP quarticSEXP, SEXP scalarSEXP, SEXP vtSEXP, SEXP ratio_lowerSEXP, SEXP ratio_upperSEXP, SEXP shiftSEXP, SEXP orderSEXP, SEXP log_lowerSEXP, SEXP log_upperSEXP, SEXP total_countSEXP) {
 BEGIN_RCPP
     Rcpp::RObject rcpp_result_gen;
     Rcpp::RNGScope rcpp_rngScope_gen;
     Rcpp::traits::input_parameter< NumericMatrix >::type z(zSEXP);
     Rcpp::traits::input_parameter< NumericVector >::type ct(ctSEXP);
     Rcpp::traits::input_parameter< NumericVector >::type mu(muSEXP);
-    Rcpp::traits::input_parameter< double >::type gamma(gammaSEXP);
     Rcpp::traits::input_parameter< NumericVector >::type lambda_init(lambda_initSEXP);
     Rcpp::traits::input_parameter< bool >::type return_weights(return_weightsSEXP);
+    Rcpp::traits::input_parameter< double >::type gamma(gammaSEXP);
+    Rcpp::traits::input_parameter< List >::type newton_control(newton_controlSEXP);
     Rcpp::traits::input_parameter< bool >::type deriv(derivSEXP);
-    Rcpp::traits::input_parameter< double >::type thresh(threshSEXP);
-    Rcpp::traits::input_parameter< int >::type itermax(itermaxSEXP);
-    Rcpp::traits::input_parameter< bool >::type verbose(verboseSEXP);
-    Rcpp::traits::input_parameter< double >::type alpha(alphaSEXP);
-    Rcpp::traits::input_parameter< double >::type beta(betaSEXP);
-    Rcpp::traits::input_parameter< double >::type backeps(backepsSEXP);
-    Rcpp::traits::input_parameter< double >::type grad_tol(grad_tolSEXP);
-    Rcpp::traits::input_parameter< double >::type step_tol(step_tolSEXP);
-    Rcpp::traits::input_parameter< double >::type f_tol(f_tolSEXP);
-    Rcpp::traits::input_parameter< int >::type stallmax(stallmaxSEXP);
-    rcpp_result_gen = Rcpp::wrap(CRCPP(z, ct, mu, gamma, lambda_init, return_weights, deriv, thresh, itermax, verbose, alpha, beta, backeps, grad_tol, step_tol, f_tol, stallmax));
-    return rcpp_result_gen;
-END_RCPP
-}
-// boundedGELCPP
-SEXP boundedGELCPP(NumericMatrix z, NumericVector ct, NumericVector mu, NumericVector lambda_init, bool return_weights, Nullable<NumericVector> ratio_lower, Nullable<NumericVector> ratio_upper, double gamma, bool quartic, bool scalar, bool ordinary, Nullable<NumericVector> vt, bool deriv, double thresh, int itermax, bool verbose, double alpha, double beta, double backeps, double grad_tol, double step_tol, double f_tol, int stallmax);
-RcppExport SEXP _smoothemplik_boundedGELCPP(SEXP zSEXP, SEXP ctSEXP, SEXP muSEXP, SEXP lambda_initSEXP, SEXP return_weightsSEXP, SEXP ratio_lowerSEXP, SEXP ratio_upperSEXP, SEXP gammaSEXP, SEXP quarticSEXP, SEXP scalarSEXP, SEXP ordinarySEXP, SEXP vtSEXP, SEXP derivSEXP, SEXP threshSEXP, SEXP itermaxSEXP, SEXP verboseSEXP, SEXP alphaSEXP, SEXP betaSEXP, SEXP backepsSEXP, SEXP grad_tolSEXP, SEXP step_tolSEXP, SEXP f_tolSEXP, SEXP stallmaxSEXP) {
-BEGIN_RCPP
-    Rcpp::RObject rcpp_result_gen;
-    Rcpp::RNGScope rcpp_rngScope_gen;
-    Rcpp::traits::input_parameter< NumericMatrix >::type z(zSEXP);
-    Rcpp::traits::input_parameter< NumericVector >::type ct(ctSEXP);
-    Rcpp::traits::input_parameter< NumericVector >::type mu(muSEXP);
-    Rcpp::traits::input_parameter< NumericVector >::type lambda_init(lambda_initSEXP);
-    Rcpp::traits::input_parameter< bool >::type return_weights(return_weightsSEXP);
-    Rcpp::traits::input_parameter< Nullable<NumericVector> >::type ratio_lower(ratio_lowerSEXP);
-    Rcpp::traits::input_parameter< Nullable<NumericVector> >::type ratio_upper(ratio_upperSEXP);
-    Rcpp::traits::input_parameter< double >::type gamma(gammaSEXP);
     Rcpp::traits::input_parameter< bool >::type quartic(quarticSEXP);
     Rcpp::traits::input_parameter< bool >::type scalar(scalarSEXP);
-    Rcpp::traits::input_parameter< bool >::type ordinary(ordinarySEXP);
     Rcpp::traits::input_parameter< Nullable<NumericVector> >::type vt(vtSEXP);
-    Rcpp::traits::input_parameter< bool >::type deriv(derivSEXP);
-    Rcpp::traits::input_parameter< double >::type thresh(threshSEXP);
-    Rcpp::traits::input_parameter< int >::type itermax(itermaxSEXP);
-    Rcpp::traits::input_parameter< bool >::type verbose(verboseSEXP);
-    Rcpp::traits::input_parameter< double >::type alpha(alphaSEXP);
-    Rcpp::traits::input_parameter< double >::type beta(betaSEXP);
-    Rcpp::traits::input_parameter< double >::type backeps(backepsSEXP);
-    Rcpp::traits::input_parameter< double >::type grad_tol(grad_tolSEXP);
-    Rcpp::traits::input_parameter< double >::type step_tol(step_tolSEXP);
-    Rcpp::traits::input_parameter< double >::type f_tol(f_tolSEXP);
-    Rcpp::traits::input_parameter< int >::type stallmax(stallmaxSEXP);
-    rcpp_result_gen = Rcpp::wrap(boundedGELCPP(z, ct, mu, lambda_init, return_weights, ratio_lower, ratio_upper, gamma, quartic, scalar, ordinary, vt, deriv, thresh, itermax, verbose, alpha, beta, backeps, grad_tol, step_tol, f_tol, stallmax));
-    return rcpp_result_gen;
-END_RCPP
-}
-// ELCPP
-List ELCPP(NumericMatrix z, NumericVector ct, NumericVector mu, double shift, NumericVector lambda_init, bool return_weights, NumericVector lower, NumericVector upper, int order, bool deriv, double thresh, int itermax, bool verbose, double alpha, double beta, double backeps, double grad_tol, double step_tol, double f_tol, int stallmax, Nullable<NumericVector> ratio_lower, Nullable<NumericVector> ratio_upper);
-RcppExport SEXP _smoothemplik_ELCPP(SEXP zSEXP, SEXP ctSEXP, SEXP muSEXP, SEXP shiftSEXP, SEXP lambda_initSEXP, SEXP return_weightsSEXP, SEXP lowerSEXP, SEXP upperSEXP, SEXP orderSEXP, SEXP derivSEXP, SEXP threshSEXP, SEXP itermaxSEXP, SEXP verboseSEXP, SEXP alphaSEXP, SEXP betaSEXP, SEXP backepsSEXP, SEXP grad_tolSEXP, SEXP step_tolSEXP, SEXP f_tolSEXP, SEXP stallmaxSEXP, SEXP ratio_lowerSEXP, SEXP ratio_upperSEXP) {
-BEGIN_RCPP
-    Rcpp::RObject rcpp_result_gen;
-    Rcpp::RNGScope rcpp_rngScope_gen;
-    Rcpp::traits::input_parameter< NumericMatrix >::type z(zSEXP);
-    Rcpp::traits::input_parameter< NumericVector >::type ct(ctSEXP);
-    Rcpp::traits::input_parameter< NumericVector >::type mu(muSEXP);
-    Rcpp::traits::input_parameter< double >::type shift(shiftSEXP);
-    Rcpp::traits::input_parameter< NumericVector >::type lambda_init(lambda_initSEXP);
-    Rcpp::traits::input_parameter< bool >::type return_weights(return_weightsSEXP);
-    Rcpp::traits::input_parameter< NumericVector >::type lower(lowerSEXP);
-    Rcpp::traits::input_parameter< NumericVector >::type upper(upperSEXP);
-    Rcpp::traits::input_parameter< int >::type order(orderSEXP);
-    Rcpp::traits::input_parameter< bool >::type deriv(derivSEXP);
-    Rcpp::traits::input_parameter< double >::type thresh(threshSEXP);
-    Rcpp::traits::input_parameter< int >::type itermax(itermaxSEXP);
-    Rcpp::traits::input_parameter< bool >::type verbose(verboseSEXP);
-    Rcpp::traits::input_parameter< double >::type alpha(alphaSEXP);
-    Rcpp::traits::input_parameter< double >::type beta(betaSEXP);
-    Rcpp::traits::input_parameter< double >::type backeps(backepsSEXP);
-    Rcpp::traits::input_parameter< double >::type grad_tol(grad_tolSEXP);
-    Rcpp::traits::input_parameter< double >::type step_tol(step_tolSEXP);
-    Rcpp::traits::input_parameter< double >::type f_tol(f_tolSEXP);
-    Rcpp::traits::input_parameter< int >::type stallmax(stallmaxSEXP);
     Rcpp::traits::input_parameter< Nullable<NumericVector> >::type ratio_lower(ratio_lowerSEXP);
     Rcpp::traits::input_parameter< Nullable<NumericVector> >::type ratio_upper(ratio_upperSEXP);
-    rcpp_result_gen = Rcpp::wrap(ELCPP(z, ct, mu, shift, lambda_init, return_weights, lower, upper, order, deriv, thresh, itermax, verbose, alpha, beta, backeps, grad_tol, step_tol, f_tol, stallmax, ratio_lower, ratio_upper));
-    return rcpp_result_gen;
-END_RCPP
-}
-// ETCPP
-List ETCPP(NumericMatrix z, NumericVector ct, NumericVector mu, NumericVector lambda_init, bool return_weights, bool deriv, double thresh, int itermax, bool verbose, double alpha, double beta, double backeps, double grad_tol, double step_tol, double f_tol, int stallmax);
-RcppExport SEXP _smoothemplik_ETCPP(SEXP zSEXP, SEXP ctSEXP, SEXP muSEXP, SEXP lambda_initSEXP, SEXP return_weightsSEXP, SEXP derivSEXP, SEXP threshSEXP, SEXP itermaxSEXP, SEXP verboseSEXP, SEXP alphaSEXP, SEXP betaSEXP, SEXP backepsSEXP, SEXP grad_tolSEXP, SEXP step_tolSEXP, SEXP f_tolSEXP, SEXP stallmaxSEXP) {
-BEGIN_RCPP
-    Rcpp::RObject rcpp_result_gen;
-    Rcpp::RNGScope rcpp_rngScope_gen;
-    Rcpp::traits::input_parameter< NumericMatrix >::type z(zSEXP);
-    Rcpp::traits::input_parameter< NumericVector >::type ct(ctSEXP);
-    Rcpp::traits::input_parameter< NumericVector >::type mu(muSEXP);
-    Rcpp::traits::input_parameter< NumericVector >::type lambda_init(lambda_initSEXP);
-    Rcpp::traits::input_parameter< bool >::type return_weights(return_weightsSEXP);
-    Rcpp::traits::input_parameter< bool >::type deriv(derivSEXP);
-    Rcpp::traits::input_parameter< double >::type thresh(threshSEXP);
-    Rcpp::traits::input_parameter< int >::type itermax(itermaxSEXP);
-    Rcpp::traits::input_parameter< bool >::type verbose(verboseSEXP);
-    Rcpp::traits::input_parameter< double >::type alpha(alphaSEXP);
-    Rcpp::traits::input_parameter< double >::type beta(betaSEXP);
-    Rcpp::traits::input_parameter< double >::type backeps(backepsSEXP);
-    Rcpp::traits::input_parameter< double >::type grad_tol(grad_tolSEXP);
-    Rcpp::traits::input_parameter< double >::type step_tol(step_tolSEXP);
-    Rcpp::traits::input_parameter< double >::type f_tol(f_tolSEXP);
-    Rcpp::traits::input_parameter< int >::type stallmax(stallmaxSEXP);
-    rcpp_result_gen = Rcpp::wrap(ETCPP(z, ct, mu, lambda_init, return_weights, deriv, thresh, itermax, verbose, alpha, beta, backeps, grad_tol, step_tol, f_tol, stallmax));
-    return rcpp_result_gen;
-END_RCPP
-}
-// EuLCPP
-List EuLCPP(const arma::mat& z, const arma::vec& mu, const arma::vec& ct, const arma::vec& vt, const bool return_weights, const bool verbose);
-RcppExport SEXP _smoothemplik_EuLCPP(SEXP zSEXP, SEXP muSEXP, SEXP ctSEXP, SEXP vtSEXP, SEXP return_weightsSEXP, SEXP verboseSEXP) {
-BEGIN_RCPP
-    Rcpp::RObject rcpp_result_gen;
-    Rcpp::RNGScope rcpp_rngScope_gen;
-    Rcpp::traits::input_parameter< const arma::mat& >::type z(zSEXP);
-    Rcpp::traits::input_parameter< const arma::vec& >::type mu(muSEXP);
-    Rcpp::traits::input_parameter< const arma::vec& >::type ct(ctSEXP);
-    Rcpp::traits::input_parameter< const arma::vec& >::type vt(vtSEXP);
-    Rcpp::traits::input_parameter< const bool >::type return_weights(return_weightsSEXP);
-    Rcpp::traits::input_parameter< const bool >::type verbose(verboseSEXP);
-    rcpp_result_gen = Rcpp::wrap(EuLCPP(z, mu, ct, vt, return_weights, verbose));
-    return rcpp_result_gen;
-END_RCPP
-}
-// HDCPP
-List HDCPP(NumericMatrix z, NumericVector ct, NumericVector mu, NumericVector lambda_init, bool return_weights, bool deriv, double thresh, int itermax, bool verbose, double alpha, double beta, double backeps, double grad_tol, double step_tol, double f_tol, int stallmax);
-RcppExport SEXP _smoothemplik_HDCPP(SEXP zSEXP, SEXP ctSEXP, SEXP muSEXP, SEXP lambda_initSEXP, SEXP return_weightsSEXP, SEXP derivSEXP, SEXP threshSEXP, SEXP itermaxSEXP, SEXP verboseSEXP, SEXP alphaSEXP, SEXP betaSEXP, SEXP backepsSEXP, SEXP grad_tolSEXP, SEXP step_tolSEXP, SEXP f_tolSEXP, SEXP stallmaxSEXP) {
-BEGIN_RCPP
-    Rcpp::RObject rcpp_result_gen;
-    Rcpp::RNGScope rcpp_rngScope_gen;
-    Rcpp::traits::input_parameter< NumericMatrix >::type z(zSEXP);
-    Rcpp::traits::input_parameter< NumericVector >::type ct(ctSEXP);
-    Rcpp::traits::input_parameter< NumericVector >::type mu(muSEXP);
-    Rcpp::traits::input_parameter< NumericVector >::type lambda_init(lambda_initSEXP);
-    Rcpp::traits::input_parameter< bool >::type return_weights(return_weightsSEXP);
-    Rcpp::traits::input_parameter< bool >::type deriv(derivSEXP);
-    Rcpp::traits::input_parameter< double >::type thresh(threshSEXP);
-    Rcpp::traits::input_parameter< int >::type itermax(itermaxSEXP);
-    Rcpp::traits::input_parameter< bool >::type verbose(verboseSEXP);
-    Rcpp::traits::input_parameter< double >::type alpha(alphaSEXP);
-    Rcpp::traits::input_parameter< double >::type beta(betaSEXP);
-    Rcpp::traits::input_parameter< double >::type backeps(backepsSEXP);
-    Rcpp::traits::input_parameter< double >::type grad_tol(grad_tolSEXP);
-    Rcpp::traits::input_parameter< double >::type step_tol(step_tolSEXP);
-    Rcpp::traits::input_parameter< double >::type f_tol(f_tolSEXP);
-    Rcpp::traits::input_parameter< int >::type stallmax(stallmaxSEXP);
-    rcpp_result_gen = Rcpp::wrap(HDCPP(z, ct, mu, lambda_init, return_weights, deriv, thresh, itermax, verbose, alpha, beta, backeps, grad_tol, step_tol, f_tol, stallmax));
-    return rcpp_result_gen;
-END_RCPP
-}
-// QELCPP
-List QELCPP(NumericMatrix z, NumericVector ct, NumericVector mu, NumericVector lambda_init, bool return_weights, bool deriv, double thresh, int itermax, bool verbose, double alpha, double beta, double backeps, double grad_tol, double step_tol, double f_tol, int stallmax);
-RcppExport SEXP _smoothemplik_QELCPP(SEXP zSEXP, SEXP ctSEXP, SEXP muSEXP, SEXP lambda_initSEXP, SEXP return_weightsSEXP, SEXP derivSEXP, SEXP threshSEXP, SEXP itermaxSEXP, SEXP verboseSEXP, SEXP alphaSEXP, SEXP betaSEXP, SEXP backepsSEXP, SEXP grad_tolSEXP, SEXP step_tolSEXP, SEXP f_tolSEXP, SEXP stallmaxSEXP) {
-BEGIN_RCPP
-    Rcpp::RObject rcpp_result_gen;
-    Rcpp::RNGScope rcpp_rngScope_gen;
-    Rcpp::traits::input_parameter< NumericMatrix >::type z(zSEXP);
-    Rcpp::traits::input_parameter< NumericVector >::type ct(ctSEXP);
-    Rcpp::traits::input_parameter< NumericVector >::type mu(muSEXP);
-    Rcpp::traits::input_parameter< NumericVector >::type lambda_init(lambda_initSEXP);
-    Rcpp::traits::input_parameter< bool >::type return_weights(return_weightsSEXP);
-    Rcpp::traits::input_parameter< bool >::type deriv(derivSEXP);
-    Rcpp::traits::input_parameter< double >::type thresh(threshSEXP);
-    Rcpp::traits::input_parameter< int >::type itermax(itermaxSEXP);
-    Rcpp::traits::input_parameter< bool >::type verbose(verboseSEXP);
-    Rcpp::traits::input_parameter< double >::type alpha(alphaSEXP);
-    Rcpp::traits::input_parameter< double >::type beta(betaSEXP);
-    Rcpp::traits::input_parameter< double >::type backeps(backepsSEXP);
-    Rcpp::traits::input_parameter< double >::type grad_tol(grad_tolSEXP);
-    Rcpp::traits::input_parameter< double >::type step_tol(step_tolSEXP);
-    Rcpp::traits::input_parameter< double >::type f_tol(f_tolSEXP);
-    Rcpp::traits::input_parameter< int >::type stallmax(stallmaxSEXP);
-    rcpp_result_gen = Rcpp::wrap(QELCPP(z, ct, mu, lambda_init, return_weights, deriv, thresh, itermax, verbose, alpha, beta, backeps, grad_tol, step_tol, f_tol, stallmax));
+    Rcpp::traits::input_parameter< double >::type shift(shiftSEXP);
+    Rcpp::traits::input_parameter< int >::type order(orderSEXP);
+    Rcpp::traits::input_parameter< Nullable<NumericVector> >::type log_lower(log_lowerSEXP);
+    Rcpp::traits::input_parameter< Nullable<NumericVector> >::type log_upper(log_upperSEXP);
+    Rcpp::traits::input_parameter< double >::type total_count(total_countSEXP);
+    rcpp_result_gen = Rcpp::wrap(GELCPP(z, ct, mu, lambda_init, return_weights, gamma, newton_control, deriv, quartic, scalar, vt, ratio_lower, ratio_upper, shift, order, log_lower, log_upper, total_count));
     return rcpp_result_gen;
 END_RCPP
 }
@@ -455,13 +297,7 @@ END_RCPP
 }
 
 static const R_CallMethodDef CallEntries[] = {
-    {"_smoothemplik_CRCPP", (DL_FUNC) &_smoothemplik_CRCPP, 17},
-    {"_smoothemplik_boundedGELCPP", (DL_FUNC) &_smoothemplik_boundedGELCPP, 23},
-    {"_smoothemplik_ELCPP", (DL_FUNC) &_smoothemplik_ELCPP, 22},
-    {"_smoothemplik_ETCPP", (DL_FUNC) &_smoothemplik_ETCPP, 16},
-    {"_smoothemplik_EuLCPP", (DL_FUNC) &_smoothemplik_EuLCPP, 6},
-    {"_smoothemplik_HDCPP", (DL_FUNC) &_smoothemplik_HDCPP, 16},
-    {"_smoothemplik_QELCPP", (DL_FUNC) &_smoothemplik_QELCPP, 16},
+    {"_smoothemplik_GELCPP", (DL_FUNC) &_smoothemplik_GELCPP, 18},
     {"_smoothemplik_brentMinCPP", (DL_FUNC) &_smoothemplik_brentMinCPP, 7},
     {"_smoothemplik_brentZeroCPP", (DL_FUNC) &_smoothemplik_brentZeroCPP, 10},
     {"_smoothemplik_dampedNewtonCPP", (DL_FUNC) &_smoothemplik_dampedNewtonCPP, 12},

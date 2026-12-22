@@ -9,21 +9,10 @@ using namespace arma;
 // ct and vt have already been processed and normalised in R.
 // All variance weights must be strictly positive.
 
-// [[Rcpp::export]]
-List EuLCPP(const arma::mat& z, const arma::vec& mu,
-            const arma::vec& ct, const arma::vec& vt,
-            const bool return_weights = false,
-            const bool verbose = false) {
-  const arma::uword n = z.n_rows;
-  const arma::uword k = z.n_cols;
-
-  // Defensive dimension checks
-  if (n == 0 || k == 0)
-    stop("EuLCPP: z must not be empty.");
-  if (mu.n_elem != k)
-    stop("EuLCPP: The length of mu must match the number of columns in z.");
-  if (ct.n_elem != n || vt.n_elem != n)
-    stop("EuLCPP: The lengths of ct and vt must match the number of rows in z.");
+List fitEuclidean(const arma::mat& z, const arma::vec& mu, const arma::vec& ct, const arma::vec& vt,
+                  bool return_weights, bool verbose) {
+  const arma::uword n = z.n_rows, k = z.n_cols;
+  if (vt.n_elem != n) stop("The length of vt must match the number of rows in z.");
 
   // Default output in case of failure
   double logelr = R_NegInf;

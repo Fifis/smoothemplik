@@ -1,14 +1,9 @@
-#include <RcppArmadillo.h>
+#include "momentChecksDeclarations.cpp"
 #include <algorithm>
 #include <cmath>
 #include <limits>
 using namespace Rcpp;
 using namespace arma;
-
-// Forward declaration from dampedNewton.cpp
-List dampedNewtonCPP(Function fn, NumericVector par, double thresh, int itermax,
-                     bool verbose, double alpha, double beta, double backeps,
-                     double grad_tol, double step_tol, double f_tol, int stallmax);
 
 // Quartic empirical likelihood (Corcoran, 1998; Owen, 2013, Section 5).
 // -log(x) in the primal EL problem is replaced by its fourth-order Taylor polynomial about 1:
@@ -57,62 +52,31 @@ static bool QELeval(const arma::vec& theta, const arma::mat& G, const arma::vec&
   return std::isfinite(fn) && x.is_finite() && w2.is_finite();
 }
 
-// Shared storage of file-wide static variables because the optimiser still expects
-// a function of one argument (parameter vector)
-static arma::mat g_G;    // n x (d+1): [1, (z - wm) / sc]
-static arma::vec g_ct;   // n counts
-static arma::vec g_lin;  // d+1: N * (1, (mu - wm) / sc)
 
-// Wrapper for the optimiser
-static SEXP wQELtheta(SEXP thetaSEXP) {
-  NumericVector thR(thetaSEXP);
-  arma::vec theta(thR.begin(), thR.size(), false);
+namespace {
+struct QuarticFit final : GELProblem {
+  explicit QuarticFit(const GELInput& input);
+  NewtonValue evaluate(const arma::vec& theta) const override;
+  List finish(const List& opt) override;
+  arma::mat G;
+  arma::vec lin, v;
+  arma::rowvec wm, sc;
+};
+
+NewtonValue QuarticFit::evaluate(const arma::vec& theta) const {
   double fn;
   arma::vec x, w2;
-  const int k = g_G.n_cols;
-  if (!QELeval(theta, g_G, g_ct, g_lin, fn, x, w2)) {
-    return List::create(_["fn"] = R_PosInf, _["gradient"] = NumericVector(k, NA_REAL),
-                        _["Hessian"] = NumericMatrix(k, k));
+  const int k = G.n_cols;
+  if (!QELeval(theta, G, counts, lin, fn, x, w2)) {
+    return {R_PosInf, arma::vec(k, arma::fill::value(NA_REAL)), arma::mat(k, k, arma::fill::zeros)};
   }
-  arma::vec g = g_lin - g_G.t() * (g_ct % x);                 // gradient
-  arma::mat h = g_G.t() * (g_G.each_col() % (g_ct % w2));     // Hessian
+  arma::vec g = lin - G.t() * (counts % x);                 // gradient
+  arma::mat h = G.t() * (G.each_col() % (counts % w2));     // Hessian
 
-  NumericVector gR(g.begin(), g.end());
-  NumericMatrix hR(h.n_rows, h.n_cols);
-  std::copy(h.begin(), h.end(), hR.begin());
-  return List::create(_["fn"] = fn, _["gradient"] = gR, _["Hessian"] = hR);
+  return {fn, std::move(g), std::move(h)};
 }
 
-// [[Rcpp::export]]
-List QELCPP(NumericMatrix z, NumericVector ct, NumericVector mu,
-            NumericVector lambda_init, bool return_weights, bool deriv = false,
-            double thresh = 1e-16, int itermax = 100, bool verbose = false,
-            double alpha = 0.3, double beta = 0.8, double backeps = 0.0,
-            double grad_tol = 1e-12, double step_tol = 1e-12,
-            double f_tol = 1e-14, int stallmax = 5) {
-  const int n = z.nrow();
-  const int d = z.ncol();
-
-  // Defensive dimension checks before accessing R memory
-  if (n == 0 || d == 0) stop("QELCPP: z must not be empty.");
-  if (ct.size() != n) stop("QELCPP: The length of ct must match the number of rows in z.");
-  if (mu.size() != d) stop("QELCPP: The length of mu must match the number of columns in z.");
-  if (lambda_init.size() != d) stop("QELCPP: The length of lambda_init must match the number of columns in z.");
-  if (itermax < 1 || !std::isfinite(grad_tol) || grad_tol < 0.0)
-    stop("QELCPP: Invalid iteration limit or gradient tolerance.");
-
-  // Observation weights: already processed in R
-  g_ct = arma::vec(ct.begin(), n, /*copy_aux_mem =*/ true);
-  const double N = arma::accu(g_ct);
-  if (!g_ct.is_finite() || arma::any(g_ct <= 0.0))
-    stop("QELCPP: Only finite, strictly positive weights are expected.");
-  if (!std::isfinite(N) || N <= 0.0)
-    stop("QELCPP: Total weight must be finite and positive.");
-
-  // Centre by the hypothesised mean (for the moment residuals and the output)
-  arma::mat Z(z.begin(), n, d, /*copy_aux_mem =*/ true);
-  arma::rowvec muA(mu.begin(), d, /*copy_aux_mem =*/ false);
-  Z.each_row() -= muA;
+QuarticFit::QuarticFit(const GELInput& input) : GELProblem(input), v(d, arma::fill::zeros) {
   if (!Z.is_finite()) stop("QELCPP: Non-finite centred observations.");
 
   // Unlike EL, the dual is defined for every hypothesised mean, including distant ones, where the
@@ -121,15 +85,14 @@ List QELCPP(NumericMatrix z, NumericVector ct, NumericVector mu,
   //   u_i = 1 + eta + lambda'(z_i - mu) = 1 + etat + lambdat'(z_i - wm)/sc,
   //   etat = eta + lambda'(wm - mu),  lambdat = lambda % sc.
   // Newton steps are affine-invariant, so this changes only the rounding.
-  arma::rowvec wm = (g_ct.t() * Z) / N;                     // wm - mu
+  wm = (counts.t() * Z) / N;                     // wm - mu
   arma::mat Zc = Z.each_row() - wm;                         // z - wm
-  arma::rowvec sc = arma::max(arma::abs(Zc), 0);
+  sc = arma::max(arma::abs(Zc), 0);
   sc.transform([](double s) { return s > 0.0 ? s : 1.0; });
-  g_G = arma::join_horiz(arma::ones<arma::vec>(n), Zc.each_row() / sc);
-  g_lin = N * arma::join_vert(arma::vec{1.0}, -(wm / sc).t());
+  G = arma::join_horiz(arma::ones<arma::vec>(n), Zc.each_row() / sc);
+  lin = N * arma::join_vert(arma::vec{1.0}, -(wm / sc).t());
 
   // Direction of the ray: v = (mu - wm) / ||mu - wm||
-  arma::vec v(d, arma::fill::zeros);
   if (deriv) {
     v = -wm.t();
     const double nn = arma::norm(v, 2);
@@ -137,36 +100,32 @@ List QELCPP(NumericMatrix z, NumericVector ct, NumericVector mu,
   }
 
   // Decide the starting multipliers: eta = 0 and the supplied lambda, or zero if it is worse
-  arma::vec lam(lambda_init.begin(), d, /*copy_aux_mem =*/ true);
+  const arma::vec lam = start;
   if (!lam.is_finite()) stop("QELCPP: Non-finite lambda_init.");
-  arma::vec theta(d + 1, arma::fill::zeros);
+  start.zeros(d + 1);
+  arma::vec& theta = start;
   if (arma::any(lam != 0.0)) {
     theta[0] = arma::dot(lam, wm.t());
     theta.tail(d) = lam % sc.t();
     double f1;
     arma::vec x1, w1;
-    if (!QELeval(theta, g_G, g_ct, g_lin, f1, x1, w1) || f1 > 0.0) theta.zeros();
+    if (!QELeval(theta, G, counts, lin, f1, x1, w1) || f1 > 0.0) theta.zeros();
   }
+}
 
-  // Damped Newton in (eta, lambda) -- the heart of QEL
-  Rcpp::InternalFunction objFunInternal(&wQELtheta);
-  Rcpp::Function objFun((SEXP)objFunInternal);
-  List opt = dampedNewtonCPP(objFun, NumericVector(theta.begin(), theta.end()), thresh,
-                             itermax, verbose, alpha, beta, backeps,
-                             grad_tol, step_tol, f_tol, stallmax);
-
+List QuarticFit::finish(const List& opt) {
   NumericVector par = opt["par"];
   const int it = opt["counts"];
   int exitcode = opt["convergence"];
-  theta = arma::vec(par.begin(), d + 1, /*copy_aux_mem =*/ true);
+  arma::vec theta(par.begin(), d + 1, /*copy_aux_mem =*/ true);
 
   // The relative-change stopping rules of the optimiser can stop before the constraints hold
   // when the statistic is very large; a few undamped Newton steps restore them.
   double fn;
   arma::vec x, w2;
-  bool valid = QELeval(theta, g_G, g_ct, g_lin, fn, x, w2);
+  bool valid = QELeval(theta, G, counts, lin, fn, x, w2);
   auto relres = [&](const arma::vec& xx) {
-    arma::vec p = g_ct % xx / N;
+    arma::vec p = counts % xx / N;
     const double sp = std::max(1.0, arma::accu(arma::abs(p)));
     const double r0 = std::abs(arma::accu(p) - 1.0) / sp;
     const double r1 = arma::abs(Z.t() * p).max() / (sp * arma::abs(Z).max());  // Moments about mu
@@ -174,13 +133,13 @@ List QELCPP(NumericMatrix z, NumericVector ct, NumericVector mu,
   };
   if (valid) {
     for (int k = 0; k < 3 && relres(x) > 1e-10; ++k) {
-      arma::vec g = g_lin - g_G.t() * (g_ct % x);
-      arma::mat h = g_G.t() * (g_G.each_col() % (g_ct % w2));
+      arma::vec g = lin - G.t() * (counts % x);
+      arma::mat h = G.t() * (G.each_col() % (counts % w2));
       arma::vec step;
       if (!arma::solve(step, h, -g, arma::solve_opts::likely_sympd + arma::solve_opts::no_approx)) break;
       double fn1;
       arma::vec x1, w1;
-      if (!QELeval(theta + step, g_G, g_ct, g_lin, fn1, x1, w1) || relres(x1) >= relres(x)) break;
+      if (!QELeval(theta + step, G, counts, lin, fn1, x1, w1) || relres(x1) >= relres(x)) break;
       theta += step; fn = fn1; x = x1; w2 = w1;
     }
   }
@@ -194,14 +153,14 @@ List QELCPP(NumericMatrix z, NumericVector ct, NumericVector mu,
   arma::vec p;
 
   if (valid) {
-    p = g_ct % x / N;
+    p = counts % x / N;
     arma::vec m = arma::join_vert(arma::vec{arma::accu(p) - 1.0}, Z.t() * p);
     gradnorm = arma::norm(m, 2);
 
     // Check the final residuals, allowing for floating-point error
     if (exitcode == 0 && relres(x) > std::sqrt(std::numeric_limits<double>::epsilon())) {
       exitcode = 3;
-      if (verbose) warning("QELCPP: Optimiser stopped before satisfying the constraints.");
+      if (control.verbose) warning("QELCPP: Optimiser stopped before satisfying the constraints.");
     }
 
     if (exitcode == 0) {
@@ -235,8 +194,8 @@ List QELCPP(NumericMatrix z, NumericVector ct, NumericVector mu,
       if (arma::norm(v, 2) == 0.0) {
         first = second = 0.0;
       } else {
-        arma::vec wd2 = g_ct % w2;
-        const double S0 = arma::dot(g_ct, x);
+        arma::vec wd2 = counts % w2;
+        const double S0 = arma::dot(counts, x);
         const double S1 = arma::accu(wd2);
         arma::vec T1 = Z.t() * wd2;
         arma::mat T2 = Z.t() * (Z.each_col() % wd2);
@@ -252,7 +211,7 @@ List QELCPP(NumericMatrix z, NumericVector ct, NumericVector mu,
         arma::vec dth;
         if (arma::solve(dth, H, Cv, arma::solve_opts::likely_sympd + arma::solve_opts::no_approx))
           second = -S0 * arma::dot(v, dth.tail(d));
-        else if (verbose)
+        else if (control.verbose)
           warning("QELCPP: Could not compute the second directional derivative.");
       }
     }
@@ -268,3 +227,7 @@ List QELCPP(NumericMatrix z, NumericVector ct, NumericVector mu,
     _["ndec"] = opt["ndec"], _["gradnorm"] = gradnorm
   );
 }
+
+} // namespace
+
+List fitQuartic(const GELInput& input) { return QuarticFit(input).solve(); }

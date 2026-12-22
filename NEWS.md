@@ -6,6 +6,7 @@ These bug fixes and features are scheduled for the upcoming releases.
 - BUG: LOO estimation: instead of dropping unique (X, Y) observations, leave each conditioning points (only X)
 - BUG: Fix the optimiser control argument in `bw.CV()`, add `log()` for non-negativity and better scaling.
 - BUG: `brent.cpp`, where `fsb = eval(fsb);` should become `fsb = eval(fsb);`? Check!
+- FEATURE: fuse all EL/HD/ET/EuL/CR methods into a single CR umbrella, ensure numerical accuracy, switch to limiting cases inside
 - FEATURE: add message to the exit code of EL1/ET/HD/ECR
 - THEORY: Investigate if the weights ct in EuL must be renormalised or not; what yields the correct curvature?
 - FEATURE: de-duplicate weight validation; do it in R and pass clean non-zero weights to C++.
@@ -48,6 +49,7 @@ These bug fixes and features are scheduled for the upcoming releases.
 
 - Added bounded estimation for all types supported by `GEL()`: useful for bounded calibration
 - Added verification of EL probabilities before reporting success to handle convex-hull violations
+- Fused all EL-like estimators into a single GEL C++ umbrella
 - Added a shared separating-plane check for all estimators
 
 # smoothemplik 0.1.0 (2026-12-20)

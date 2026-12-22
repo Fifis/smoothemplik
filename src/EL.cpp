@@ -9,57 +9,7 @@ using namespace arma;
 SEXP logTaylorCPP(const NumericVector& x, NumericVector lower, NumericVector upper,
                   IntegerVector der, int order);
 
-List dampedNewtonCPP(Function fn, NumericVector par, double thresh, int itermax,
-                     bool verbose, double alpha, double beta, double backeps,
-                     double grad_tol, double step_tol, double f_tol, int stallmax);
-
 double qelDeviation(double u);  // Shared quartic inverse in QEL.cpp.
-
-// Taylor-expanded log-likelihood and its derivatives
-List wEL(const arma::vec& lambda,
-         const arma::mat& Z,         // n*d centred data
-         const arma::vec& ct,        // n weights
-         const double shift,
-         const NumericVector& lower,  // n
-         const NumericVector& upper,  // n
-         const int taylorOrd) {
-  IntegerVector ders = IntegerVector::create(0, 1, 2);
-  arma::vec s = 1.0 + Z * lambda + shift;
-  NumericVector sR(s.begin(), s.end());
-
-  NumericMatrix LT = as<NumericMatrix>(logTaylorCPP(sR, lower, upper, ders, taylorOrd));
-  const arma::mat LTm( LT.begin(), LT.nrow(), LT.ncol(), /*copy_aux_mem*/ false );
-  arma::vec v0 = -LTm.col(0);  // Negative (possibly extrapolated) logarithm
-  arma::vec v1 = -LTm.col(1);  // -1/(1+l'Z) or its first derivative
-  arma::vec v2 = -LTm.col(2);  //  1/(1+l'Z)^2 or its second derivative
-
-  double fn     = dot(ct, v0);                  // objective
-  arma::vec g   = Z.t() * (ct % v1);            // gradient
-  arma::mat h   = Z.t() * (Z.each_col() % (ct % v2));   // Hessian
-
-  NumericVector gR(g.begin(), g.end());
-  NumericMatrix hR(h.n_rows, h.n_cols);
-  std::copy(h.begin(), h.end(), hR.begin());
-
-  return List::create(_["fn"] = fn, _["gradient"] = gR, _["Hessian"]  = hR);
-}
-
-
-// Shared storage of file-wide static variables because the optimiser still expects
-// a function of one argument (parameter vector)
-static arma::mat      g_Z;
-static arma::vec      g_ct;
-static double         g_shift;
-static NumericVector  g_lower;
-static NumericVector  g_upper;
-static int            g_order;
-
-// Wrapper for the optimiser
-static SEXP wELlambda(SEXP lambdaSEXP) {
-  NumericVector lamR(lambdaSEXP);
-  arma::vec lambda(lamR.begin(), lamR.size(), false);
-  return wEL(lambda, g_Z, g_ct, g_shift, g_lower, g_upper, g_order);
-}
 
 namespace {
 
@@ -245,33 +195,13 @@ struct BoundedGEL {
     return g;
   }
 
-  List objective(const arma::vec& theta) const {
+  NewtonValue objective(const arma::vec& theta) const {
     arma::vec p, curvature;
     double value = theta[0];
     tilt(X * theta, p, &curvature, &value);
-    return List::create(_["fn"] = value, _["gradient"] = wrap(gradient(p)),
-                        _["Hessian"] = wrap(arma::mat(X.t() * (X.each_col() % curvature))));
+    return {value, gradient(p), arma::mat(X.t() * (X.each_col() % curvature))};
   }
 };
-
-// Rcpp's Newton callback is synchronous. Restore the previous context on exit,
-// including on an exception or a nested R call.
-const BoundedGEL* boundedGELContext = nullptr;
-
-List boundedGELNewton(const BoundedGEL& fit, const arma::vec& theta, double thresh, int itermax, bool verbose,
-                     double alpha, double beta, double backeps, double grad_tol, double step_tol, double f_tol, int stallmax) {
-  struct RestoreContext {
-    const BoundedGEL* previous;
-    ~RestoreContext() { boundedGELContext = previous; }
-  } restore{boundedGELContext};
-  boundedGELContext = &fit;
-  Rcpp::InternalFunction objective(+[](SEXP thetaSEXP) -> SEXP {
-    NumericVector par(thetaSEXP);
-    return boundedGELContext->objective(arma::vec(par.begin(), par.size(), false));
-  });
-  return dampedNewtonCPP(Rcpp::Function((SEXP)objective), NumericVector(theta.begin(), theta.end()), thresh,
-                        itermax, verbose, alpha, beta, backeps, grad_tol, step_tol, f_tol, stallmax);
-}
 
 // Polish premature objective stops with a line search on the directional gradient.
 // Doubling the step can leave a region of constant curvature when many rows are clipped.
@@ -426,8 +356,7 @@ bool boundedGELSeparated(const arma::mat& Z, const arma::vec& lower, const arma:
 List fitBoundedGEL(NumericMatrix z, const NumericVector& mu, const arma::vec& q, double N, const arma::vec& v,
                    const arma::vec& lower, const arma::vec& upper, double gamma, bool quartic, bool scalar,
                    const NumericVector& lambda_init, bool return_weights, bool deriv,
-                   double thresh, int itermax, bool verbose, double alpha, double beta, double backeps,
-                   double grad_tol, double step_tol, double f_tol, int stallmax) {
+                   const NewtonControl& control) {
   const arma::uword d = z.ncol();
   arma::mat X(z.nrow(), d + 1);
   X.col(0).ones();
@@ -437,7 +366,7 @@ List fitBoundedGEL(NumericMatrix z, const NumericVector& mu, const arma::vec& q,
   Z = observations.each_row() - target;
   if (!Z.is_finite()) stop("Bounded GEL needs finite centred moments.");
   const double eps = std::numeric_limits<double>::epsilon();
-  const double tolerance = std::min(std::sqrt(eps), std::max(64.0 * eps, grad_tol));
+  const double tolerance = std::min(std::sqrt(eps), std::max(64.0 * eps, control.grad_tol));
   const bool require_positive = gamma <= -1.0 && !quartic && v.is_empty();
   const double multiplier_sign = ((require_positive && gamma == -1.0) || quartic) ? 1.0 : -1.0;
   NumericVector lam(d, NA_REAL);
@@ -472,13 +401,13 @@ List fitBoundedGEL(NumericMatrix z, const NumericVector& mu, const arma::vec& q,
     arma::vec theta(d + 1, arma::fill::zeros);
     theta.tail(d) = multiplier_sign * arma::vec(lambda_init.begin(), d) % units;
     if (arma::any(theta != 0.0)) {
-      const double initial = fit.objective(theta)["fn"], origin = fit.objective(arma::zeros(d + 1))["fn"];
+      const double initial = std::get<0>(fit.objective(theta)), origin = std::get<0>(fit.objective(arma::zeros(d + 1)));
       if (!std::isfinite(initial) || initial > origin) theta.zeros();
     }
-    // Reserve room for directional refinement. At steep power cutoffs it can
-    // progress after an Armijo search exhausts its objective resolution.
-    const int initial_budget = gamma < -1.0 ? std::min(16, itermax) : itermax - std::min(24, itermax / 3);
-    List opt = boundedGELNewton(fit, theta, thresh, initial_budget, verbose, alpha, beta, backeps, grad_tol, step_tol, f_tol, stallmax);
+    // Reserve room for directional refinement after the initial Newton solve.
+    NewtonControl stopping = control;
+    stopping.itermax = gamma < -1.0 ? std::min(16, control.itermax) : control.itermax - std::min(24, control.itermax / 3);
+    List opt = stopping.minimise(theta, [&](const arma::vec& trial) { return fit.objective(trial); });
     iter = opt["counts"];
     ndec = opt["ndec"];
     NumericVector par = opt["par"];
@@ -488,9 +417,9 @@ List fitBoundedGEL(NumericMatrix z, const NumericVector& mu, const arma::vec& q,
     arma::vec g = fit.gradient(p);
 
     if (g.is_finite() && arma::norm(g, "inf") > tolerance)
-      refineBoundedGEL(fit, theta, p, curvature, g, tolerance, iter, itermax);
+      refineBoundedGEL(fit, theta, p, curvature, g, tolerance, iter, control.itermax);
 
-    const bool corrected = !quartic && v.is_empty() && (gamma < -1.0 || gamma > 1.0) && itermax > 1 &&
+    const bool corrected = !quartic && v.is_empty() && (gamma < -1.0 || gamma > 1.0) && control.itermax > 1 &&
       g.is_finite() && arma::norm(g, "inf") > tolerance && calibrateRoundedGEL(fit, theta, p, g, tolerance);
 
     // A small decrement or a stationary objective is insufficient. Verify the
@@ -542,9 +471,9 @@ List fitBoundedGEL(NumericMatrix z, const NumericVector& mu, const arma::vec& q,
     }
   }
 
-  const int exitcode = infeasible ? 6 : (valid ? 0 : (iter == itermax ? 1 : 3));
-  if (verbose && exitcode == 6) warning("The target has no finite GEL fit under the supplied ratio bounds.");
-  if (verbose && exitcode == 3) warning("Could not verify the mass, moments, and ratio bounds.");
+  const int exitcode = infeasible ? 6 : (valid ? 0 : (iter == control.itermax ? 1 : 3));
+  if (control.verbose && exitcode == 6) warning("The target has no finite GEL fit under the supplied ratio bounds.");
+  if (control.verbose && exitcode == 3) warning("Could not verify the mass, moments, and ratio bounds.");
   if (return_weights)
     wts = infeasible ? NumericVector(z.nrow()) : NumericVector(p.begin(), p.end());
   List result = List::create(_["logelr"] = valid ? score : R_NegInf, _["lam"] = lam, _["wts"] = wts, _["deriv"] = derivs,
@@ -554,182 +483,109 @@ List fitBoundedGEL(NumericMatrix z, const NumericVector& mu, const arma::vec& q,
   return result;
 }
 
-} // namespace
 
-// One bounded native entry point for all R wrappers. Return NULL for explicitly
-// vacuous bounds so callers can take their original specialised paths.
-// [[Rcpp::export]]
-SEXP boundedGELCPP(NumericMatrix z, NumericVector ct, NumericVector mu, NumericVector lambda_init, bool return_weights,
-                   Nullable<NumericVector> ratio_lower, Nullable<NumericVector> ratio_upper, double gamma,
-                   bool quartic, bool scalar, bool ordinary, Nullable<NumericVector> vt, bool deriv,
-                   double thresh, int itermax, bool verbose, double alpha, double beta, double backeps,
-                   double grad_tol, double step_tol, double f_tol, int stallmax) {
-  const int n = z.nrow(), d = z.ncol();
-  const NumericVector lo = ratio_lower.isNotNull() ? NumericVector(ratio_lower) : NumericVector::create(0.0);
-  const NumericVector hi = ratio_upper.isNotNull() ? NumericVector(ratio_upper) : NumericVector::create(R_PosInf);
-  if ((lo.size() != 1 && lo.size() != n) || (hi.size() != 1 && hi.size() != n))
-    stop("Ratio bounds must be scalars or match the number of retained observations.");
-  arma::vec L(n), U(n);
-  bool restricted = false;
-  for (int i = 0; i < n; ++i) {
-    L[i] = lo[lo.size() == 1 ? 0 : i];
-    U[i] = hi[hi.size() == 1 ? 0 : i];
-    if (!std::isfinite(L[i]) || L[i] < 0.0 || std::isnan(U[i]) || U[i] < L[i])
-      stop("Ratio bounds must satisfy 0 <= lower <= upper, with finite lower.");
-    restricted |= L[i] != 0.0 || std::isfinite(U[i]);
-  }
-  if (!restricted) return R_NilValue;
-  if (!ordinary) stop("Ratio bounds require the ordinary, unshifted EL logarithm.");
-  if (n == 0 || d == 0 || ct.size() != n || mu.size() != d || lambda_init.size() != d || (scalar && d != 1))
-    stop("Bounded GEL: Inconsistent data, counts, target, or initial multiplier dimensions.");
-  if (itermax < 1 || !std::isfinite(grad_tol) || grad_tol < 0.0 || !std::isfinite(gamma))
-    stop("Bounded GEL: Invalid iteration limit, gradient tolerance, or power.");
-  const arma::vec counts(ct.begin(), n, false);
-  const double N = arma::accu(counts);
-  if (!std::isfinite(N) || N <= 0.0 || !counts.is_finite() || arma::any(counts <= 0.0))
-    stop("Bounded GEL requires finite positive counts on its retained support.");
-  const arma::vec q = counts / N;
-  if (arma::any(q == 0.0)) stop("Some positive counts underflowed during bounded GEL normalisation.");
-  arma::vec v;
-  if (vt.isNotNull()) {
-    v = as<arma::vec>(NumericVector(vt));
-    if (v.n_elem != static_cast<arma::uword>(n) || !v.is_finite() || arma::any(v <= 0.0))
-      stop("Bounded Euclidean likelihood requires positive variance weights on its retained support.");
-  }
-  return fitBoundedGEL(z, mu, q, N, v, L, U, gamma, quartic, scalar, lambda_init, return_weights, deriv, thresh,
-                       itermax, verbose, alpha, beta, backeps, grad_tol, step_tol, f_tol, stallmax);
+struct EmpiricalFit final : GELProblem {
+  EmpiricalFit(const GELInput& input, double shift, NumericVector lower, NumericVector upper, int order);
+  NewtonValue evaluate(const arma::vec& lambda) const override;
+  List finish(const List& opt) override;
+
+  double shift;
+  NumericVector lower, upper;
+  int order;
+  bool ordinary;
+  arma::vec units, v;
+  arma::mat scaled, to_original;
+  arma::uword rank;
+};
+
+NewtonValue EmpiricalFit::evaluate(const arma::vec& lambda) const {
+  IntegerVector ders = IntegerVector::create(0, 1, 2);
+  arma::vec s = 1.0 + Z * lambda + shift;
+  NumericVector sR(s.begin(), s.end());
+
+  NumericMatrix LT = as<NumericMatrix>(logTaylorCPP(sR, lower, upper, ders, order));
+  const arma::mat LTm(LT.begin(), LT.nrow(), LT.ncol(), false);
+  arma::vec v0 = -LTm.col(0);  // Negative (possibly extrapolated) logarithm
+  arma::vec v1 = -LTm.col(1);  // -1/(1+l'Z) or its first derivative
+  arma::vec v2 = -LTm.col(2);  //  1/(1+l'Z)^2 or its second derivative
+
+  const double fn = dot(counts, v0);
+  arma::vec g = Z.t() * (counts % v1);
+  arma::mat h = Z.t() * (Z.each_col() % (counts % v2));
+
+  return {fn, std::move(g), std::move(h)};
 }
 
-// [[Rcpp::export]]
-List ELCPP(NumericMatrix z, NumericVector ct, NumericVector mu, double shift,
-           NumericVector lambda_init, bool return_weights, NumericVector lower, NumericVector upper,
-           int order, bool deriv = false,
-           double thresh = 1e-16, int itermax = 100, bool verbose = false,
-           double alpha = 0.3, double beta = 0.8, double backeps = 0.0,
-           double grad_tol = 1e-12, double step_tol = 1e-12,
-           double f_tol = 1e-14, int stallmax = 5,
-           Nullable<NumericVector> ratio_lower = R_NilValue, Nullable<NumericVector> ratio_upper = R_NilValue) {
-  const int n = z.nrow();
-  const int d = z.ncol();
-
-  // Defensive dimension checks before accessing R memory
-  if (n == 0 || d == 0) stop("ELCPP: z must not be empty.");
-  if (ct.size() != n) stop("ELCPP: The length of ct must match the number of rows in z.");
-  if (mu.size() != d) stop("ELCPP: The length of mu must match the number of columns in z.");
-  if (lambda_init.size() != d) stop("ELCPP: The length of lambda_init must match the number of columns in z.");
-  if (itermax < 1 || !std::isfinite(grad_tol) || grad_tol < 0.0)
-    stop("ELCPP: Invalid iteration limit or gradient tolerance.");
-
-  // Preserve the internal bounded EL entry point from the prototype.
-  if (ratio_lower.isNotNull() || ratio_upper.isNotNull()) {
-    RObject fit = boundedGELCPP(z, ct, mu, lambda_init, return_weights, ratio_lower, ratio_upper, -1.0,
-                                false, false, shift == 0.0 && order == NA_INTEGER, R_NilValue, deriv, thresh,
-                                itermax, verbose, alpha, beta, backeps, grad_tol, step_tol, f_tol, stallmax);
-    if (!fit.isNULL()) return as<List>(fit);
-  }
-
-  // Converting to Armadillo objects
-  g_Z = arma::mat(z.begin(), n, d, /*copy_aux_mem =*/ true);
-  g_ct = arma::vec(ct.begin(), n, /*copy_aux_mem =*/ true);
-  g_shift = shift;
-  const double N = arma::accu(g_ct);
-
-  if (!g_ct.is_finite() || arma::any(g_ct <= 0.0))
-    stop("ELCPP: Only finite, strictly positive weights are expected.");
-  if (!std::isfinite(N) || N <= 0.0)
-    stop("ELCPP: Total weight must be finite and positive.");
-
-  // Centre by the hypothesised mean
-  arma::rowvec muA(mu.begin(), d, /*copy_aux_mem =*/ true);
-  g_Z.each_row() -= muA;
-
-  const bool ordinary = shift == 0.0 && order == NA_INTEGER && g_Z.is_finite();
-  const double eps = std::numeric_limits<double>::epsilon();
-  const double primal_tol = std::sqrt(eps);
-  arma::vec units(d, arma::fill::ones), singular;
-  arma::mat scaled, rotation, to_original;
-  arma::uword rank = d;
+EmpiricalFit::EmpiricalFit(const GELInput& input, double shift, NumericVector lower, NumericVector upper, int order)
+  : GELProblem(input), shift(shift), lower(lower), upper(upper), order(order),
+    ordinary(shift == 0.0 && order == NA_INTEGER && Z.is_finite()), units(d, arma::fill::ones), rank(d) {
+  arma::vec singular;
+  arma::mat rotation;
   if (ordinary) {
-    const arma::rowvec lower_moment = arma::min(g_Z, 0), upper_moment = arma::max(g_Z, 0);
+    const arma::rowvec lower_moment = arma::min(Z, 0), upper_moment = arma::max(Z, 0);
     const arma::uvec face = arma::find((lower_moment >= 0.0 && upper_moment > 0.0) ||
                                       (upper_moment <= 0.0 && lower_moment < 0.0));
     if (!face.is_empty()) {
-      if (verbose) warning("EL1: A coordinate plane rules out strictly positive probabilities on the eligible support.");
-      return List::create(_["logelr"] = R_NegInf, _["lam"] = NumericVector(d, NA_REAL),
+      if (control.verbose) warning("EL1: A coordinate plane rules out strictly positive probabilities on the eligible support.");
+      early = List::create(_["logelr"] = R_NegInf, _["lam"] = NumericVector(d, NA_REAL),
                           _["wts"] = return_weights ? RObject(NumericVector(n)) : RObject(R_NilValue),
                           _["deriv"] = deriv ? RObject(NumericVector(2, NA_REAL)) : RObject(R_NilValue),
                           _["exitcode"] = 5, _["iter"] = 0, _["ndec"] = NA_REAL, _["gradnorm"] = NA_REAL);
+      return;
     }
 
     // Power-of-two scaling preserves the centred values. Only factor a poorly
     // conditioned design, so cancellations between moments cannot hide a residual.
     units = moments::binaryUnits(arma::max(-lower_moment, upper_moment).t());
-    g_Z.each_row() /= units.t();
-    scaled = g_Z;
+    Z.each_row() /= units.t();
+    scaled = Z;
     if (moments::illConditioned(scaled)) {
       arma::mat left, right;
       if (arma::svd_econ(left, singular, right, scaled)) {
-        rank = arma::accu(singular > std::max(n, d) * eps * singular[0]);
+        rank = arma::accu(singular > std::max(n, d) * std::numeric_limits<double>::epsilon() * singular[0]);
         if (rank > 0) {
           singular = singular.head(rank).eval() / std::sqrt(static_cast<double>(n));
           rotation = right.cols(0, rank - 1);
           to_original = rotation.each_row() / singular.t();
-          g_Z = left.cols(0, rank - 1) * std::sqrt(static_cast<double>(n));
+          Z = left.cols(0, rank - 1) * std::sqrt(static_cast<double>(n));
         }
       }
     }
   }
 
   // Direction of the ray: v = (mu - wm) / ||mu - wm||
-  arma::vec v(g_Z.n_cols, arma::fill::zeros);
+  v.zeros(Z.n_cols);
   if (deriv) {
-    const arma::vec w = g_ct / N;
-    arma::vec original_ray = (ordinary ? scaled : g_Z).t() * w;
+    const arma::vec w = counts / N;
+    arma::vec original_ray = (ordinary ? scaled : Z).t() * w;
     if (ordinary) original_ray %= units;
     const double nn = arma::norm(original_ray, 2);
-    if (nn > 0.0) v = -(g_Z.t() * w) / nn;
+    if (nn > 0.0) v = -(Z.t() * w) / nn;
   }
 
-  // Taylor expansion cut-offs -- already processed in R;
-  g_lower = lower;
-  g_upper = upper;
-  g_order = order;  // >= 2 or NA
-
-  // Rcpp::Rcout << "Set the main variables" << std::endl;
-
-  // Decide the starting lambda
-  arma::vec lam(lambda_init.begin(), d, /*copy_aux_mem =*/ true);
   if (ordinary) {
-    lam %= units;
-    if (!rotation.is_empty()) lam = singular % (rotation.t() * lam);
-    if (!lam.is_finite()) lam.zeros();
+    start %= units;
+    if (!rotation.is_empty()) start = singular % (rotation.t() * start);
+    if (!start.is_finite()) start.zeros();
   }
 
-  if (arma::any(lam != 0.0)) {
+  if (arma::any(start != 0.0)) {
     IntegerVector der0 = IntegerVector::create(0);
-    NumericVector one_l0(n, 1.0 + g_shift);  // Objective at lambda = 0
-    arma::vec one_lambdaZ = 1.0 + g_Z * lam + g_shift;  // Objective at the user-supplied lambda
+    NumericVector one_l0(n, 1.0 + shift);  // Objective at lambda = 0
+    arma::vec one_lambdaZ = 1.0 + Z * start + shift;  // Objective at the user-supplied lambda
     NumericVector one_lz(one_lambdaZ.begin(), one_lambdaZ.end());
 
-    NumericVector lt0 = as<NumericVector>(logTaylorCPP(one_l0, g_lower, g_upper, der0, g_order));
-    NumericVector lt1 = as<NumericVector>(logTaylorCPP(one_lz, g_lower, g_upper, der0, g_order));
-    const double f0 = -arma::dot(g_ct, arma::vec(lt0.begin(), n, false));
-    const double f1 = -arma::dot(g_ct, arma::vec(lt1.begin(), n, false));
+    NumericVector lt0 = as<NumericVector>(logTaylorCPP(one_l0, lower, upper, der0, order));
+    NumericVector lt1 = as<NumericVector>(logTaylorCPP(one_lz, lower, upper, der0, order));
+    const double f0 = -arma::dot(counts, arma::vec(lt0.begin(), n, false));
+    const double f1 = -arma::dot(counts, arma::vec(lt1.begin(), n, false));
 
-    if (!std::isfinite(f1) || (std::isfinite(f0) && f0 < f1)) lam.zeros();
+    if (!std::isfinite(f1) || (std::isfinite(f0) && f0 < f1)) start.zeros();
   }
+}
 
-  // Rcpp::Rcout << "Chose lambda" << std::endl;
-
-  // Damped Newton in lambda -- THE HEART OF EL
-  Rcpp::InternalFunction objFunInternal(&wELlambda);
-  Rcpp::Function objFun( (SEXP)objFunInternal );
-  List opt = dampedNewtonCPP(objFun, NumericVector(lam.begin(), lam.end()), thresh,
-                             itermax, verbose, alpha, beta, backeps,
-                             grad_tol, step_tol, f_tol, stallmax);
-
-  // Rcpp::Rcout << "Found lambda" << std::endl;
-
+List EmpiricalFit::finish(const List& opt) {
+  const double eps = std::numeric_limits<double>::epsilon(), primal_tol = std::sqrt(eps);
   double logelr = opt["value"];
   NumericVector par = opt["par"];
   int it = opt["counts"], exitcode = opt["convergence"];
@@ -741,9 +597,9 @@ List ELCPP(NumericMatrix z, NumericVector ct, NumericVector mu, double shift,
   Rcpp::RObject derivs = R_NilValue;
   arma::vec u, p;
   if (ordinary) {
-    const arma::vec w = g_ct / N;
-    u = 1.0 + g_Z * lambda;
-    double error = elPrimalError(g_Z, w, u, p);
+    const arma::vec w = counts / N;
+    u = 1.0 + Z * lambda;
+    double error = elPrimalError(Z, w, u, p);
     arma::vec scaled_lambda = to_original.is_empty() ? lambda : to_original * lambda;
     bool separated = false;
     if (exitcode != 0 || error > primal_tol || p.min() < primal_tol || rank < static_cast<arma::uword>(d))
@@ -752,7 +608,7 @@ List ELCPP(NumericMatrix z, NumericVector ct, NumericVector mu, double shift,
     if (!separated && exitcode == 0) {
       // Respect the total iteration budget. A loose optimiser tolerance cannot
       // waive the absolute probability-mass and scaled-moment checks.
-      elRefine(g_Z, w, lambda, u, p, error, std::min(primal_tol, std::max(64.0 * eps, grad_tol)), it, itermax);
+      elRefine(Z, w, lambda, u, p, error, std::min(primal_tol, std::max(64.0 * eps, control.grad_tol)), it, control.itermax);
       scaled_lambda = to_original.is_empty() ? lambda : to_original * lambda;
       const double residual = arma::norm(scaled.t() * p, "inf");
       if (error <= primal_tol && residual <= primal_tol) {
@@ -761,13 +617,13 @@ List ELCPP(NumericMatrix z, NumericVector ct, NumericVector mu, double shift,
         if (visible.n_elem < p.n_elem) {
           // A fit supported numerically by a lower-dimensional subset is ambiguous
           // unless a plane has been certified. Do not equate rank loss to infeasibility.
-          const double rank_tol = std::max(n, d) * eps * arma::norm(g_Z, "fro");
-          if (arma::rank(g_Z.rows(visible), rank_tol) < arma::rank(g_Z, rank_tol)) exitcode = 3;
+          const double rank_tol = std::max(n, d) * eps * arma::norm(Z, "fro");
+          if (arma::rank(Z.rows(visible), rank_tol) < arma::rank(Z, rank_tol)) exitcode = 3;
         }
       } else {
         exitcode = 3;
       }
-      logelr = -arma::dot(g_ct, arma::log(u));
+      logelr = -arma::dot(counts, arma::log(u));
       gradnorm = arma::norm((scaled.t() * p) % units, 2) * N;
     }
 
@@ -777,11 +633,11 @@ List ELCPP(NumericMatrix z, NumericVector ct, NumericVector mu, double shift,
       exitcode = 5;
       par = NumericVector(d, NA_REAL);
       p.zeros();
-      if (verbose) warning("EL1: A separating plane rules out strictly positive probabilities on the eligible support.");
+      if (control.verbose) warning("EL1: A separating plane rules out strictly positive probabilities on the eligible support.");
     } else if (exitcode == 0 && (!original_lambda.is_finite() || !std::isfinite(logelr))) {
       exitcode = 3;
     }
-    if (verbose && exitcode == 3) warning("EL1: Could not verify the probability mass and moment constraints.");
+    if (control.verbose && exitcode == 3) warning("EL1: Could not verify the probability mass and moment constraints.");
     if (return_weights) wts = NumericVector(p.begin(), p.end());
     if (deriv && exitcode != 0) derivs = NumericVector(2, NA_REAL);
   }
@@ -789,7 +645,7 @@ List ELCPP(NumericMatrix z, NumericVector ct, NumericVector mu, double shift,
   // The shifted and Taylor-log objectives retain their own implied-weight
   // conventions. For ordinary EL, derivatives require a certified fit.
   if ((!ordinary && (return_weights || deriv)) || (ordinary && deriv && exitcode == 0)) {
-    if (!ordinary) u = 1.0 + g_Z * lambda + g_shift;
+    if (!ordinary) u = 1.0 + Z * lambda + shift;
     NumericVector uR(u.begin(), u.end());
 
     IntegerVector ders = deriv ?
@@ -800,29 +656,29 @@ List ELCPP(NumericMatrix z, NumericVector ct, NumericVector mu, double shift,
     // and a vector when only one derivative order is requested
     arma::vec dl1, dl2;
     if (deriv) {
-      NumericMatrix LT = as<NumericMatrix>(logTaylorCPP(uR, g_lower, g_upper, ders, g_order));
+      NumericMatrix LT = as<NumericMatrix>(logTaylorCPP(uR, lower, upper, ders, order));
       arma::mat LTm(LT.begin(), n, 2, /*copy_aux_mem =*/ false);
       dl1 = LTm.col(0);
       dl2 = LTm.col(1);
     } else {
-      NumericVector LT = as<NumericVector>(logTaylorCPP(uR, g_lower, g_upper, ders, g_order));
+      NumericVector LT = as<NumericVector>(logTaylorCPP(uR, lower, upper, ders, order));
       dl1 = arma::vec(LT.begin(), n, /*copy_aux_mem =*/ true);
     }
 
     // Implied probabilities
     if (return_weights && !ordinary) {
-      arma::vec wtsA = (g_ct / N) % dl1;
+      arma::vec wtsA = (counts / N) % dl1;
       wts = NumericVector(wtsA.begin(), wtsA.end());
     }
 
     // Directional derivatives of the profiled log-ELR
     if (deriv) {
-      const double S0 = arma::dot(g_ct, dl1);
-      arma::vec wd2 = -(g_ct % dl2);
+      const double S0 = arma::dot(counts, dl1);
+      arma::vec wd2 = -(counts % dl2);
 
       const double S1 = arma::accu(wd2);
-      arma::vec T1 = g_Z.t() * wd2;
-      arma::mat T2 = g_Z.t() * (g_Z.each_col() % wd2);
+      arma::vec T1 = Z.t() * wd2;
+      arma::mat T2 = Z.t() * (Z.each_col() % wd2);
 
       const double lamv = arma::dot(lambda, v);
       arma::vec wv = S0 * v - lamv * T1;
@@ -848,4 +704,95 @@ List ELCPP(NumericMatrix z, NumericVector ct, NumericVector mu, double shift,
     _["exitcode"] = exitcode, _["iter"] = it,
     _["ndec"] = opt["ndec"], _["gradnorm"] = gradnorm
   );
+}
+
+} // namespace
+
+GELProblem::GELProblem(const GELInput& input)
+  : GELInput(input), n(z.nrow()), d(z.ncol()), counts(ct.begin(), n, false), start(lambda_init.begin(), d),
+    N(arma::accu(counts)), target(mu.begin(), d), Z(z.begin(), n, d), stopping(control) {
+  if (!counts.is_finite() || arma::any(counts <= 0.0)) stop("Only finite, strictly positive weights are expected.");
+  if (!std::isfinite(N) || N <= 0.0) stop("Total weight must be finite and positive.");
+  Z.each_row() -= target;
+}
+
+List GELProblem::solve() {
+  if (early.size()) return early;
+  List opt = stopping.minimise(start, [&](const arma::vec& par) { return evaluate(par); });
+  return finish(opt);
+}
+
+// All native fits enter here after the R interface has selected the eligible
+// observations. A supplied ratio box uses the joint mass and moment dual.
+// [[Rcpp::export]]
+List GELCPP(NumericMatrix z, NumericVector ct, NumericVector mu, NumericVector lambda_init, bool return_weights,
+            double gamma, List newton_control, bool deriv = false, bool quartic = false, bool scalar = false,
+            Nullable<NumericVector> vt = R_NilValue, Nullable<NumericVector> ratio_lower = R_NilValue,
+            Nullable<NumericVector> ratio_upper = R_NilValue, double shift = 0.0, int order = NA_INTEGER,
+            Nullable<NumericVector> log_lower = R_NilValue, Nullable<NumericVector> log_upper = R_NilValue, double total_count = NA_REAL) {
+  const int n = z.nrow(), d = z.ncol();
+  if (n == 0 || d == 0) stop("z must not be empty.");
+  if (ct.size() != n || mu.size() != d || lambda_init.size() != d || (scalar && d != 1))
+    stop("Inconsistent data, counts, target, or initial multiplier dimensions.");
+  if (!std::isfinite(gamma)) stop("gamma must be finite.");
+  const bool verbose = newton_control["verbose"];
+  bool bounded = false;
+  arma::vec L, U;
+  if (ratio_lower.isNotNull() || ratio_upper.isNotNull()) {
+    // Validate the box on its retained support while broadcasting scalar endpoints.
+    const NumericVector lo = ratio_lower.isNotNull() ? NumericVector(ratio_lower) : NumericVector::create(0.0);
+    const NumericVector hi = ratio_upper.isNotNull() ? NumericVector(ratio_upper) : NumericVector::create(R_PosInf);
+    if ((lo.size() != 1 && lo.size() != n) || (hi.size() != 1 && hi.size() != n))
+      stop("Ratio bounds must be scalars or match the number of retained observations.");
+    L.set_size(n);
+    U.set_size(n);
+    for (int i = 0; i < n; ++i) {
+      L[i] = lo[lo.size() == 1 ? 0 : i];
+      U[i] = hi[hi.size() == 1 ? 0 : i];
+      if (!std::isfinite(L[i]) || L[i] < 0.0 || std::isnan(U[i]) || U[i] < L[i])
+        stop("Ratio bounds must satisfy 0 <= lower <= upper, with finite lower.");
+      bounded |= L[i] != 0.0 || std::isfinite(U[i]);
+    }
+  }
+  // Signed Euclidean likelihood has a closed form. Preserve the count total
+  // computed by R and use the count measure itself when vt is unspecified.
+  const bool euclidean = gamma == 1.0 && !quartic;
+  if (euclidean && !bounded) {
+    const arma::vec counts(ct.begin(), n, false);
+    const double total = NumericVector::is_na(total_count) ? arma::accu(counts) : total_count;
+    const arma::vec q = counts / total;
+    const arma::vec v = vt.isNull() ? q : as<arma::vec>(NumericVector(vt));
+    List result = fitEuclidean(as<arma::mat>(z), as<arma::vec>(mu), q, v, return_weights, verbose);
+    result["logelr"] = total * as<double>(result["logelr"]);
+    return result;
+  }
+
+  const NewtonControl control{newton_control["thresh"], newton_control["itermax"], verbose, newton_control["alpha"],
+    newton_control["beta"], newton_control["backeps"], newton_control["grad_tol"], newton_control["step_tol"],
+    newton_control["f_tol"], newton_control["stallmax"]};
+  if (control.itermax < 1 || !std::isfinite(control.grad_tol) || control.grad_tol < 0.0) stop("Invalid iteration limit or gradient tolerance.");
+  if (bounded) {
+    if (shift != 0.0 || order != NA_INTEGER) stop("Ratio bounds require the ordinary, unshifted EL logarithm.");
+    const arma::vec counts(ct.begin(), n, false);
+    const double N = arma::accu(counts);
+    if (!std::isfinite(N) || N <= 0.0 || !counts.is_finite() || arma::any(counts <= 0.0))
+      stop("Bounded GEL requires finite positive counts on its retained support.");
+    const arma::vec q = counts / N;
+    if (arma::any(q == 0.0)) stop("Some positive counts underflowed during bounded GEL normalisation.");
+    arma::vec v;
+    if (euclidean) {
+      v = vt.isNull() ? q : as<arma::vec>(NumericVector(vt));
+      if (v.n_elem != static_cast<arma::uword>(n) || !v.is_finite() || arma::any(v <= 0.0))
+        stop("Bounded Euclidean likelihood requires positive variance weights on its retained support.");
+    }
+    return fitBoundedGEL(z, mu, q, N, v, L, U, gamma, quartic, scalar, lambda_init, return_weights, deriv, control);
+  }
+
+  const GELInput input{z, ct, mu, lambda_init, return_weights, deriv, control};
+  if (quartic) return fitQuartic(input);
+  if (gamma == -1.0) {
+    if (log_lower.isNull() || log_upper.isNull()) stop("EL requires lower and upper logarithm cutoffs.");
+    return EmpiricalFit(input, shift, NumericVector(log_lower), NumericVector(log_upper), order).solve();
+  }
+  return fitPower(input, gamma);
 }

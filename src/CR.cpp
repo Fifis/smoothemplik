@@ -5,10 +5,6 @@
 
 using namespace Rcpp;
 
-List dampedNewtonCPP(Function fn, NumericVector par, double thresh, int itermax, bool verbose,
-                     double alpha, double beta, double backeps, double grad_tol, double step_tol,
-                     double f_tol, int stallmax);
-
 namespace {
 
 struct CRData {
@@ -23,9 +19,9 @@ struct CRTilt {
   arma::vec s;
   arma::vec mass;
   arma::vec curvature;
-  arma::vec log_power;
+  arma::vec reciprocal, log_power;
   double objective;
-  bool at_knot;
+  bool at_knot = false;
 };
 
 bool crTilt(const arma::vec& lambda, const CRData& data, CRTilt& tilt) {
@@ -87,54 +83,26 @@ arma::mat crHessian(const arma::mat& Z, const CRTilt& tilt) {
   return Z.t() * (Z.each_col() % tilt.curvature);
 }
 
-List crObjective(const arma::vec& lambda, const CRData& data) {
-  CRTilt tilt;
-  double fn = R_PosInf;
-  arma::vec gradient(data.Z.n_cols);
-  arma::mat hessian(data.Z.n_cols, data.Z.n_cols);
 
-  // The shared backtracking routine rejects trials outside the negative-power domain.
-  if (crTilt(lambda, data, tilt)) {
-    fn = tilt.objective;
-    gradient = data.Z.t() * tilt.mass;
-    hessian = crHessian(data.Z, tilt);
-    if (data.gamma > 0.0 && arma::any(tilt.mass == 0.0)) {
-      // Clipping can leave a gradient in directions the SVD would drop with
-      // the active Hessian alone. A small ridge lets backtracking move there.
-      hessian.diag() += 2e-9 * arma::norm(hessian, "inf");
-    }
-  } else {
-    gradient.fill(NA_REAL);
-    hessian.fill(NA_REAL);
-  }
+// HD evaluates the same power tilt with reciprocal products. This retains its
+// small centred objective and the operation order of its weights and curvature.
+bool hdTilt(const arma::vec& lambda, const CRData& data, CRTilt& tilt) {
+  // The reciprocal branch is defined only for positive denominators on the retained support.
+  tilt.s = data.Z * lambda;
+  if (!tilt.s.is_finite() || arma::any(tilt.s >= 2.0)) return false;
 
-  NumericVector gradient_r(gradient.begin(), gradient.end());
-  NumericMatrix hessian_r(hessian.n_rows, hessian.n_cols);
-  std::copy(hessian.begin(), hessian.end(), hessian_r.begin());
-  return List::create(_["fn"] = fn, _["gradient"] = gradient_r, _["Hessian"] = hessian_r);
+  tilt.reciprocal = 1.0 / (1.0 - 0.5 * tilt.s);
+  const arma::vec weighted_reciprocal = data.w % tilt.reciprocal;
+  tilt.mass = weighted_reciprocal % tilt.reciprocal;
+
+  tilt.curvature = tilt.mass % tilt.reciprocal;
+
+  // Evaluate 2(A - 1) as sum(w * s / u) to retain precision near the weighted mean.
+  tilt.objective = arma::dot(data.w, tilt.s % tilt.reciprocal);
+  return std::isfinite(tilt.objective);
 }
 
-// Keep the one-argument R callback's data local to the current solve and thread.
-class CRCallback {
-public:
-  explicit CRCallback(const CRData& data) : data(data), previous(current) { current = this; }
-  ~CRCallback() { current = previous; }
-  CRCallback(const CRCallback&) = delete;
-  CRCallback& operator=(const CRCallback&) = delete;
-
-  static SEXP evaluate(SEXP value) {
-    NumericVector lambda_r(value);
-    const arma::vec lambda(lambda_r.begin(), lambda_r.size(), /*copy_aux_mem =*/ false);
-    return crObjective(lambda, current->data);
-  }
-
-private:
-  const CRData& data;
-  const CRCallback* previous;
-  static thread_local const CRCallback* current;
-};
-
-thread_local const CRCallback* CRCallback::current = nullptr;
+using TiltFunction = decltype(&crTilt);
 
 double crLogA(const CRTilt& tilt, double power) {
   // Near the weighted mean the centred criterion retains the deviation from A=1.
@@ -297,57 +265,242 @@ bool crRefine(arma::vec& lambda, const CRData& data, double grad_tol, int iterma
   }
 }
 
-} // namespace
+// ET profiles out total mass at each trial. Its Hessian is the covariance about
+// the tilted mean, whereas the power tilt below uses an uncentred Gram matrix.
+// Log-partition function and implied probabilities (log-sum-exp).
+// Z contains centred observations; ct contains normalised weights.
+static bool ETtilt(const arma::vec& lambda, const arma::mat& Z,
+                   const arma::vec& ct, const arma::vec& logct,
+                   double& fn, arma::vec& p) {
+  arma::vec s = Z * lambda;
+  if (!s.is_finite()) return false;
 
-// The Hellinger tilt of HD.cpp is the Cressie-Read tilt with gamma = -1/2, so HD shares this refinement.
-bool crRefineMultiplier(arma::vec& lambda, const arma::mat& Z, const arma::vec& w, double gamma,
-                        double grad_tol, int itermax, double& certified) {
-  const arma::vec log_w = arma::log(w);
-  const arma::vec face_projection(Z.n_rows, arma::fill::zeros);
-  const CRData data = {Z, w, log_w, face_projection, gamma};
-  return crRefine(lambda, data, grad_tol, itermax, certified);
+  arma::vec a = logct + s;
+  const double amax = a.max();
+  if (!std::isfinite(amax)) return false;
+
+  arma::vec u = arma::exp(a - amax);
+  const double su = arma::accu(u);
+  p = u / su;
+  fn = amax + std::log(su);
+
+  // Near lambda = 0, avoid cancellation in log(sum(ct * exp(s))).
+  if (arma::abs(s).max() < 0.5) {
+    double delta = 0.0;
+    for (arma::uword j = 0; j < s.n_elem; ++j)
+      delta += ct[j] * std::expm1(s[j]);
+    fn = std::log1p(delta);
+  }
+
+  return std::isfinite(fn) && p.is_finite();
 }
 
-// [[Rcpp::export]]
-List CRCPP(NumericMatrix z, NumericVector ct, NumericVector mu, double gamma, NumericVector lambda_init,
-           bool return_weights, bool deriv = false, double thresh = 1e-30, int itermax = 100, bool verbose = false,
-           double alpha = 0.3, double beta = 0.8, double backeps = 0.0, double grad_tol = 1e-12,
-           double step_tol = 0.0, double f_tol = 0.0, int stallmax = 5) {
-  const int n = z.nrow();
-  const int d = z.ncol();
 
-  // Check dimensions before constructing views of R memory.
-  if (n == 0 || d == 0) stop("CRCPP: z must not be empty.");
-  if (ct.size() != n) stop("CRCPP: The length of ct must match the number of rows in z.");
-  if (mu.size() != d) stop("CRCPP: The length of mu must match the number of columns in z.");
-  if (lambda_init.size() != d) stop("CRCPP: The length of lambda_init must match the number of columns in z.");
-  if (!std::isfinite(gamma) || gamma == 0.0 || gamma == -1.0) stop("CRCPP: gamma must be finite and different from -1 and 0.");
-  if (itermax < 1 || !std::isfinite(grad_tol) || grad_tol < 0.0)
-    stop("CRCPP: Invalid iteration limit or gradient tolerance.");
+// Covariance matrix under the implied probabilities
+static arma::mat ETcov(const arma::mat& Z, const arma::vec& p,
+                       const arma::vec& m) {
+  arma::mat Zc = Z.each_row() - m.t();
+  return Zc.t() * (Zc.each_col() % p);
+}
 
-  // Normalise the counts for the inner problem and keep their total for the exact score.
-  const arma::vec counts(ct.begin(), n, /*copy_aux_mem =*/ false);
-  const double N = arma::accu(counts);
-  if (!counts.is_finite() || arma::any(counts <= 0.0))
-    stop("CRCPP: Only finite, strictly positive weights are expected.");
-  if (!std::isfinite(N) || N <= 0.0) stop("CRCPP: Total weight must be finite and positive.");
-  const arma::vec w = counts / N;
-  arma::vec log_w(n);
-  const double log_N = std::log(N);
-  for (int i = 0; i < n; ++i)
-    log_w[i] = w[i] >= std::numeric_limits<double>::min() ? std::log(w[i]) : std::log(counts[i]) - log_N;
+struct ExponentialFit final : GELProblem {
+  explicit ExponentialFit(const GELInput& input);
+  NewtonValue evaluate(const arma::vec& lambda) const override;
+  List finish(const List& opt) override;
+  arma::vec w, log_w, v;
+};
 
-  // Equilibrate centred moment columns as in HD, leaving exact zero columns alone.
-  arma::mat Z(z.begin(), n, d, /*copy_aux_mem =*/ true);
-  const arma::rowvec target(mu.begin(), d, /*copy_aux_mem =*/ false);
-  Z.each_row() -= target;
-  if (!Z.is_finite()) stop("CRCPP: Non-finite centred observations.");
+NewtonValue ExponentialFit::evaluate(const arma::vec& lambda) const {
+  double fn;
+  arma::vec p;
+  arma::vec g(Z.n_cols);
+  arma::mat h(Z.n_cols, Z.n_cols);
+
+  if (ETtilt(lambda, Z, w, log_w, fn, p)) {
+    g = Z.t() * p;          // Tilted mean
+    h = ETcov(Z, p, g);     // Tilted covariance
+  } else {
+    fn = R_PosInf;
+    g.fill(NA_REAL);
+    h.fill(NA_REAL);       // Let line search reject this trial
+  }
+
+  return {fn, std::move(g), std::move(h)};
+}
+
+ExponentialFit::ExponentialFit(const GELInput& input)
+  : GELProblem(input), w(counts / N), log_w(arma::log(counts) - std::log(N)), v(d, arma::fill::zeros) {
+  if (!Z.is_finite()) stop("ETCPP: Non-finite centred observations.");
+
+  // Direction of the ray: v = (mu - wm) / ||mu - wm||
+  if (deriv) {
+    v = -Z.t() * w;
+    const double nn = arma::norm(v, 2);
+    if (nn > 0.0) v /= nn;
+  }
+
+  // Decide the starting lambda: use zero if the proposed value is worse
+  if (!start.is_finite()) stop("ETCPP: Non-finite lambda_init.");
+
+  if (arma::any(start != 0.0)) {
+    double f1;
+    arma::vec p1;
+    if (!ETtilt(start, Z, w, log_w, f1, p1) || f1 > 0.0) start.zeros();
+  }
+}
+
+List ExponentialFit::finish(const List& opt) {
+  NumericVector par = opt["par"];
+  const int it = opt["counts"];
+  int exitcode = opt["convergence"];
+  arma::vec lambda(par.begin(), d, /*copy_aux_mem =*/ false);
+
+  // Evaluate the log-partition function and probabilities at the solution
+  double phi;
+  arma::vec p, m;
+  const bool valid = ETtilt(lambda, Z, w, log_w, phi, p);
+
+  double logelr = R_NegInf;
+  double gradnorm = NA_REAL;
+  const double roundoff = 64.0 * std::numeric_limits<double>::epsilon();
+  const double resolution = std::sqrt(std::numeric_limits<double>::epsilon());
   const arma::vec units = moments::columnUnits(Z);
-  Z.each_row() /= units.t();
+  const arma::mat scaled = Z.each_row() / units.t();
+  bool near_face = false;
 
+  if (valid) {
+    m = Z.t() * p;
+    gradnorm = arma::norm(m, 2);
+
+    // Keep the optimiser tolerance in its original units and also check the
+    // moments in comparable units, so a small column cannot hide an imbalance.
+    const double tol = std::max(control.grad_tol, roundoff * std::max(1.0, arma::norm(arma::abs(Z).t() * p, 2)));
+    const double scaled_tol = std::max(control.grad_tol, roundoff * std::max(1.0, arma::norm(arma::abs(scaled).t() * p, 2)));
+    const double residual = arma::norm(scaled.t() * p, 2);
+    near_face = p.min() <= resolution || residual > resolution;
+
+    if (exitcode == 0) {
+      if (!std::isfinite(gradnorm) || gradnorm > tol || residual > scaled_tol ||
+          moments::massError(p, moments::Sign::positive) > resolution) {
+        exitcode = 3;
+      } else if (p.min() <= resolution) {
+        const arma::mat X(z.begin(), n, d, /*copy_aux_mem =*/ false);
+        if (moments::supportRankAmbiguous(scaled, p, units, X, target, std::max(roundoff, 8.0 * residual))) exitcode = 3;
+      }
+    }
+  } else if (exitcode == 0) {
+    exitcode = 3;
+  }
+
+  // Tiny residuals can occur on a proper face or in a nearly dependent moment
+  // direction. Only the original observations can verify a separating plane.
+  if ((exitcode != 0 || near_face || moments::illConditioned(scaled)) &&
+      moments::hullInfeasible(z, mu, scaled, units, lambda % units, true)) {
+    exitcode = 5;
+    par = NumericVector(d, NA_REAL);
+    gradnorm = NA_REAL;
+    if (control.verbose) warning("ET: A separating plane rules out a finite full-support tilt.");
+  }
+  if (exitcode == 0) {
+    logelr = N * phi;
+    if (!std::isfinite(logelr)) {
+      logelr = R_NegInf;
+      exitcode = 3;
+    }
+  }
+  if (control.verbose && exitcode == 3) warning("ET: Could not verify the probability mass and moment constraints.");
+
+  // Implied probabilities if asked for
+  Rcpp::RObject wts = R_NilValue;
+  if (return_weights) {
+    if (exitcode == 5) wts = NumericVector(n);
+    else if (valid) wts = NumericVector(p.begin(), p.end());
+    else wts = NumericVector(n, NA_REAL);
+  }
+
+  // Directional derivatives of the profiled log-ETR
+  Rcpp::RObject derivs = R_NilValue;
+  if (deriv) {
+    double first = NA_REAL, second = NA_REAL;
+
+    if (exitcode == 0) {
+      if (arma::norm(v, 2) == 0.0) {
+        first = second = 0.0;
+      } else {
+        first = -N * arma::dot(lambda, v);
+
+        arma::mat H = ETcov(Z, p, m);
+        arma::vec Hv;
+        if (arma::solve(Hv, H, v, arma::solve_opts::likely_sympd + arma::solve_opts::no_approx))
+          second = -N * arma::dot(v, Hv);
+        else if (control.verbose)
+          warning("ETCPP: Could not compute the second directional derivative.");
+      }
+    }
+
+    derivs = NumericVector::create(first, second);
+  }
+
+  return List::create(
+    _["logelr"] = logelr, _["lam"] = par, _["wts"] = wts,
+    _["deriv"] = derivs,
+    _["exitcode"] = exitcode, _["iter"] = it,
+    _["ndec"] = opt["ndec"], _["gradnorm"] = gradnorm
+  );
+}
+
+struct PowerFit final : GELProblem {
+  PowerFit(const GELInput& input, double gamma);
+  NewtonValue evaluate(const arma::vec& lambda) const override;
+  List finish(const List& opt) override;
+  const double gamma;
+  const bool hellinger;
+  const TiltFunction compute;
+  arma::vec w, log_w, units, face_normal, face_projection;
+  CRData data;
+  bool on_face;
+};
+
+NewtonValue PowerFit::evaluate(const arma::vec& lambda) const {
+  CRTilt tilt;
+  double fn = R_PosInf;
+  arma::vec gradient(Z.n_cols);
+  arma::mat hessian(Z.n_cols, Z.n_cols);
+
+  // The shared backtracking routine rejects trials outside the negative-power domain.
+  if (compute(lambda, data, tilt)) {
+    fn = tilt.objective;
+    gradient = Z.t() * tilt.mass;
+    hessian = crHessian(Z, tilt);
+    if (gamma > 0.0 && arma::any(tilt.mass == 0.0)) {
+      // Clipping can leave a gradient in directions the SVD would drop with
+      // the active Hessian alone. A small ridge lets backtracking move there.
+      hessian.diag() += 2e-9 * arma::norm(hessian, "inf");
+    }
+  } else {
+    gradient.fill(NA_REAL);
+    hessian.fill(NA_REAL);
+  }
+
+  return {fn, std::move(gradient), std::move(hessian)};
+}
+
+PowerFit::PowerFit(const GELInput& input, double gamma)
+  : GELProblem(input), gamma(gamma), hellinger(gamma == -0.5), compute(hellinger ? hdTilt : crTilt),
+    w(counts / N), log_w(n), face_normal(d, arma::fill::zeros), data{Z, w, log_w, face_projection, gamma} {
+  if (!Z.is_finite()) stop("Non-finite centred observations.");
+  if (!start.is_finite()) stop("Non-finite lambda_init.");
+  // HD also uses the general power evaluation during residual refinement.
+  if (hellinger) log_w = arma::log(w);
+  else {
+    const double log_N = std::log(N);
+    for (int i = 0; i < n; ++i)
+      log_w[i] = w[i] >= std::numeric_limits<double>::min() ? std::log(w[i]) : std::log(counts[i]) - log_N;
+  }
+  units = moments::columnUnits(Z);
+  Z.each_row() /= units.t();
   // At a coordinate hull face, feasibility fixes every off-face probability at
   // zero. Optimise on the face directly, keeping the original reference masses.
-  arma::vec face_normal(d, arma::fill::zeros);
   if (gamma > 0.0) {
     for (int j = 0; j < d; ++j) {
       const double lower = Z.col(j).min();
@@ -356,46 +509,39 @@ List CRCPP(NumericMatrix z, NumericVector ct, NumericVector mu, double gamma, Nu
       if (lower < 0.0 && upper == 0.0) face_normal[j] = 1.0;
     }
   }
-  const arma::vec face_projection = Z * face_normal;
-  const CRData data = {Z, w, log_w, face_projection, gamma};
-  const bool on_face = arma::any(face_projection < 0.0);
+  face_projection = Z * face_normal;
+  on_face = arma::any(face_projection < 0.0);
   const double face_mass = on_face ? arma::accu(w.elem(arma::find(face_projection == 0.0))) : 1.0;
-
-  // Keep the requested start only when admissible and no worse than the zero multiplier.
-  arma::vec start(lambda_init.begin(), d, /*copy_aux_mem =*/ true);
-  if (!start.is_finite()) stop("CRCPP: Non-finite lambda_init.");
   start %= units;
   CRTilt tilt;
   const double initial_objective = on_face ? -arma::accu(w.elem(arma::find(face_projection < 0.0))) / (gamma + 1.0) : 0.0;
   if (!start.is_finite() ||
-      (arma::any(start != 0.0) && (!crTilt(start, data, tilt) || tilt.objective > initial_objective)))
+      (arma::any(start != 0.0) && (!compute(start, data, tilt) || tilt.objective > initial_objective)))
     start.zeros();
 
-  // The shared optimiser uses the unnormalised moment gradient. Check the actual
-  // probability-weighted moment residual after the line search has finished.
-  // Disable zero relative tolerances, so equality after rounding cannot stop a fit
-  // while a small positive mass is being driven to a cutoff.
-  const double step_stop = step_tol == 0.0 ? -1.0 : step_tol;
-  const double fn_stop = f_tol == 0.0 ? -1.0 : f_tol;
-  List opt;
-  {
-    CRCallback context(data);
-    InternalFunction objective(&CRCallback::evaluate);
-    opt = dampedNewtonCPP(Function((SEXP)objective), NumericVector(start.begin(), start.end()), thresh * face_mass, itermax,
-                          verbose, alpha, beta, backeps, 0.125 * grad_tol * face_mass, step_stop, fn_stop, stallmax);
+  // Keep the tighter residual target and the original relative stopping rules.
+  stopping.thresh *= face_mass;
+  stopping.grad_tol = 0.125 * control.grad_tol * face_mass;
+  if (!hellinger) {
+    if (stopping.step_tol == 0.0) stopping.step_tol = -1.0;
+    if (stopping.f_tol == 0.0) stopping.f_tol = -1.0;
   }
+}
 
+List PowerFit::finish(const List& opt) {
+  CRTilt tilt;
   NumericVector par = opt["par"];
   arma::vec lambda(par.begin(), d, /*copy_aux_mem =*/ true);
   int exitcode = opt["convergence"];
   // Certify the stopping point by the moment residual, refining it if necessary.
   double certified = 0.0;
   if (exitcode <= 1 && lambda.is_finite()) {
+    // HD retains a partial refinement. General powers require certification
+    // before replacing the multiplier returned by Newton.
     arma::vec refined = lambda;
-    if (crRefine(refined, data, grad_tol, itermax, certified)) {
-      lambda = refined;
-      exitcode = 0;
-    }
+    const bool success = crRefine(refined, data, control.grad_tol, control.itermax, certified);
+    if (success || hellinger) lambda = refined;
+    if (success) exitcode = 0;
   }
   if (on_face) {
     // Recover a full-problem multiplier by moving along the supporting normal.
@@ -414,11 +560,11 @@ List CRCPP(NumericMatrix z, NumericVector ct, NumericVector mu, double gamma, Nu
     else lambda.fill(NA_REAL);
   }
   arma::vec original_lambda = lambda / units;
-  double score = R_NegInf;
+  double score = R_NegInf, root_A = NA_REAL;
   double gradnorm = NA_REAL;
   arma::vec p;
 
-  const bool valid_tilt = crTilt(lambda, data, tilt);
+  const bool valid_tilt = compute(lambda, data, tilt);
   const double S = valid_tilt ? arma::accu(tilt.mass) : 0.0;
   const bool valid = std::isfinite(S) && S > 0.0;
   const bool require_positive = gamma < 0.0;
@@ -429,7 +575,9 @@ List CRCPP(NumericMatrix z, NumericVector ct, NumericVector mu, double gamma, Nu
     const arma::vec moment = Z.t() * p;
     const double residual = arma::norm(moment, 2);
     gradnorm = arma::norm(moment % units, 2);
-    const double tol = std::max(crTolerance(data, tilt, S, grad_tol), certified);
+    const double tol = hellinger
+      ? std::max({control.grad_tol, 64.0 * std::numeric_limits<double>::epsilon() * std::max(1.0, arma::norm(arma::abs(Z).t() * p, 2)), certified})
+      : std::max(crTolerance(data, tilt, S, control.grad_tol), certified);
 
     // A rounded projection or a loss of visible rank signals a possible face.
     // Only the independent geometry check can turn this into a hull diagnosis.
@@ -457,19 +605,22 @@ List CRCPP(NumericMatrix z, NumericVector ct, NumericVector mu, double gamma, Nu
     exitcode = 5;
     original_lambda.fill(NA_REAL);
     gradnorm = NA_REAL;
-    if (verbose) warning("CR: A separating plane rules out a feasible fit.");
+    if (control.verbose) warning("%s", hellinger ? "HD: A separating plane rules out a finite full-support tilt." : "CR: A separating plane rules out a feasible fit.");
   }
 
   // At stationarity A=sum(w*t^(gamma+1)) equals S=sum(w*t). Applying the
   // dual value transformation to A keeps the small score near the weighted mean.
   if (exitcode == 0) {
-    score = crScore(crLogA(tilt, gamma + 1.0), gamma, N);
+    if (hellinger) {
+      root_A = std::sqrt(arma::dot(w, tilt.reciprocal));
+      score = N * (2.0 * tilt.objective / (1.0 + root_A));
+    } else score = crScore(crLogA(tilt, gamma + 1.0), gamma, N);
     if (!std::isfinite(score)) {
       exitcode = 3;
       score = R_NegInf;
     }
   }
-  if (verbose && exitcode == 3) warning("CR: Could not verify the probability mass and moment constraints.");
+  if (control.verbose && exitcode == 3) warning("%s: Could not verify the probability mass and moment constraints.", hellinger ? "HD" : "CR");
 
   RObject wts = R_NilValue;
   if (return_weights) {
@@ -500,7 +651,7 @@ List CRCPP(NumericMatrix z, NumericVector ct, NumericVector mu, double gamma, Nu
         // A ray directed across a hull face has no two-sided derivative.
         // The clipped optimum can have a non-unique normal moment multiplier there.
         bool crosses_face = (on_face && arma::dot(direction, face_normal) != 0.0) ||
-          (gamma > 0.0 && crCrossesFace(Z, p, direction, grad_tol));
+          (gamma > 0.0 && crCrossesFace(Z, p, direction, control.grad_tol));
 
         const arma::mat hessian = crHessian(Z, tilt);
         arma::vec solved;
@@ -514,16 +665,25 @@ List CRCPP(NumericMatrix z, NumericVector ct, NumericVector mu, double gamma, Nu
             crosses_face = residual > std::sqrt(std::numeric_limits<double>::epsilon()) * arma::norm(direction, 2);
           }
         }
-        if (!crosses_face) first = -N * (std::exp(-gamma * log_S) * slope);
+        if (hellinger) first = -N * (root_A * slope);
+        else if (!crosses_face) first = -N * (std::exp(-gamma * log_S) * slope);
         if (available && !(gamma > 1.0 && tilt.at_knot)) {
-          const double correction = gamma * slope;
-          const double curvature = arma::dot(direction, solved) + correction * correction / S;
-          second = -N * (std::exp((1.0 - gamma) * log_S) * curvature);
-        } else if (verbose) {
-          warning("CRCPP: Could not compute the second directional derivative.");
+          if (hellinger) {
+            const double half_slope = 0.5 * slope;
+            const double curvature = root_A * root_A * arma::dot(direction, solved) + half_slope * half_slope;
+            second = -N * (root_A * curvature);
+          } else {
+            const double correction = gamma * slope;
+            const double curvature = arma::dot(direction, solved) + correction * correction / S;
+            second = -N * (std::exp((1.0 - gamma) * log_S) * curvature);
+          }
+        } else if (control.verbose) {
+          warning("%s: Could not compute the second directional derivative.", hellinger ? "HDCPP" : "CRCPP");
         }
-        if (!std::isfinite(first)) first = NA_REAL;
-        if (!std::isfinite(second)) second = NA_REAL;
+        if (!hellinger) {
+          if (!std::isfinite(first)) first = NA_REAL;
+          if (!std::isfinite(second)) second = NA_REAL;
+        }
       }
     }
     derivs = NumericVector::create(first, second);
@@ -533,4 +693,11 @@ List CRCPP(NumericMatrix z, NumericVector ct, NumericVector mu, double gamma, Nu
   return List::create(_["logelr"] = score, _["lam"] = lambda_r, _["wts"] = wts, _["deriv"] = derivs,
                       _["exitcode"] = exitcode, _["iter"] = opt["counts"], _["ndec"] = opt["ndec"],
                       _["gradnorm"] = gradnorm);
+}
+
+} // namespace
+
+List fitPower(const GELInput& input, double gamma) {
+  if (gamma == 0.0) return ExponentialFit(input).solve();
+  return PowerFit(input, gamma).solve();
 }

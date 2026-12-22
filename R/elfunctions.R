@@ -152,7 +152,7 @@ EL0 <- function(z, mu = NULL, ct = NULL, shift = NULL, return.weights = FALSE,
     ordinary <- all(is.finite(shift[nonz]) & shift[nonz] == 0) &&
       (is.null(log.control$order) || !is.finite(log.control$order) || log.control$order == 0)
     control <- newtonControls(newtonFitArguments(newton.control, verbose)$newton.control)
-    fit <- boundedGELFit(as.matrix(z), mu, ct[nonz], nonz, lower, upper, 0, return.weights, deriv, control,
+    fit <- gelNativeFit(as.matrix(z), mu, ct[nonz], nonz, lower, upper, 0, return.weights, deriv, control,
                          scalar = TRUE, ordinary = ordinary)
     if (!is.null(fit)) return(fit)
   }
@@ -481,7 +481,6 @@ EL1 <- function(z, mu = NULL, ct = NULL, shift = NULL, lambda.init = NULL,
   }
 
   if (is.null(shift)) shift <- 0
-  if (is.null(shift)) shift <- 0
   if (length(shift) != 1L || !is.finite(shift)) stop("shift must be a finite numeric scalar.")
 
   if (length(lambda.init) == 0) lambda.init <- rep(0, d)
@@ -505,72 +504,68 @@ EL1 <- function(z, mu = NULL, ct = NULL, shift = NULL, lambda.init = NULL,
   nonz <- wghts$nonz
   if (length(nonz) == 0) stop("Processed weights ct must have at least one weight.")
 
-  if (!is.null(lower) || !is.null(upper)) {
-    fit <- boundedGELFit(z, mu, ct[nonz], nonz, lower, upper, lambda.init, return.weights, deriv, newton,
-                         ordinary = is.na(log.control$order) && shift == 0)
-    if (!is.null(fit)) return(fit)
-  }
-
-  znames <- rownames(z)
-  z <- z[nonz, , drop = FALSE]
-  ct <- ct[nonz]
-  log.control$lower <- log.control$lower[nonz]
-  log.control$upper <- log.control$upper[nonz]
-
-  # Strict coordinate separation provides a fast infeasibility certificate.
-  # The native ordinary solver also checks proper faces and oblique separations.
-  if (is.na(log.control$order) && shift == 0 && outsideMomentBox(z, mu, ct))
-    return(momentBoxFailure(n, d, znames, return.weights, deriv, verbose))
-
-  args <- c(list(z = z, ct = ct, mu = mu, shift = shift, lambda_init = lambda.init, return_weights = return.weights,
-                 order = log.control$order, lower = log.control$lower, upper = log.control$upper, deriv = deriv), newton)
-  ret <- do.call(ELCPP, args)
-
-  # Restore zero-weight observations
-  if (return.weights && !is.null(ret$wts)) {
-    wts <- numeric(n)
-    names(wts) <- znames
-    wts[nonz] <- ret$wts
-    ret$wts <- wts
-  }
-
-  if (ret$exitcode > 0) ret$logelr <- -Inf
-
-  return(ret)
+  gelNativeFit(z, mu, ct[nonz], nonz, lower, upper, lambda.init, return.weights, deriv, newton,
+               shift = shift, log.control = log.control)
 }
 
-# Match bounds to the same support as the processed counts. Euclidean likelihood
-# can keep zero counts on its variance support, but their bounded mass is fixed at zero.
-boundedGELFit <- function(z, mu, counts, nonz, lower, upper, lambda.init, return.weights, deriv, newton,
-                          gamma = -1, quartic = FALSE, vt = NULL, scalar = FALSE, ordinary = TRUE) {
+# Prepare the native view of the retained observations once. Explicitly vacuous
+# limits must preserve Brent's scalar fit and the signed Euclidean and quartic fits.
+gelNativeFit <- function(z, mu, counts, nonz, lower, upper, lambda.init, return.weights, deriv, newton,
+                         gamma = -1, quartic = FALSE, vt = NULL, scalar = FALSE, ordinary = TRUE,
+                         shift = 0, log.control = NULL) {
   n <- nrow(z)
-  if (!is.null(vt)) {
-    keep <- counts != 0
-    counts <- counts[keep]
-    vt <- vt[keep]
-    nonz <- nonz[keep]
+  euclidean <- !is.null(vt)
+  total <- if (euclidean) sum(counts) else NA_real_
+  bounded <- !is.null(lower) || !is.null(upper)
+  if (bounded) {
+    # Bounds are specified on the original rows. A zero Euclidean count can
+    # carry signed mass in an unrestricted fit, but its bounded mass is zero.
+    keep <- if (euclidean) which(counts != 0) else seq_along(nonz)
+    rows <- nonz[keep]
+    align <- function(bound) {
+      if (is.null(bound)) return(NULL)
+      if (!is.numeric(bound) || is.complex(bound) || !length(bound) %in% c(1L, n))
+        stop("The ratio bounds lower and upper must be numeric, with length one or the number of observations.")
+      if (length(bound) == 1L) bound else bound[rows]
+    }
+    lower <- align(lower)
+    upper <- align(upper)
+    bounded <- !(isTRUE(all(lower == 0)) && isTRUE(all(upper == Inf)))
+    if (bounded) {
+      if (!ordinary) stop("Ratio bounds require the ordinary, unshifted EL logarithm.")
+      if (euclidean) {
+        counts <- counts[keep]
+        vt <- vt[keep]
+        nonz <- rows
+      }
+    } else {
+      lower <- upper <- NULL
+    }
   }
-  limits <- list(ratio_lower = lower, ratio_upper = upper)
-  for (name in names(limits)) {
-    bound <- limits[[name]]
-    if (is.null(bound)) next
-    if (!is.numeric(bound) || is.complex(bound) || !length(bound) %in% c(1L, n))
-      stop("The ratio bounds lower and upper must be numeric, with length one or the number of observations.")
-    if (length(bound) != 1L) limits[[name]] <- bound[nonz]
+  if (scalar && !bounded) return(NULL)
+  active <- z[nonz, , drop = FALSE]
+  order <- log.control$order
+  if (is.null(order)) order <- NA_integer_
+
+  # Coordinate checks can settle a reduced-dual fit before Newton. The joint
+  # solver has its own feasibility test, which also accounts for the bounds.
+  if (!bounded && !quartic && !euclidean && is.na(order) && shift == 0 && all(is.finite(lambda.init))) {
+    box <- momentBoxStatus(active, mu, counts)
+    if (box == "exterior" || (box == "face" && gamma < 0 && gamma != -1))
+      return(momentBoxFailure(n, ncol(z), rownames(z), return.weights, deriv, newton$verbose, face = box == "face"))
   }
-  ret <- do.call(boundedGELCPP, c(list(z = z[nonz, , drop = FALSE], mu = mu, ct = counts, lambda_init = lambda.init,
-                                     return_weights = return.weights, deriv = deriv, gamma = gamma, quartic = quartic,
-                                     scalar = scalar, ordinary = ordinary, vt = vt), limits, newton))
-  if (is.null(ret)) return(NULL)
-  if (return.weights) {
+  ret <- GELCPP(z = active, mu = mu, ct = counts, lambda_init = lambda.init, return_weights = return.weights, newton_control = newton,
+                gamma = gamma, deriv = deriv, quartic = quartic, scalar = scalar, vt = vt, ratio_lower = lower, ratio_upper = upper,
+                shift = shift, order = order, log_lower = log.control$lower[nonz], log_upper = log.control$upper[nonz], total_count = total)
+  if (return.weights && !is.null(ret$wts)) {
     wts <- numeric(n)
     names(wts) <- rownames(z)
     wts[nonz] <- ret$wts
     ret$wts <- wts
   }
-
-  # Carry the diagnostics expected by the scalar and Euclidean interfaces.
-  if (scalar || !is.null(vt)) {
+  if (euclidean) attr(ret, "total.count") <- total
+  # The scalar and Euclidean interfaces present a root residual and a message.
+  if (bounded && (scalar || euclidean)) {
     ret$bracket <- c(-Inf, Inf)
     ret$message <- switch(as.character(ret$exitcode), "0" = "Successful bounded GEL fit.",
                           "1" = "Bounded GEL exhausted the iteration budget.",
@@ -759,32 +754,9 @@ euclideanData <- function(z, mu = NULL, ct = NULL, vt = NULL, shift = NULL, verb
 
 
 fitEuclidean <- function(z, mu, ct, vt, nonz, return.weights, verbose, lower = NULL, upper = NULL, newton.control = list()) {
-  # Analytical solution using the retained observations and normalised counts,
-  # scaled by the total count N as in EL1 (N = 1 if the counts have been re-normalised)
-  N <- sum(ct)
-  if (!is.null(lower) || !is.null(upper)) {
-    newton <- newtonControls(newtonFitArguments(newton.control, verbose)$newton.control)
-    verbose <- newton$verbose
-    fit <- boundedGELFit(z, mu, ct, nonz, lower, upper, numeric(ncol(z)), return.weights, FALSE, newton,
-                         gamma = 1, vt = vt)
-    if (!is.null(fit)) {
-      attr(fit, "total.count") <- N
-      return(fit)
-    }
-  }
-  ret <- EuLCPP(z = z[nonz, , drop = FALSE], mu = mu, ct = ct / N, vt = vt, return_weights = return.weights, verbose = verbose)
-  ret$logelr <- N * ret$logelr
-  attr(ret, "total.count") <- N
-
-  # Restore observations with zero variance weights
-  if (return.weights && !is.null(ret$wts)) {
-    wts <- numeric(nrow(z))
-    names(wts) <- rownames(z)
-    wts[nonz] <- ret$wts
-    ret$wts <- wts
-  }
-
-  return(ret)
+  control <- if (is.null(lower) && is.null(upper)) list(verbose = verbose) else
+    newtonControls(newtonFitArguments(newton.control, verbose)$newton.control)
+  gelNativeFit(z, mu, ct, nonz, lower, upper, numeric(ncol(z)), return.weights, FALSE, control, gamma = 1, vt = vt)
 }
 
 
@@ -922,47 +894,7 @@ ET <- function(z, mu = NULL, ct = NULL, lambda.init = NULL,
                return.weights = FALSE, deriv = FALSE,
                weight.control = list(allow.negative = FALSE, renormalise = FALSE, tolerance = NULL, truncate.to = 0),
                newton.control = list(), lower = NULL, upper = NULL) {
-  if (is.null(dim(z)) || is.data.frame(z)) z <- as.matrix(z)
-  n <- nrow(z)
-  d <- ncol(z)
-
-  if (!identical(weight.control, gelPreparedCounts)) {
-    if (length(mu) == 0) mu <- rep(0, d)
-    if (length(mu) != d) stop("The length of mu must be the same as the dimension of z.")
-  }
-  if (length(lambda.init) == 0) lambda.init <- rep(0, d)
-  if (length(lambda.init) != d) stop("The length of lambda.init must be the same as the dimension of z.")
-
-  newton <- newtonControls(newton.control)
-  verbose <- newton$verbose
-  wghts <- gelSolverWeights(ct, n, verbose, weight.control)
-  ct <- wghts$ct
-  nonz <- wghts$nonz
-
-  if (!is.null(lower) || !is.null(upper)) {
-    fit <- boundedGELFit(z, mu, ct[nonz], nonz, lower, upper, lambda.init, return.weights, deriv, newton, gamma = 0)
-    if (!is.null(fit)) return(fit)
-  }
-  active <- z[nonz, , drop = FALSE]
-  if (all(is.finite(lambda.init))) {
-    box <- momentBoxStatus(active, mu, ct[nonz])
-    if (box != "undetermined")
-      return(momentBoxFailure(n, d, rownames(z), return.weights, deriv, verbose, face = box == "face"))
-  }
-
-  ret <- do.call(ETCPP, c(list(z = active, ct = ct[nonz], mu = mu, lambda_init = lambda.init,
-                              return_weights = return.weights, deriv = deriv), newton))
-
-  # Restore zero-weight observations
-  if (return.weights && !is.null(ret$wts)) {
-    wts <- numeric(n)
-    names(wts) <- rownames(z)
-    wts[nonz] <- ret$wts
-    ret$wts <- wts
-  }
-
-  if (ret$exitcode > 0) ret$logelr <- -Inf
-  return(ret)
+  fitTilted(z, mu, ct, 0, lambda.init, return.weights, deriv, weight.control, newtonControls(newton.control), lower, upper)
 }
 
 
@@ -1036,46 +968,7 @@ HD <- function(z, mu = NULL, ct = NULL, lambda.init = NULL,
                return.weights = FALSE, deriv = FALSE,
                weight.control = list(allow.negative = FALSE, renormalise = FALSE, tolerance = NULL, truncate.to = 0),
                newton.control = list(), lower = NULL, upper = NULL) {
-  if (is.null(dim(z)) || is.data.frame(z)) z <- as.matrix(z)
-  n <- nrow(z)
-  d <- ncol(z)
-
-  if (!identical(weight.control, gelPreparedCounts)) {
-    if (length(mu) == 0) mu <- rep(0, d)
-    if (length(mu) != d) stop("The length of mu must be the same as the dimension of z.")
-  }
-  if (length(lambda.init) == 0) lambda.init <- rep(0, d)
-  if (length(lambda.init) != d) stop("The length of lambda.init must be the same as the dimension of z.")
-
-  # Apply the same truncation and count scaling as EL and ET before extracting the active rows.
-  newton <- newtonControls(newton.control, steptol = 0, ftol = 0)
-  verbose <- newton$verbose
-  weights <- gelSolverWeights(ct, n, verbose, weight.control)
-  nonz <- weights$nonz
-  counts <- weights$ct[nonz]
-  if (!is.null(lower) || !is.null(upper)) {
-    fit <- boundedGELFit(z, mu, counts, nonz, lower, upper, lambda.init, return.weights, deriv, newton, gamma = -0.5)
-    if (!is.null(fit)) return(fit)
-  }
-  active <- z[nonz, , drop = FALSE]
-
-  if (all(is.finite(lambda.init))) {
-    box <- momentBoxStatus(active, mu, counts)
-    if (box != "undetermined")
-      return(momentBoxFailure(n, d, rownames(z), return.weights, deriv, verbose, face = box == "face"))
-  }
-
-  ret <- do.call(HDCPP, c(list(z = active, ct = counts, mu = mu, lambda_init = lambda.init,
-                              return_weights = return.weights, deriv = deriv), newton))
-
-  # Reinsert excluded rows, preserving the original row names and order.
-  if (return.weights && !is.null(ret$wts)) {
-    wts <- numeric(n)
-    names(wts) <- rownames(z)
-    wts[nonz] <- ret$wts
-    ret$wts <- wts
-  }
-  return(ret)
+  fitTilted(z, mu, ct, -0.5, lambda.init, return.weights, deriv, weight.control, newtonControls(newton.control, steptol = 0, ftol = 0), lower, upper)
 }
 
 
@@ -1197,30 +1090,7 @@ QEL <- function(z, mu = NULL, ct = NULL, shift = NULL, lambda.init = NULL,
   nonz <- wghts$nonz
   if (length(nonz) == 0) stop("Processed weights ct must have at least one weight.")
 
-  if (!is.null(lower) || !is.null(upper)) {
-    fit <- boundedGELFit(z, mu, ct[nonz], nonz, lower, upper, lambda.init, return.weights, deriv, newton, quartic = TRUE)
-    if (!is.null(fit)) return(fit)
-  }
-
-  znames <- rownames(z)
-  z <- z[nonz, , drop = FALSE]
-  ct <- ct[nonz]
-
-  # No convex-hull or moment-box check: the quartic objective is finite for every mu
-  ret <- do.call(QELCPP, c(list(z = z, ct = ct, mu = mu, lambda_init = lambda.init, return_weights = return.weights,
-                               deriv = deriv), newton))
-
-  # Restore zero-weight observations
-  if (return.weights && !is.null(ret$wts)) {
-    wts <- numeric(n)
-    names(wts) <- znames
-    wts[nonz] <- ret$wts
-    ret$wts <- wts
-  }
-
-  if (ret$exitcode > 0) ret$logelr <- -Inf
-
-  return(ret)
+  gelNativeFit(z, mu, ct[nonz], nonz, lower, upper, lambda.init, return.weights, deriv, newton, quartic = TRUE)
 }
 
 
@@ -1578,42 +1448,31 @@ CR <- function(z, mu = NULL, ct = NULL, gamma = -1, return.weights = FALSE, newt
     # Extrapolation reuses the same controls for each target on a ray.
     control["deriv"] <- args["deriv"]
   }
-  if (!identical(control$weight.control, gelPreparedCounts)) {
-    data <- gelData(z, mu)
-    z <- data$z
-    mu <- data$mu
+  fitTilted(z, mu, ct, gamma, control$lambda.init, return.weights, control$deriv, control$weight.control, control$newton, lower, upper)
+}
+
+# ET, HD, and the remaining CR powers differ only in their numerical controls
+# and native objective. Preserve the active rows and count scale throughout.
+fitTilted <- function(z, mu, ct, gamma, lambda.init, return.weights, deriv, weight.control, newton, lower, upper) {
+  if (!identical(weight.control, gelPreparedCounts)) {
+    if (gamma == 0 || gamma == -0.5) {
+      # The standalone ET and HD interfaces also accept coercible matrices,
+      # including logical indicator moments.
+      if (is.null(dim(z)) || is.data.frame(z)) z <- as.matrix(z)
+      if (!length(mu)) mu <- numeric(ncol(z))
+      if (length(mu) != ncol(z)) stop("The length of mu must be the same as the dimension of z.")
+    } else {
+      data <- gelData(z, mu)
+      z <- data$z
+      mu <- data$mu
+    }
   }
-  n <- nrow(z)
   d <- ncol(z)
-  lambda.init <- control$lambda.init
-  if (length(lambda.init) == 0L) lambda.init <- rep(0, d)
+  if (length(lambda.init) == 0L) lambda.init <- numeric(d)
   if (length(lambda.init) != d) stop("The length of lambda.init must be the same as the dimension of z.")
-
-  verbose <- control$newton$verbose
-  weights <- gelSolverWeights(ct, n, verbose, control$weight.control)
+  weights <- gelSolverWeights(ct, nrow(z), newton$verbose, weight.control)
   nonz <- weights$nonz
-  counts <- weights$ct[nonz]
-  if (!is.null(lower) || !is.null(upper)) {
-    fit <- boundedGELFit(z, mu, counts, nonz, lower, upper, lambda.init, return.weights, control$deriv, control$newton,
-                         gamma = gamma)
-    if (!is.null(fit)) return(fit)
-  }
-  active <- z[nonz, , drop = FALSE]
-  if (all(is.finite(lambda.init))) {
-    box <- momentBoxStatus(active, mu, counts)
-    if (box == "exterior" || (gamma < 0 && box == "face"))
-      return(momentBoxFailure(n, d, rownames(z), return.weights, control$deriv, verbose, face = box == "face"))
-  }
-
-  ret <- do.call(CRCPP, c(list(z = active, ct = counts, mu = mu, gamma = gamma, lambda_init = lambda.init,
-                              return_weights = return.weights, deriv = control$deriv), control$newton))
-  if (return.weights && !is.null(ret$wts)) {
-    wts <- numeric(n)
-    names(wts) <- rownames(z)
-    wts[nonz] <- ret$wts
-    ret$wts <- wts
-  }
-  ret
+  gelNativeFit(z, mu, weights$ct[nonz], nonz, lower, upper, lambda.init, return.weights, deriv, newton, gamma = gamma)
 }
 
 
