@@ -189,3 +189,19 @@ test_that("SGEL validates local weights and missing rows introduced by subscript
   compact[[1L]]$idx[1L] <- length(z) + 1L
   expect_error(SGEL(rho, 0, z, sel.weights = compact, type = "CR", gamma = 0.6), "Non-finite observations")
 })
+
+
+test_that("SGEL reports the failed local fits together, and force keeps them in the sum", {
+  # The third observation has no neighbours, so its criterion cannot be continued.
+  y <- c(-2, -1, 0, 1, 3)
+  w <- matrix(1, 5, 5)
+  w[3, -3] <- 0
+  run <- function(...) SGEL(function(theta, data) data - theta, 0, y, sel.weights = w, type = "CR", gamma = 0.6, criterion = "gel",
+                            chull.fail = "taylor", attach.attributes = "all", ...)
+  failure <- tryCatch(run(), error = conditionMessage)
+  expect_warning(forced <- run(force = TRUE), failure, fixed = TRUE)
+  score <- crLocalGELScore(GEL(y, type = "CR", gamma = 0.6, weight.control = list(renormalise = TRUE))$logelr, 0.6, 1)
+  expect_equal(c(failure, attributes(forced)[c("ELRs", "exitcode")]),
+               list("SGEL failed in 1 of 5 local fits. Rows [3], exit code 4: There must be at least two unique observations for extrapolation.",
+                    ELRs = c(score, score, 0, score, score), exitcode = c(NA, NA, 4L, NA, NA)))
+})

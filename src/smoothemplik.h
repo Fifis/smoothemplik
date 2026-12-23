@@ -59,6 +59,8 @@ struct NewtonControl {
   bool verbose;
   double alpha, beta, backeps, grad_tol, step_tol, f_tol;
   int stallmax;
+  // The result explains its convergence code in `message`: 0 for success, 1 for an exhausted budget, 2 for a
+  // stalled line search, 4 for a failed matrix operation, and 5 for a stop on request. It always holds the last iterate.
   Rcpp::List minimise(const arma::vec& start, const NewtonObjective& objective, const NewtonStop& stop = nullptr) const;
 };
 

@@ -231,9 +231,12 @@ EL0 <- function(z, mu = NULL, ct = NULL, shift = NULL, return.weights = FALSE,
 #'   or Taylor-extended logarithm with the default `upper = Inf` then has a dual unbounded below,
 #'   and `logelr` is `-Inf`.
 #'   Code 6 indicates that the target has no finite EL fit under the ratio bounds.
+#'   A failed matrix operation is an error with code 4. Use [GEL()] with `force = TRUE` to obtain
+#'   the last iterate despite codes 1 to 4.
 #' - `iter` Number of iterations taken.
 #' - `ndec` Newton decrement (see Boyd & Vandenberghe).
 #' - `gradnorm` Norm of the gradient of log empirical likelihood.
+#' - `message` Character string that explains `exitcode`.
 #'
 #' @references
 #' \insertAllCited{}
@@ -282,7 +285,7 @@ EL1 <- function(z, mu = NULL, ct = NULL, shift = NULL, lambda.init = NULL,
 # fit and the signed Euclidean and quartic fits.
 gelNativeFit <- function(z, mu, counts, nonz, lower, upper, lambda.init, return.weights, deriv, newton,
                          gamma = -1, quartic = FALSE, vt = NULL, scalar = FALSE, shift = 0, order = NA_integer_,
-                         log.lower = NULL, log.upper = NULL, boundary.tolerance = 1e-9, verbose = FALSE) {
+                         log.lower = NULL, log.upper = NULL, boundary.tolerance = 1e-9, verbose = FALSE, force = FALSE) {
   n <- nrow(z)
   euclidean <- !is.null(vt)
   total <- if (euclidean) sum(counts) else NA_real_
@@ -330,17 +333,38 @@ gelNativeFit <- function(z, mu, counts, nonz, lower, upper, lambda.init, return.
     ret$wts <- wts
   }
   if (euclidean) attr(ret, "total.count") <- total
-  # The scalar and Euclidean interfaces present a root residual and a message.
+  # The scalar and Euclidean interfaces present a root residual.
   if (bounded && (scalar || euclidean)) {
     ret$bracket <- c(-Inf, Inf)
-    ret$message <- switch(as.character(ret$exitcode), "0" = "Successful bounded GEL fit.",
-                          "1" = "Bounded GEL exhausted the iteration budget.",
-                          "6" = "The target has no finite fit under the ratio bounds.",
-                          "Could not verify the mass, moments, and ratio bounds.")
     ret[c("gradnorm", "ndec")] <- NULL
     if (scalar) ret$estim.prec <- NA_real_ else ret$deriv <- NULL
   }
+
+  # With codes 1 to 4, the native fits return their last iterate. By default, a failed operation (code 4) is an
+  # error, and the other codes leave the criterion without a finite value. If forced, the iterate stays, and the
+  # mark tells the caller to warn about it. Brent's method has its own codes and always returns its result.
+  if (!brent && ret$exitcode > 0L && ret$exitcode < 5L) {
+    if (force) {
+      if (ret$exitcode == 4L || is.finite(ret$logelr)) attr(ret, "failed") <- TRUE
+    } else if (ret$exitcode == 4L) {
+      stop(gelFailure(ret$message))
+    } else {
+      ret$logelr <- -Inf
+      if (bounded) ret$lam[] <- NA_real_
+      if (bounded && quartic) ret$eta <- NA_real_
+    }
+  }
+  if (isTRUE(as.logical(newton$verbose)) && ret$exitcode != 0L && !isTRUE(attr(ret, "failed")))
+    warning("Exit code ", ret$exitcode, ": ", ret$message, call. = FALSE)
   ret
+}
+
+# A failed fit states its exit code and the reason in the same words, whether it stops or, if forced, only warns.
+# The class separates such failures, which valid data can cause, from invalid input, which is always an error.
+gelFailure <- function(explanation, exitcode = 4L) {
+  structure(class = c("gelFailure", "error", "condition"),
+            list(message = paste0("GEL failed (exit code ", exitcode, "): ", explanation), call = NULL,
+                 exitcode = exitcode, explanation = explanation))
 }
 
 #' Compute empirical likelihood on a trajectory
@@ -450,9 +474,11 @@ ctracelr <- function(z, ct = NULL, mu0, mu1, N = 5, verbose = FALSE, ..., newton
 #' If `weight.control$renormalise` is `TRUE`, the counts are normalised to sum to one,
 #' which divides `logelr` by \eqn{N}{N} and does not affect `lam` or the probabilities.
 #'
-#' @return A list with the same structure as that in [EL1()]. The
+#' @return A list with the elements `logelr`, `lam`, `wts`, `iter`, `exitcode`, and `message`, as in [EL1()],
+#'   together with `f.root`, the largest absolute moment residual, and `bracket`, which is always infinite. The
 #'   `"total.count"` attribute gives the processed count on the variance support.
-#'   Exit code 3 indicates that the fitted signed weights failed the
+#'   Exit code 1 indicates that too few observations have positive variance weights, and code 2 that the
+#'   moments are nearly collinear. Code 3 indicates that the fitted signed weights failed the
 #'   normalisation or scaled moment check, or that the score was non-finite.
 #' @seealso [EL1()]
 #' @export
@@ -521,9 +547,10 @@ euclideanData <- function(z, mu = NULL, ct = NULL, vt = NULL, shift = NULL, verb
 }
 
 
-fitEuclidean <- function(z, mu, ct, vt, nonz, return.weights, verbose, lower = NULL, upper = NULL, newton.control = list()) {
+fitEuclidean <- function(z, mu, ct, vt, nonz, return.weights, verbose, lower = NULL, upper = NULL, newton.control = list(),
+                         force = FALSE) {
   gelNativeFit(z, mu, ct, nonz, lower, upper, numeric(ncol(z)), return.weights, FALSE, newton.control,
-               gamma = 1, vt = vt, verbose = verbose)
+               gamma = 1, vt = vt, verbose = verbose, force = force)
 }
 
 
@@ -617,6 +644,7 @@ fitEuclidean <- function(z, mu, ct, vt, nonz, return.weights, verbose, lower = N
 #' - `ndec` Newton decrement.
 #' - `gradnorm` Euclidean norm of the probability-weighted
 #'   moment vector at the returned lambda.
+#' - `message` Character string that explains `exitcode`.
 #'
 #' In case of unsuccessful optimisation, `logelr` is set to
 #' `-Inf`. If requested, the probabilities at the last valid
@@ -707,7 +735,7 @@ ET <- function(z, mu = NULL, ct = NULL, lambda.init = NULL,
 #'
 #' @return A list with `logelr`, the fitted score, `lam`, the
 #' multiplier, and `wts`, the implied probabilities in the original row
-#' order if requested, or `NULL`. It also includes `exitcode`,
+#' order if requested, or `NULL`. It also includes `exitcode`, `message` (its explanation),
 #' `iter`, `ndec` (Newton decrement), and `gradnorm` (norm of
 #' the fitted moment residual in the original units). Exit code 0 indicates
 #' success, 1 indicates that the iteration limit was reached, 3 indicates an inaccurate or
@@ -805,6 +833,7 @@ HD <- function(z, mu = NULL, ct = NULL, lambda.init = NULL,
 #' - `iter` Number of iterations taken.
 #' - `ndec` Newton decrement.
 #' - `gradnorm` Euclidean norm of the constraint residuals at the returned multipliers.
+#' - `message` Character string that explains `exitcode`.
 #'
 #' In case of unsuccessful optimisation, `logelr` is set to `-Inf`.
 #'
@@ -1017,7 +1046,8 @@ eelFit <- function(z, mu, ct, evaluate, control, return.weights, deriv, verbose,
   bartlett <- control$bartlett
   if (control$order == 2L) {
     if (is.null(bartlett)) {
-      bartlett <- bartlettFactor(centred, weights = counts, centre = FALSE, bias.adj = total > 4)
+      bartlett <- tryCatch(bartlettFactor(centred, weights = counts, centre = FALSE, bias.adj = total > 4),
+                           error = function(e) NA_real_)
       if (!is.finite(bartlett) || bartlett <= 0) {
         message <- "Second-order EEL requires a positive finite Bartlett correction constant."
         if (strict) stop(message, call. = FALSE)
@@ -1240,7 +1270,7 @@ CR <- function(z, mu = NULL, ct = NULL, gamma = -1, return.weights = FALSE, newt
 crFit <- function(z, mu = NULL, ct = NULL, gamma = -1, lambda.init = NULL, return.weights = FALSE, deriv = FALSE,
                   weight.control = list(), newton = list(), lower = NULL, upper = NULL,
                   shift = NULL, log.control = NULL, quartic = FALSE, scalar = FALSE, boundary.tolerance = NULL,
-                  prepared = FALSE, verbose = FALSE) {
+                  prepared = FALSE, verbose = FALSE, force = FALSE) {
   # GEL and its continuations prepare a numeric matrix, a valid target, and processed counts themselves.
   if (!prepared) {
     # Coercible matrices include logical indicator moments.
@@ -1297,7 +1327,8 @@ crFit <- function(z, mu = NULL, ct = NULL, gamma = -1, lambda.init = NULL, retur
   gelNativeFit(z, mu, ct[nonz], nonz, lower, upper, lambda.init, return.weights, deriv, newton, gamma = gamma,
                quartic = quartic, scalar = scalar, shift = if (length(shift) > 1L) shift[nonz] else shift, order = order,
                log.lower = log.lower, log.upper = log.upper,
-               boundary.tolerance = if (is.null(boundary.tolerance)) 1e-9 else boundary.tolerance, verbose = verbose)
+               boundary.tolerance = if (is.null(boundary.tolerance)) 1e-9 else boundary.tolerance, verbose = verbose,
+               force = force)
 }
 
 
@@ -1337,7 +1368,8 @@ newtonControls <- function(control, verbose = FALSE, uses.newton = TRUE) {
 #'   solver. The unbounded [EL0()] fit accepts only `verbose` in this list.
 #' @param ... Additional arguments passed to the selected solver. Without ratio
 #'   bounds, [EL0()] ignores `lambda.init` with a warning.
-#' @return The selected solver's result, with its name in the `"method"` attribute.
+#' @return A list with the elements described in [EL0()] or [EL1()], depending on the solver, whose name is
+#'   in the `"method"` attribute.
 #' @seealso [GEL()], [EL0()], [EL1()]
 #' @examples
 #' EL(-4:5, mu = 0)
@@ -1394,6 +1426,11 @@ EL <- function(z, ct = NULL, mu = NULL, shift = NULL,
 #'   observations, or by one for an identically zero column. The solvers always scale their working
 #'   columns by the same rule, so the setting does not affect the other modes. Use `FALSE` to bypass
 #'   the scaling of the continuations.
+#' @param force Logical. Even valid data can defeat a fit, for example, if the Hessian overflows or
+#'   the moments are collinear. By default, this is an error that states the exit code and its meaning.
+#'   If `TRUE`, the error becomes a warning with the same text, and the function returns the last iterate
+#'   of the search. It then also returns, with a warning, the last iterates of the searches that otherwise
+#'   end with `logelr = -Inf` and an exit code from 1 to 3. Invalid input remains an error.
 #' @param ... Named arguments passed to the selected estimator.
 #'   For `type = "CR"`, supply the power as `gamma`. With extrapolation or
 #'   similarity mapping, `gamma` also accepts `"EL"`, `"ET"`, and `"HD"` as aliases for their usual powers.
@@ -1417,17 +1454,51 @@ EL <- function(z, ct = NULL, mu = NULL, shift = NULL,
 #' retained values to zero.
 #' Multipliers, derivatives, diagnostics, and splice limits use the original
 #' units at the interface. Optimiser tolerances apply in the solver's coordinates.
-#' @return The selected estimator's result, with its name in the `"method"`
-#'   attribute and any pseudo-observations in the `"point1"` and
-#'   `"point2"` attributes. Returned probabilities include the added rows.
-#'   The `"total.count"` attribute records the processed count used to
-#'   scale the score. With Taylor or Wald extrapolation, the result gives
-#'   the continued score in `logelr`; fitted probabilities, multipliers,
-#'   and optimiser diagnostics are unavailable for this mode.
-#'   With `"extended"`, `preimage` gives the fitted mean in the original
-#'   coordinates and `expansion` gives the applied factor. Returned weights
-#'   and multipliers correspond to the inverse image. A failed composite
-#'   inversion returns `logelr = -Inf` and `exitcode = 4L`.
+#'
+#' If `force = TRUE`, an unfinished fit need not satisfy the first-order conditions. Its `logelr` is
+#' the dual objective at the last iterate, which is an upper bound of the criterion at the optimum,
+#' and its `wts` need not sum to one or have the mean `mu`. If the treatment selected in `chull.fail`
+#' fails, the result is the fit at `mu` without it, with the exit code and the explanation of the failure.
+#' @return A list with the following elements:
+#'
+#' - `logelr` The criterion at `mu`: the logarithm of the empirical likelihood ratio or its analogue
+#'   for the selected estimator. It is zero if `mu` is the weighted mean of `z`, and `-Inf` if there is
+#'   no fit or the search has failed.
+#' - `lam` Vector of Lagrange multipliers of the moment conditions, usable only if `logelr` is finite.
+#' - `wts` Implied probabilities in the original order of the observations, followed by those of
+#'   the pseudo-observations. `NULL` unless `return.weights = TRUE`.
+#' - `deriv` First and second derivatives of `logelr` along the ray from the weighted mean to `mu`,
+#'   or with respect to `mu` for [EL0()]. `NULL` unless `deriv = TRUE`, and absent for [EuL()].
+#' - `exitcode` Integer reason for the termination, 0 for success (see *Exit codes* below).
+#' - `message` Character string that explains `exitcode`.
+#' - `iter` Number of iterations.
+#' - `ndec`, `gradnorm` Newton decrement and norm of the gradient at `lam` in the original units, for the
+#'   estimators that use Newton's method: [EL1()], [ET()], [HD()], [CR()], and [QEL()].
+#' - `f.root`, `bracket` Moment residual at `lam` and the search interval for `lam`, for [EL0()] and
+#'   [EuL()]. [EL0()] adds `estim.prec`, the estimated precision of `lam`.
+#' - `eta` Multiplier of the normalisation constraint, for [QEL()].
+#' - `preimage`, `expansion` Inverse image of `mu`, to which `lam` and `wts` correspond, and the
+#'   applied expansion factor, for `chull.fail = "extended"`.
+#'
+#' The attribute `"method"` is the name of the estimator, and `"total.count"` is the total processed
+#' count, which scales `logelr`. The attributes `"point1"` and `"point2"` are the pseudo-observations,
+#' if any. With Taylor or Wald extrapolation, `logelr` is the continued criterion, which has no
+#' probabilities, multipliers, or optimiser diagnostics.
+#' @section Exit codes:
+#' The estimators that use Newton's method and all the fits under ratio bounds share these codes:
+#'
+#' - 0: success;
+#' - 1: the iteration limit was reached;
+#' - 2: the line search stalled, which only a shifted or Taylor-extended logarithm can report;
+#' - 3: the probabilities or the moment conditions could not be verified;
+#' - 4: an operation failed during the search or during the treatment selected in `chull.fail`;
+#' - 5: no finite fit exists, because a plane separates `mu` from the observations;
+#' - 6: no finite fit exists under the ratio bounds.
+#'
+#' With codes 5 and 6, `-Inf` is the value of the criterion. With codes 1 to 3, it only marks a failed
+#' search, and `force = TRUE` returns the last iterate instead. Code 4 is an error unless
+#' `force = TRUE`, but a failed similarity mapping also returns `-Inf`. Without ratio bounds, [EL0()]
+#' and [EuL()] have their own codes, which `message` explains. Extrapolation returns `NA`.
 #' @references
 #' \insertAllCited{}
 #' @seealso [EL()], [CR()], [EEL()], [ExGEL1()], [ExGEL2()]
@@ -1442,7 +1513,7 @@ EL <- function(z, ct = NULL, mu = NULL, shift = NULL,
 GEL <- function(z, ct = NULL, mu = NULL, shift = NULL, type = c("EL", "EL1", "EL0", "EuL", "ET", "HD", "CR", "QEL"),
                 chull.fail = c("none", "taylor", "wald", "adjusted", "adjusted2", "balanced", "extended"),
                 return.weights = FALSE, verbose = FALSE, ..., weight.control = list(), exgel.control = list(), scale = TRUE,
-                newton.control = list(), eel.control = list(), lower = NULL, upper = NULL) {
+                newton.control = list(), eel.control = list(), lower = NULL, upper = NULL, force = FALSE) {
   type <- match.arg(type)
   chull.fail <- match.arg(chull.fail)
   args <- gelArguments(list(...))
@@ -1457,9 +1528,39 @@ GEL <- function(z, ct = NULL, mu = NULL, shift = NULL, type = c("EL", "EL1", "EL
     quartic <- if ("quartic" %in% names(args)) args[["quartic"]] else FALSE
     args[c("gamma", "quartic")] <- NULL
   } else quartic <- FALSE
-  options <- gelOptions(type, chull.fail, scale, gamma, eel.control, quartic)
+  options <- gelOptions(type, chull.fail, scale, gamma, eel.control, quartic, force)
   options$solver <- elDimension(options$solver, NCOL(z))
-  gelFit(z, ct, mu, options, args, shift, return.weights, verbose, weight.control, exgel.control, newton.control = newton.control)
+  fitter <- if (force) gelFitForced else gelFit
+  fit <- fitter(z, ct, mu, options, args, shift, return.weights, verbose, weight.control, exgel.control, newton.control = newton.control)
+  if (isTRUE(attr(fit, "failed"))) {
+    warning(conditionMessage(gelFailure(fit$message, fit$exitcode)), call. = FALSE)
+    attr(fit, "failed") <- NULL
+  }
+  fit
+}
+
+
+# GEL() and SGEL() call this function instead of gelFit() if the result is forced. A failed treatment of the convex
+# hull then gives way to the untreated fit at mu, which carries the exit code of the failure and its explanation.
+gelFitForced <- function(z, ct, mu, options, args = list(), ...) {
+  fit <- tryCatch(gelFit(z, ct, mu, options, args, ...), gelFailure = identity)
+  if (inherits(fit, "gelFailure")) {
+    failure <- fit[c("exitcode", "explanation")]
+  } else if (options$chull.fail == "extended" && fit$exitcode %in% 1:4 && fit$logelr == -Inf) {
+    failure <- fit[c("exitcode", "message")]  # The extended map returns its failures
+  } else {
+    return(fit)
+  }
+
+  transform <- args$.score.transform  # SGEL's change of criterion, which otherwise precedes a continuation
+  args$.score.transform <- NULL
+  options[c("chull.fail", "extrapolate")] <- list("none", FALSE)
+  options["eel.control"] <- list(NULL)
+  fit <- gelFit(z, ct, mu, options, args, ...)
+  if (!is.null(transform)) fit <- transform(fit, attr(fit, "total.count"))
+  fit[c("exitcode", "message")] <- failure
+  attr(fit, "failed") <- TRUE
+  fit
 }
 
 
@@ -1513,28 +1614,32 @@ gelFit <- function(z, ct, mu, options, args = list(), shift = NULL, return.weigh
       m <- drop(crossprod(g, cpos)) / N
       new.weight <- if (max(cpos) < 1) mean(cpos) else 1
 
-      if (chull.fail == "adjusted") {
-        points <- rbind(mu - max(1, log(N) / 2) * m)
-      } else if (chull.fail == "adjusted2") {
-        b <- bartlettFactor(g, weights = cpos, bias.adj = FALSE)
-        if (ncol(z) == 1L) {
-          points <- rbind(mu - b * m / 2)
-        } else {
-          components <- attr(b, "components")
-          points <- rbind(mu - components[1L] * m / 2, mu + components[2L] * m / 2)
+      # Valid data, such as collinear moments, can leave no place for the pseudo-observations.
+      tryCatch({
+        if (any(!is.finite(m))) stop("the weighted mean of the moments is not finite.")
+        if (chull.fail == "adjusted") {
+          points <- rbind(mu - max(1, log(N) / 2) * m)
+        } else if (chull.fail == "adjusted2") {
+          b <- bartlettFactor(g, weights = cpos, bias.adj = FALSE)
+          if (ncol(z) == 1L) {
+            points <- rbind(mu - b * m / 2)
+          } else {
+            components <- attr(b, "components")
+            points <- rbind(mu - components[1L] * m / 2, mu + components[2L] * m / 2)
+          }
+        } else if (any(m != 0)) {
+          denom <- if (max(cpos) < 1) N else N - 1
+          V <- crossprod(sqrt(cpos) * sweep(g, 2, m)) / denom
+          distance <- sqrt(drop(crossprod(m, solve(V, m))))
+          offset <- 1.6 * m / distance
+          points <- rbind(mu - offset, mu + 2 * m + offset)
+          # One copy of each artificial point reproduces integer replication.
+          if (any(cpos != floor(cpos))) new.weight <- mean(cpos)
         }
-      } else if (any(m != 0)) {
-        denom <- if (max(cpos) < 1) N else N - 1
-        V <- crossprod(sqrt(cpos) * sweep(g, 2, m)) / denom
-        distance <- sqrt(drop(crossprod(m, solve(V, m))))
-        offset <- 1.6 * m / distance
-        points <- rbind(mu - offset, mu + 2 * m + offset)
-        # One copy of each artificial point reproduces integer replication.
-        if (any(cpos != floor(cpos))) new.weight <- mean(cpos)
-      }
+        if (any(!is.finite(points))) stop("their coordinates are not finite.")
+      }, error = function(e) stop(gelFailure(paste("Could not construct the pseudo-observations:", conditionMessage(e)))))
 
       if (!is.null(points)) {
-        if (any(!is.finite(points))) stop("Non-finite pseudo-observations (NA, NaN, Inf) are not welcome.")
         if (scale) centred <- rbind(centred, sweep(unname(points), 2L, mu, "-"))
         z <- rbind(z, unname(points))
         ct <- c(ct, rep(new.weight, nrow(points)))
@@ -1618,7 +1723,8 @@ gelFit <- function(z, ct, mu, options, args = list(), shift = NULL, return.weigh
     score <- backend(z, mu, gamma, solver, exgel.control, inner, prepared = TRUE)
     # A continuation is a value of the criterion, with no associated fitted probabilities.
     res <- list(logelr = as.numeric(score), wts = NULL, lam = rep(NA_real_, ncol(z)),
-                gradnorm = NA_real_, exitcode = NA_integer_)
+                gradnorm = NA_real_, exitcode = NA_integer_,
+                message = "The continued criterion has no fitted probabilities, multipliers, or optimiser diagnostics.")
   } else {
     # Only the similarity mapping reaches here in scaled coordinates. A multivariate norm requires
     # the individual residuals, so temporary fitted weights recover them.
@@ -1626,7 +1732,7 @@ gelFit <- function(z, ct, mu, options, args = list(), shift = NULL, return.weigh
     need.weights <- restore.units && length(scales) > 1L
     fit.weights <- if (need.weights) TRUE else return.weights
     if (euclidean) {
-      res <- fitEuclidean(z, mu, eul$ct, eul$vt, eul$nonz, fit.weights, verbose, eul.lower, eul.upper, newton.control)
+      res <- fitEuclidean(z, mu, eul$ct, eul$vt, eul$nonz, fit.weights, verbose, eul.lower, eul.upper, newton.control, options$force)
     } else {
       # Unbounded scalar EL is Brent's method, which reads only verbose.
       scalar <- solver == "EL0"
@@ -1651,7 +1757,7 @@ gelFit <- function(z, ct, mu, options, args = list(), shift = NULL, return.weigh
         positive.weights <- gamma < 0
         res <- eelFit(z, mu, ct, evaluate, options$eel.control, fit.weights, deriv, verbose, positive.weights, scalar)
       } else {
-        res <- do.call(crFit, c(list(z = z, mu = mu, ct = ct, return.weights = fit.weights), fixed, args))
+        res <- do.call(crFit, c(list(z = z, mu = mu, ct = ct, return.weights = fit.weights, force = options$force), fixed, args))
       }
     }
     if (restore.units) {
@@ -1758,8 +1864,9 @@ elDimension <- function(solver, d) {
   solver
 }
 
-gelOptions <- function(type, chull.fail, scale, gamma, eel.control = list(), quartic = FALSE) {
+gelOptions <- function(type, chull.fail, scale, gamma, eel.control = list(), quartic = FALSE, force = FALSE) {
   if (!is.logical(scale) || length(scale) != 1L || is.na(scale)) stop("scale must be TRUE or FALSE.")
+  if (!is.logical(force) || length(force) != 1L || is.na(force)) stop("force must be TRUE or FALSE.")
   extrapolate <- chull.fail %in% c("taylor", "wald")
   extended <- chull.fail == "extended"
   estimator <- gelEstimator(type, gamma, quartic, aliases = extrapolate || extended || isTRUE(quartic))
@@ -1768,5 +1875,5 @@ gelOptions <- function(type, chull.fail, scale, gamma, eel.control = list(), qua
   if (extended && estimator$solver == "QEL")
     stop("Similarity mapping is unavailable for quartic empirical likelihood (QEL).", call. = FALSE)
   c(estimator, list(chull.fail = chull.fail, scale = scale, extrapolate = extrapolate,
-                    eel.control = if (extended) eelControls(eel.control)))
+                    eel.control = if (extended) eelControls(eel.control), force = force))
 }

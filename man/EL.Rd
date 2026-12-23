@@ -51,7 +51,8 @@ In a bounded fit, rows with zero processed counts have zero implied
 probability. Vacuous bounds select the ordinary fit.}
 }
 \value{
-The selected solver's result, with its name in the \code{"method"} attribute.
+A list with the elements described in \code{\link[=EL0]{EL0()}} or \code{\link[=EL1]{EL1()}}, depending on the solver, whose name is
+in the \code{"method"} attribute.
 }
 \description{
 Calls \code{\link[=EL0]{EL0()}} for a scalar moment and \code{\link[=EL1]{EL1()}} for vector moments.

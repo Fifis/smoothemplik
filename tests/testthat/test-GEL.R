@@ -141,3 +141,19 @@ test_that("Scaled Euclidean fits retain the variance-weight support", {
   expect_equal(fit[c("logelr", "wts", "lam", "f.root")], special[c("logelr", "wts", "lam", "f.root")])
   expect_true(fit$wts[3L] != 0 && fit$wts[6L] == 0)
 })
+
+test_that("force turns the error of a failed fit into a warning and returns the last iterate", {
+  # The squares of the third row overflow, so the first Newton step cannot be computed.
+  z <- cbind(c(-2, -1, 3e200, 1, 2), c(1, 3, -2e200, -3, 1))
+  failure <- tryCatch(GEL(z, type = "ET", upper = 4), error = conditionMessage)
+  expect_warning(fit <- GEL(z, type = "ET", upper = 4, force = TRUE),
+                 "GEL failed (exit code 4): Could not compute the Newton step, because the Hessian is not finite", fixed = TRUE)
+  expect_equal(c(failure, fit[c("exitcode", "logelr", "lam")]),
+               list(paste("GEL failed (exit code 4):", fit$message), exitcode = 4L, logelr = 0, lam = c(0, 0)))
+
+  # The gradient norm of an unfinished fit is in the original units.
+  z <- cbind(c(-2, -1, 3, 1, 2), 1000 * c(1, 3, -2, -3, 1))
+  mu <- c(0.4, 300)
+  last <- suppressWarnings(GEL(z, mu = mu, type = "EL1", newton.control = list(itermax = 1L), return.weights = TRUE, force = TRUE))
+  expect_equal(last$gradnorm, 5 * norm(crossprod(sweep(z, 2L, mu), last$wts), "F"))
+})

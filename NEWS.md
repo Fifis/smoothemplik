@@ -6,7 +6,6 @@ These bug fixes and features are scheduled for the upcoming releases.
 - BUG: LOO estimation: instead of dropping unique (X, Y) observations, leave each conditioning points (only X)
 - BUG: Fix the optimiser control argument in `bw.CV()`, add `log()` for non-negativity and better scaling.
 - BUG: `brent.cpp`, where `fsb = eval(fsb);` should become `fsb = eval(fsb);`? Check!
-- FEATURE: add message to the exit code of EL1/ET/HD/ECR
 - THEORY: Investigate if the weights ct in EuL must be renormalised or not; what yields the correct curvature?
 - FEATURE: de-duplicate weight validation; do it in R and pass clean non-zero weights to C++.
 - FEATURE: pass parameters to the backtracking optimiser via lists, not all arguments.
@@ -48,6 +47,8 @@ These bug fixes and features are scheduled for the upcoming releases.
 
 - Added bounded estimation for all types supported by `GEL()`: useful for bounded calibration
 - Added verification of EL probabilities before reporting success to handle convex-hull violations
+- Added `force = FALSE` to `GEL()` and `SGEL()`: if `TRUE`, a failed fit gives a warning and its last iterate instead of an error
+- All estimators now explain their exit code in `message`, and errors during a fit state both the code and the explanation
 - Fused all EL-like estimators into a single GEL C++ umbrella
 - Added a shared separating-plane check for all estimators
 - Added a compiled batch for `SGEL()` with `chull.fail = "none"`: one C++ call fits every local problem of a chunk

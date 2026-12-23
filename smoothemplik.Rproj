@@ -18,7 +18,7 @@ StripTrailingWhitespace: Yes
 
 BuildType: Package
 PackageUseDevtools: Yes
-PackageInstallArgs: --no-multiarch --with-keep.source
+PackageInstallArgs: --no-multiarch --with-keep.source --preclean
 PackageBuildArgs: --no-manual --compact-vignettes=gs+qpdf
 PackageCheckArgs: --no-manual --as-cran
 PackageRoxygenize: rd,collate,namespace

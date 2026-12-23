@@ -51,9 +51,11 @@ probability. Vacuous bounds select the ordinary fit.}
 the unrestricted fit accepts only \code{verbose}. An explicit \code{verbose} entry takes precedence in either fit.}
 }
 \value{
-A list with the same structure as that in \code{\link[=EL1]{EL1()}}. The
+A list with the elements \code{logelr}, \code{lam}, \code{wts}, \code{iter}, \code{exitcode}, and \code{message}, as in \code{\link[=EL1]{EL1()}},
+together with \code{f.root}, the largest absolute moment residual, and \code{bracket}, which is always infinite. The
 \code{"total.count"} attribute gives the processed count on the variance support.
-Exit code 3 indicates that the fitted signed weights failed the
+Exit code 1 indicates that too few observations have positive variance weights, and code 2 that the
+moments are nearly collinear. Code 3 indicates that the fitted signed weights failed the
 normalisation or scaled moment check, or that the score was non-finite.
 }
 \description{

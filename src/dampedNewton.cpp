@@ -2,6 +2,7 @@
 #include <limits>
 #include <algorithm>
 #include <cmath>
+#include <string>
 
 using namespace Rcpp;
 using namespace arma;
@@ -13,6 +14,7 @@ List NewtonControl::minimise(const arma::vec& start, const NewtonObjective& obje
 
   bool converged = false;
   bool separated = false, stalled = false;
+  std::string failure;  // Explains a failed matrix operation
   int iter = 0;
   double ndec = NA_REAL;
   double gradnorm = arma::norm(current.gradient, 2);
@@ -30,7 +32,15 @@ List NewtonControl::minimise(const arma::vec& start, const NewtonObjective& obje
     const arma::vec g = current.gradient;
 
     // Newton step (pseudo-inverse if singular); steepest descent if it is not a descent direction
-    arma::vec step = svdlmSolve(current.hessian, -g, 1e-9, 1e-100);
+    arma::vec step;
+    try {
+      step = svdlmSolve(current.hessian, -g, 1e-9, 1e-100);
+    } catch (const std::exception& error) {
+      // The search ends here, but its last iterate remains, and the caller decides whether to use it.
+      failure = std::string("Could not compute the Newton step") +
+        (current.hessian.is_finite() ? "" : ", because the Hessian is not finite") + " (" + error.what() + ")";
+      break;
+    }
     double gTp = arma::dot(g, step);
     const bool newton = step.is_finite() && std::isfinite(gTp) && gTp < 0.0;
     if (!newton) {
@@ -123,10 +133,26 @@ List NewtonControl::minimise(const arma::vec& start, const NewtonObjective& obje
     }
   }
 
+  int convergence = 1;
+  std::string message = "The iteration limit (itermax) was reached before convergence.";
+  if (!failure.empty()) {
+    convergence = 4;
+    message = failure;
+  } else if (separated) {
+    convergence = 5;
+    message = "The last point certifies that no solution exists.";
+  } else if (stalled) {
+    convergence = 2;
+    message = "The line search stalled before convergence.";
+  } else if (converged) {
+    convergence = 0;
+    message = "Successful convergence.";
+  }
+
   return List::create(
     _["par"]       = NumericVector(x.begin(), x.end()),
-    _["value"]     = current.value, _["counts"]    = iter, _["convergence"] = separated ? 5 : (stalled ? 2 : (converged ? 0 : 1)),
-    _["ndec"]      = ndec, _["gradnorm"]  = gradnorm
+    _["value"]     = current.value, _["counts"]    = iter, _["convergence"] = convergence,
+    _["ndec"]      = ndec, _["gradnorm"]  = gradnorm, _["message"] = message
   );
 }
 
@@ -141,7 +167,7 @@ List dampedNewtonCPP(Function fn, NumericVector par,
   // the engine's request for the Hessian at an accepted trial does not call R again.
   arma::vec last_x;
   NewtonValue last{};
-  return control.minimise(arma::vec(par.begin(), par.size(), false), [&](const arma::vec& x, bool) {
+  const List search = control.minimise(arma::vec(par.begin(), par.size(), false), [&](const arma::vec& x, bool) {
     if (last_x.n_elem == x.n_elem && arma::all(last_x == x)) return last;
     List result = fn(NumericVector(x.begin(), x.end()));
     NumericVector g = result["gradient"];
@@ -150,4 +176,7 @@ List dampedNewtonCPP(Function fn, NumericVector par,
     last = NewtonValue{as<double>(result["fn"]), arma::vec(g.begin(), g.size()), arma::mat(H.begin(), H.nrow(), H.ncol())};
     return last;
   });
+  if (as<int>(search["convergence"]) == 4)
+    stop("The damped Newton search failed (convergence code 4): %s", as<std::string>(search["message"]));
+  return search;
 }

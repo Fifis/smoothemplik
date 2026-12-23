@@ -86,6 +86,7 @@ directional derivatives along the ray towards \code{mu}
 \item \code{ndec} Newton decrement.
 \item \code{gradnorm} Euclidean norm of the probability-weighted
 moment vector at the returned lambda.
+\item \code{message} Character string that explains \code{exitcode}.
 }
 
 In case of unsuccessful optimisation, \code{logelr} is set to

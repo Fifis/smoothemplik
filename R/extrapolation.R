@@ -158,12 +158,12 @@ exgelTaylor <- function(z, mu, gamma, type, exgel.control, args, prepared = FALS
     } else if (nu == 4) {
       rgap <- mean(sort(dzu)[-1])*0.1  # Trimmed mean
     } else {
-      stop("There must be at least two unique observations for extrapolation.")
+      stop(gelFailure("There must be at least two unique observations for extrapolation."))
     }
     xmax0 <- zu[length(zu)] - rgap
     xmin0 <- zu[1] + rgap
-    if (xmin0 >= xmax0) stop("ExGEL1: wrong limit order (left ", xmin0, ", right ", xmax0,
-                             "). This should never be the case; please report this bug.")
+    if (xmin0 >= xmax0) stop(gelFailure(paste0("ExGEL1: wrong limit order (left ", xmin0, ", right ", xmax0,
+                                               "). This should never be the case; please report this bug.")))
 
     if (identical(control$xlim, "auto") && is.na(control$fmax)) {
       # No user xlim supplied, no user fmax supplied
@@ -214,7 +214,7 @@ exgelTaylor <- function(z, mu, gamma, type, exgel.control, args, prepared = FALS
     }
     if (any(i.left)) {
       fminlist <- fl(xmin)
-      if (!usable(fminlist, -1)) stop("ExGEL1 could not verify the value and curvature of the left splice.")
+      if (!usable(fminlist, -1)) stop(gelFailure("ExGEL1 could not verify the value and curvature of the left splice."))
       fp  <- fminlist$deriv[1]
       fpp <- fminlist$deriv[2]
       if (setup$type != "EL0") fp <- sign(xmin - wm) * fp
@@ -224,7 +224,7 @@ exgelTaylor <- function(z, mu, gamma, type, exgel.control, args, prepared = FALS
     }
     if (any(i.right)) {
       fmaxlist <- fl(xmax)
-      if (!usable(fmaxlist)) stop("ExGEL1 could not verify the value and curvature of the right splice.")
+      if (!usable(fmaxlist)) stop(gelFailure("ExGEL1 could not verify the value and curvature of the right splice."))
       fp  <- fmaxlist$deriv[1]
       fpp <- fmaxlist$deriv[2]
       if (setup$type != "EL0") fp <- sign(xmax - wm) * fp
@@ -278,7 +278,7 @@ exgelWald <- function(z, mu, gamma, type, exgel.control, args, prepared = FALSE)
   zc <- sweep(z, 2L, wm, "-")
   sigma <- crossprod(zc * sqrt(setup$ct / nc))
   chol.sigma <- tryCatch(chol(sigma), error = function(e) NULL)
-  if (is.null(chol.sigma) || any(!is.finite(chol.sigma))) stop("ExGEL2 requires positive-definite weighted covariance.")
+  if (is.null(chol.sigma) || any(!is.finite(chol.sigma))) stop(gelFailure("ExGEL2 requires positive-definite weighted covariance."))
 
   lower <- unname(apply(z, 2L, min))
   upper <- unname(apply(z, 2L, max))
@@ -301,7 +301,7 @@ exgelWald <- function(z, mu, gamma, type, exgel.control, args, prepared = FALSE)
   # F(s) = -2 log-ratio, so the exact Wald statistic on this ray is s^2.
   build <- function(v, cut = NULL, farthest = Inf) {
     scale <- sqrt(nc) * sqrt(sum(backsolve(chol.sigma, v, transpose = TRUE)^2))
-    if (!is.finite(scale) || scale <= 0) stop("ExGEL2 could not compute a finite Wald ray scale.")
+    if (!is.finite(scale) || scale <= 0) stop(gelFailure("ExGEL2 could not compute a finite Wald ray scale."))
     direction <- v / scale
     ray <- function(s, deriv = FALSE) evaluate(wm + s * direction, deriv)
     usable.cut <- function(fit) usable(fit, v[1L])
@@ -321,13 +321,13 @@ exgelWald <- function(z, mu, gamma, type, exgel.control, args, prepared = FALSE)
         at <- splice$fit
       }
     }
-    if (!usable.cut(at)) stop("ExGEL2 could not verify the value and curvature of the splice.")
+    if (!usable.cut(at)) stop(gelFailure("ExGEL2 could not verify the value and curvature of the splice."))
     f1 <- -2 * at$logelr
     sign <- if (setup$type == "EL0") v[1L] else 1
     p1 <- -2 * at$deriv[1L] * sign / scale
     curvature <- -2 * at$deriv[2L] / scale^2
     if (!all(is.finite(c(s1, f1, p1, curvature))) || s1 <= 0 || p1 <= 0 || curvature <= 0)
-      stop("ExGEL2 could not verify a convex interior splice.")
+      stop(gelFailure("ExGEL2 could not verify a convex interior splice."))
     splice <- list(s1 = s1, scale = scale, f1 = f1, p1 = p1, curvature = curvature)
     # A verified splice permits a Taylor continuation if the exponential bridge fails.
     taylorFallback <- function() {
@@ -576,7 +576,7 @@ exgelSample <- function(z, gamma, type, args, prepared) {
 }
 
 exgelReduce <- function(setup, targets) {
-  if (!setup$rank) stop("There must be at least two unique observations for extrapolation.")
+  if (!setup$rank) stop(gelFailure("There must be at least two unique observations for extrapolation."))
   # Work in the effective affine span when moments are redundant. A ray leaving
   # that span starts outside the hull and has no interior splice.
   basis <- setup$basis[, seq_len(setup$rank), drop = FALSE]
@@ -584,7 +584,7 @@ exgelReduce <- function(setup, targets) {
   reduced <- scaled %*% basis
   residual <- scaled - reduced %*% t(basis)
   if (any(sqrt(rowSums(residual^2)) > sqrt(.Machine$double.eps) * pmax(1, sqrt(rowSums(scaled^2)))))
-    stop("Extrapolation targets must lie in the affine span of the positive-weight observations.")
+    stop(gelFailure("Extrapolation targets must lie in the affine span of the positive-weight observations."))
   args <- setup$args
   if (length(args$lambda.init) == ncol(setup$z))
     args$lambda.init <- drop(crossprod(basis, setup$scale * args$lambda.init))
@@ -638,12 +638,12 @@ exgelUsable <- function(fit, transformed = FALSE, strict = FALSE, direction = 1,
 exgelBelowCut <- function(score, level) is.finite(score) & -2 * score <= level
 
 exgelInsideScore <- function(score) {
-  if (any(!is.finite(score))) stop("Could not verify the exact likelihood score inside the splice.", call. = FALSE)
+  if (any(!is.finite(score))) stop(gelFailure("Could not verify the exact likelihood score inside the splice."))
   score
 }
 
 exgelUnverifiedCut <- function(level) {
-  stop("Could not verify the requested EL cut-off (", format(level), ") on a ray that needs continuation.", call. = FALSE)
+  stop(gelFailure(paste0("Could not verify the requested EL cut-off (", format(level), ") on a ray that needs continuation.")))
 }
 
 exgelInteriorCut <- function(ray, radius, usable = exgelUsable) {
@@ -652,17 +652,17 @@ exgelInteriorCut <- function(ray, radius, usable = exgelUsable) {
     if (radius > 0 && usable(fit)) return(list(radius = radius, fit = fit))
     radius <- 0.75 * radius
   }
-  stop("Could not verify an interior GEL splice with two finite derivatives.")
+  stop(gelFailure("Could not verify an interior GEL splice with two finite derivatives."))
 }
 
 exgelRayCut <- function(ray, upper, level, usable = exgelUsable, extend = FALSE, strict = FALSE) {
   if (!is.finite(upper) || upper <= 0)
-    stop("Could not find a positive, finite range for the extrapolation ray.")
+    stop(gelFailure("Could not find a positive, finite range for the extrapolation ray."))
   lower <- 0
   objective <- function(radius) -2 * ray(radius)$logelr - level
   f.lower <- objective(0)
   if (!is.finite(f.lower) || f.lower >= 0)
-    stop("Could not evaluate the selected estimator at the weighted mean.")
+    stop(gelFailure("Could not evaluate the selected estimator at the weighted mean."))
 
   # Quartic EL is defined beyond the hull, so the data box need not bound a
   # level search. For probability-based GEL the same box is a geometric bound.

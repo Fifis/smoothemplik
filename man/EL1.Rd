@@ -95,9 +95,12 @@ Code 5 indicates a certified separating plane, so no strictly positive weights e
 or Taylor-extended logarithm with the default \code{upper = Inf} then has a dual unbounded below,
 and \code{logelr} is \code{-Inf}.
 Code 6 indicates that the target has no finite EL fit under the ratio bounds.
+A failed matrix operation is an error with code 4. Use \code{\link[=GEL]{GEL()}} with \code{force = TRUE} to obtain
+the last iterate despite codes 1 to 4.
 \item \code{iter} Number of iterations taken.
 \item \code{ndec} Newton decrement (see Boyd & Vandenberghe).
 \item \code{gradnorm} Norm of the gradient of log empirical likelihood.
+\item \code{message} Character string that explains \code{exitcode}.
 }
 }
 \description{

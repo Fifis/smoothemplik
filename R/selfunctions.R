@@ -31,6 +31,11 @@
 #' @param newton.control Newton settings passed to [GEL()] for each local fit.
 #' @param scale Logical. Apply [GEL()]'s moment scaling of the continuations separately to each local fit.
 #'   If `rho` also takes an argument named `scale`, supply it through the moment function itself.
+#' @param force Logical. By default, the local fits that [GEL()] cannot complete stop the evaluation with one error,
+#'   which states their rows, exit codes, and explanations. If `TRUE`, the error becomes a warning with the same text,
+#'   and the last iterates of those fits enter the sum. A warning then also covers the fits with exit codes 1 to 3, which
+#'   otherwise count as `bad.value`. An unfinished fit overstates its local criterion.
+#'   If `rho` also takes an argument named `force`, supply it through the moment function itself.
 #' @param kernel.args A list of arguments passed to `kernelWeights()` if
 #'   `sel.weights` is a function.
 #' @param minus If `TRUE`, negates the criterion for minimisation.
@@ -50,7 +55,7 @@
 #' `"residuals"` for the residuals (moment function values),
 #' `"lam"` for the Lagrange multipliers lambda in the EL problems,
 #' `"nabla"` for d/d(lambda)EL (should be close to zero because this must be true for any `theta`),
-#' `"exitcode"` for the `EL` exit codes (0 for success),
+#' `"exitcode"` for the exit codes of the local fits (0 for success), explained in the attribute `"message"` if any is not zero,
 #' `"probabilities"` for the matrix of weights (very large, not recommended for sample sizes larger than 2000).
 #' @param ... Passed to `rho`.
 #'
@@ -177,11 +182,11 @@ SGEL <- function(rho, theta, data, sel.weights = NULL,
                  bad.value = -Inf,
                  attach.attributes = c("none", "all", "ELRs", "residuals", "lam", "nabla", "exitcode", "probabilities"),
                  ..., gamma = -1, criterion = c("discrepancy", "gel"), exgel.control = list(), scale = TRUE,
-                 newton.control = list(), eel.control = list()
+                 newton.control = list(), eel.control = list(), force = FALSE
 ) {
   type       <- match.arg(type)
   chull.fail <- match.arg(chull.fail)
-  options <- gelOptions(type, chull.fail, scale, gamma, eel.control)
+  options <- gelOptions(type, chull.fail, scale, gamma, eel.control, force = force)
   extrapolate <- options$extrapolate
   # Reserve the new controls for CR while preserving existing moment-function arguments.
   if (type == "CR") {
@@ -293,6 +298,7 @@ SGEL <- function(rho, theta, data, sel.weights = NULL,
     }
   }
 
+  fitter <- if (force) gelFitForced else gelFit
   eval_one <- function(wrow) {
     # Subset whole observations for compact rows, retaining all moment columns.
     if (is.list(wrow) && !is.null(wrow$idx) && !is.null(wrow$ct)) {
@@ -305,9 +311,14 @@ SGEL <- function(rho, theta, data, sel.weights = NULL,
       checked.data <- TRUE
       counts <- as.numeric(wrow)
     }
-    gelFit(zi, counts, moments$mu, options, inner.args, return.weights = attach.probs,
-           weight.control = weight.control, exgel.control = exgel.control, checked.data = checked.data,
-           newton.control = newton.control)
+    # One report below covers all the failed rows, so mark a failure here instead of stopping at the first one.
+    tryCatch(fitter(zi, counts, moments$mu, options, inner.args, return.weights = attach.probs,
+                    weight.control = weight.control, exgel.control = exgel.control, checked.data = checked.data,
+                    newton.control = newton.control),
+             gelFailure = function(failure) {
+               structure(list(logelr = -Inf, lam = rep(NA_real_, d), gradnorm = NA_real_, exitcode = failure$exitcode,
+                              message = failure$explanation), failed = TRUE)
+             })
   }
 
   # Without a continuation, one native call fits the local GELs of a chunk, processing the counts as GEL does.
@@ -335,6 +346,8 @@ SGEL <- function(rho, theta, data, sel.weights = NULL,
   # Storage for the local fits
   logelr <- nabla <- total <- numeric(n)
   exitcode <- integer(n)
+  explanation <- character(n)
+  failed <- logical(n)
   lam <- matrix(NA_real_, d, n)
   probabilities <- vector("list", n)
   names.z <- rownames(moments$z)
@@ -404,13 +417,20 @@ SGEL <- function(rho, theta, data, sel.weights = NULL,
       } else {
         lapply(groups, fitColumns, csc = csc)
       }
+      # A forked worker returns its error as a value, so raise the first one here.
+      broken <- which(vapply(parts, inherits, NA, "try-error"))
+      if (length(broken)) stop(attr(parts[[broken[1L]]], "condition"))
       fits <- parts[[1L]]
       if (length(parts) > 1L) {
-        for (field in c("logelr", "exitcode", "nabla", "total", "wts")) {
+        for (field in c("logelr", "exitcode", "message", "nabla", "total", "wts")) {
           fits[[field]] <- do.call(c, lapply(parts, "[[", field))
         }
         fits$lam <- do.call(cbind, lapply(parts, "[[", "lam"))
       }
+      # Treat the last iterates of unfinished fits (codes 1 to 4) as gelNativeFit() does. EL0 has its own codes.
+      unfinished <- !scalar & fits$exitcode > 0L & fits$exitcode < 5L
+      fits$failed <- unfinished & (fits$exitcode == 4L | (force & is.finite(fits$logelr)))
+      if (!force) fits$logelr[unfinished] <- -Inf
       if (attach.probs) {
         # Align the weights with the original rows: every observation of a matrix row, the listed ones of a compact row.
         probabilities[inds] <- lapply(seq_len(m), function(r) {
@@ -434,8 +454,12 @@ SGEL <- function(rho, theta, data, sel.weights = NULL,
       } else {
         lapply(seq_along(inds), evaluateRow)
       }
+      broken <- which(vapply(fits, inherits, NA, "try-error"))
+      if (length(broken)) stop(attr(fits[[broken[1L]]], "condition"))
       fits <- list(logelr = vapply(fits, function(fit) as.numeric(fit$logelr), 0),
                    exitcode = unlist(lapply(fits, "[[", "exitcode")),
+                   message = vapply(fits, function(fit) fit$message, ""),
+                   failed = vapply(fits, function(fit) isTRUE(attr(fit, "failed")), NA),
                    lam = vapply(fits, function(fit) as.numeric(fit$lam), numeric(d)),
                    nabla = vapply(fits, function(fit) {
                      as.numeric(if (is.null(fit$gradnorm)) fit$f.root else fit$gradnorm)
@@ -449,11 +473,22 @@ SGEL <- function(rho, theta, data, sel.weights = NULL,
     }
     logelr[inds] <- fits$logelr
     exitcode[inds] <- fits$exitcode
+    explanation[inds] <- fits$message
+    failed[inds] <- fits$failed
     lam[, inds] <- fits$lam
     nabla[inds] <- fits$nabla
     total[inds] <- fits$total
 
     if (verbose) cat(sprintf("SGEL: processed chunk %d/%d.\n", k, length(chunk.list)))
+  }
+
+  # Group the failed rows by reason. The text is the same whether it stops the evaluation or, if forced, only warns.
+  if (any(failed)) {
+    reasons <- split(which(failed), paste0("exit code ", exitcode[failed], ": ", explanation[failed]))
+    report <- paste0("SGEL failed in ", sum(failed), " of ", n, " local fits. ",
+                     paste0("Rows [", vapply(reasons, toString, "", width = 60L), "], ", names(reasons), collapse = " "))
+    if (!force) stop(report, call. = FALSE)
+    warning(report, call. = FALSE)
   }
 
   # Convert each fitted row before summing. Smith's GEL score and the exact discrepancy share a row
@@ -471,7 +506,10 @@ SGEL <- function(rho, theta, data, sel.weights = NULL,
   if ("residuals" %in% attach.attributes || aa) attr(ret, "residuals") <- rho.series
   if ("lam" %in% attach.attributes || aa) attr(ret, "lam") <- as.vector(lam)
   if ("nabla" %in% attach.attributes || aa) attr(ret, "nabla") <- nabla
-  if ("exitcode" %in% attach.attributes || aa) attr(ret, "exitcode") <- exitcode
+  if ("exitcode" %in% attach.attributes || aa) {
+    attr(ret, "exitcode") <- exitcode
+    if (any(exitcode != 0L, na.rm = TRUE)) attr(ret, "message") <- explanation
+  }
   if (attach.probs) attr(ret, "probabilities") <- probabilities
 
   return(ret)

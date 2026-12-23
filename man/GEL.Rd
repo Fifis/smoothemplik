@@ -21,7 +21,8 @@ GEL(
   newton.control = list(),
   eel.control = list(),
   lower = NULL,
-  upper = NULL
+  upper = NULL,
+  force = FALSE
 )
 }
 \arguments{
@@ -83,19 +84,40 @@ by its normalised processed count. Supply scalars or vectors in the original
 row order. \code{NULL} means zero for \code{lower} and infinity for \code{upper}.
 In a bounded fit, rows with zero processed counts have zero implied
 probability. Vacuous bounds select the ordinary fit.}
+
+\item{force}{Logical. Even valid data can defeat a fit, for example, if the Hessian overflows or
+the moments are collinear. By default, this is an error that states the exit code and its meaning.
+If \code{TRUE}, the error becomes a warning with the same text, and the function returns the last iterate
+of the search. It then also returns, with a warning, the last iterates of the searches that otherwise
+end with \code{logelr = -Inf} and an exit code from 1 to 3. Invalid input remains an error.}
 }
 \value{
-The selected estimator's result, with its name in the \code{"method"}
-attribute and any pseudo-observations in the \code{"point1"} and
-\code{"point2"} attributes. Returned probabilities include the added rows.
-The \code{"total.count"} attribute records the processed count used to
-scale the score. With Taylor or Wald extrapolation, the result gives
-the continued score in \code{logelr}; fitted probabilities, multipliers,
-and optimiser diagnostics are unavailable for this mode.
-With \code{"extended"}, \code{preimage} gives the fitted mean in the original
-coordinates and \code{expansion} gives the applied factor. Returned weights
-and multipliers correspond to the inverse image. A failed composite
-inversion returns \code{logelr = -Inf} and \code{exitcode = 4L}.
+A list with the following elements:
+\itemize{
+\item \code{logelr} The criterion at \code{mu}: the logarithm of the empirical likelihood ratio or its analogue
+for the selected estimator. It is zero if \code{mu} is the weighted mean of \code{z}, and \code{-Inf} if there is
+no fit or the search has failed.
+\item \code{lam} Vector of Lagrange multipliers of the moment conditions, usable only if \code{logelr} is finite.
+\item \code{wts} Implied probabilities in the original order of the observations, followed by those of
+the pseudo-observations. \code{NULL} unless \code{return.weights = TRUE}.
+\item \code{deriv} First and second derivatives of \code{logelr} along the ray from the weighted mean to \code{mu},
+or with respect to \code{mu} for \code{\link[=EL0]{EL0()}}. \code{NULL} unless \code{deriv = TRUE}, and absent for \code{\link[=EuL]{EuL()}}.
+\item \code{exitcode} Integer reason for the termination, 0 for success (see \emph{Exit codes} below).
+\item \code{message} Character string that explains \code{exitcode}.
+\item \code{iter} Number of iterations.
+\item \code{ndec}, \code{gradnorm} Newton decrement and norm of the gradient at \code{lam} in the original units, for the
+estimators that use Newton's method: \code{\link[=EL1]{EL1()}}, \code{\link[=ET]{ET()}}, \code{\link[=HD]{HD()}}, \code{\link[=CR]{CR()}}, and \code{\link[=QEL]{QEL()}}.
+\item \code{f.root}, \code{bracket} Moment residual at \code{lam} and the search interval for \code{lam}, for \code{\link[=EL0]{EL0()}} and
+\code{\link[=EuL]{EuL()}}. \code{\link[=EL0]{EL0()}} adds \code{estim.prec}, the estimated precision of \code{lam}.
+\item \code{eta} Multiplier of the normalisation constraint, for \code{\link[=QEL]{QEL()}}.
+\item \code{preimage}, \code{expansion} Inverse image of \code{mu}, to which \code{lam} and \code{wts} correspond, and the
+applied expansion factor, for \code{chull.fail = "extended"}.
+}
+
+The attribute \code{"method"} is the name of the estimator, and \code{"total.count"} is the total processed
+count, which scales \code{logelr}. The attributes \code{"point1"} and \code{"point2"} are the pseudo-observations,
+if any. With Taylor or Wald extrapolation, \code{logelr} is the continued criterion, which has no
+probabilities, multipliers, or optimiser diagnostics.
 }
 \description{
 Selects a mean estimator from the GEL family and can extend the domain,
@@ -121,7 +143,31 @@ Columns use a divisor of one if scaling would overflow or round non-zero
 retained values to zero.
 Multipliers, derivatives, diagnostics, and splice limits use the original
 units at the interface. Optimiser tolerances apply in the solver's coordinates.
+
+If \code{force = TRUE}, an unfinished fit need not satisfy the first-order conditions. Its \code{logelr} is
+the dual objective at the last iterate, which is an upper bound of the criterion at the optimum,
+and its \code{wts} need not sum to one or have the mean \code{mu}. If the treatment selected in \code{chull.fail}
+fails, the result is the fit at \code{mu} without it, with the exit code and the explanation of the failure.
 }
+\section{Exit codes}{
+
+The estimators that use Newton's method and all the fits under ratio bounds share these codes:
+\itemize{
+\item 0: success;
+\item 1: the iteration limit was reached;
+\item 2: the line search stalled, which only a shifted or Taylor-extended logarithm can report;
+\item 3: the probabilities or the moment conditions could not be verified;
+\item 4: an operation failed during the search or during the treatment selected in \code{chull.fail};
+\item 5: no finite fit exists, because a plane separates \code{mu} from the observations;
+\item 6: no finite fit exists under the ratio bounds.
+}
+
+With codes 5 and 6, \code{-Inf} is the value of the criterion. With codes 1 to 3, it only marks a failed
+search, and \code{force = TRUE} returns the last iterate instead. Code 4 is an error unless
+\code{force = TRUE}, but a failed similarity mapping also returns \code{-Inf}. Without ratio bounds, \code{\link[=EL0]{EL0()}}
+and \code{\link[=EuL]{EuL()}} have their own codes, which \code{message} explains. Extrapolation returns \code{NA}.
+}
+
 \examples{
 GEL(1:9, mu = 12, chull.fail = "extended")
 GEL(1:9, mu = 12, chull.fail = "adjusted")

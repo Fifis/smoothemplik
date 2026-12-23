@@ -176,7 +176,8 @@ getParabola <- function(x, f, fp, fpp) {
 #' @return A list with the final parameters, objective, iteration count, Newton decrement, and gradient norm.
 #'   The `convergence` code is 0 when a stopping tolerance is met or any further decrease would be lost to
 #'   rounding, 1 when the iteration budget is exhausted, and 2 when the line search stalls although the
-#'   quadratic model still predicts a measurable decrease.
+#'   quadratic model still predicts a measurable decrease. The element `message` explains the code. If the Newton
+#'   step cannot be computed, for example, because the Hessian is not finite, the search stops with an error (code 4).
 #' @export
 #'
 #' @examples

@@ -23,6 +23,7 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <string>
 
 using namespace Rcpp;
 
@@ -73,7 +74,20 @@ List GELProblem::solve() {
   // Ordinary GEL members have an independent mass and moment certificate in finish().
   // Let that certificate decide a stalled iterate. A shifted or Taylor log has its own dual.
   if (as<int>(opt["convergence"]) == 2 && certifies_primal) opt["convergence"] = 0;
-  return finish(opt);
+  List fit = finish(opt);
+
+  // The optimiser explains the codes that it sets (1, 2, and 4). The certificate decides the others.
+  const int exitcode = fit["exitcode"];
+  std::string message = opt["message"];
+  if (exitcode == 0) {
+    message = "Successful convergence.";
+  } else if (exitcode == 3) {
+    message = "Could not verify the probability mass and moment constraints.";
+  } else if (exitcode == 5) {
+    message = "A separating plane shows that the target is not in the relative interior of the convex hull of the observations, so no finite fit exists.";
+  }
+  fit.push_back(message, "message");
+  return fit;
 }
 
 // The unit ray from the weighted mean towards the target, in working columns equal to the
@@ -486,19 +500,15 @@ List ExponentialFit::finish(const List& opt) {
     exitcode = 5;
     par = NumericVector(d, NA_REAL);
     gradnorm = NA_REAL;
-    if (control.verbose) warning("ET: A separating plane rules out strictly positive probabilities.");
   } else {
     const arma::vec original_lambda = lambda / units;
     par = NumericVector(original_lambda.begin(), original_lambda.end());
   }
-  if (exitcode == 0) {
-    logelr = N * phi;
-    if (!std::isfinite(logelr)) {
-      logelr = R_NegInf;
-      exitcode = 3;
-    }
+  if (valid && exitcode != 5) logelr = N * phi;
+  if (!std::isfinite(logelr)) {
+    logelr = R_NegInf;
+    if (exitcode == 0) exitcode = 3;
   }
-  if (control.verbose && exitcode == 3) warning("ET: Could not verify the probability mass and moment constraints.");
 
   // Implied probabilities if asked for
   Rcpp::RObject wts = R_NilValue;
@@ -687,19 +697,15 @@ List PowerFit::finish(const List& opt) {
     exitcode = 5;
     original_lambda.fill(NA_REAL);
     gradnorm = NA_REAL;
-    if (control.verbose) warning("%s: A separating plane rules out a feasible fit.", label);
   }
 
   // At stationarity A=sum(w*t^(gamma+1)) equals S=sum(w*t). Applying the
   // dual value transformation to A keeps the small score near the weighted mean.
-  if (exitcode == 0) {
-    score = crScore(crLogA(tilt, gamma + 1.0), gamma, N);
-    if (!std::isfinite(score)) {
-      exitcode = 3;
-      score = R_NegInf;
-    }
+  if (valid && exitcode != 5) score = crScore(crLogA(tilt, gamma + 1.0), gamma, N);
+  if (!std::isfinite(score)) {
+    score = R_NegInf;
+    if (exitcode == 0) exitcode = 3;
   }
-  if (control.verbose && exitcode == 3) warning("%s: Could not verify the probability mass and moment constraints.", label);
 
   RObject wts = R_NilValue;
   if (return_weights) {
@@ -765,7 +771,7 @@ List PowerFit::finish(const List& opt) {
 // All variance weights must be strictly positive.
 
 List fitEuclidean(const arma::mat& z, const arma::vec& mu, const arma::vec& ct, const arma::vec& vt,
-                  bool return_weights, bool verbose) {
+                  bool return_weights) {
   const arma::uword n = z.n_rows, k = z.n_cols;
   if (vt.n_elem != n) stop("The length of vt must match the number of rows in z.");
 
@@ -817,10 +823,10 @@ List fitEuclidean(const arma::mat& z, const arma::vec& mu, const arma::vec& ct, 
       const double tolerance = std::sqrt(std::numeric_limits<double>::epsilon());
       const double residual = arma::norm(scaled.t() * wvec - target / units, "inf");
       const double score = -0.5 * arma::dot(vt, arma::square(zlam));
+      if (std::isfinite(score)) logelr = score;
       if (std::isfinite(score) && std::isfinite(f_root) && residual <= tolerance &&
           moments::massError(wvec, moments::Sign::signed_weights) <= tolerance) {
         exitcode = 0;
-        logelr = score;
       } else {
         exitcode = 3;
       }
@@ -836,8 +842,6 @@ List fitEuclidean(const arma::mat& z, const arma::vec& mu, const arma::vec& ct, 
     "could not solve the linear system (quasi-collinear moment functions)",
     "could not verify the signed weights, moment constraints, and score"
   };
-
-  if (verbose && exitcode > 0) warning("%s", msgs[exitcode]);
 
   return List::create(
     _["logelr"] = logelr,
@@ -1001,16 +1005,8 @@ List QuarticFit::finish(const List& opt) {
     // Check the final residuals, allowing for floating-point error
     if (exitcode == 0 && !(p.is_finite() && std::isfinite(gradnorm) && relres(y) <= std::sqrt(std::numeric_limits<double>::epsilon()))) {
       exitcode = 3;
-      if (control.verbose) warning("QEL: Optimiser stopped before satisfying the constraints.");
     }
-
-    if (exitcode == 0) {
-      logelr = fn;
-      if (!std::isfinite(logelr)) {
-        logelr = R_NegInf;
-        exitcode = 3;
-      }
-    }
+    logelr = fn;
   } else if (exitcode == 0) {
     exitcode = 3;
   }
@@ -1434,6 +1430,7 @@ List fitBoundedGEL(NumericMatrix z, const NumericVector& mu, const arma::vec& q,
   bool infeasible = exterior || (require_positive && arma::any(capped_upper == 0.0)) || arma::any(lower > capped_upper) ||
     arma::accu(mass_lower) > 1.0 + 64.0 * eps || arma::accu(mass_upper) < 1.0 - 64.0 * eps;
   bool valid = false;
+  std::string failure;
   double f_root = NA_REAL;
   arma::vec p;
   if (!infeasible) {
@@ -1454,8 +1451,10 @@ List fitBoundedGEL(NumericMatrix z, const NumericVector& mu, const arma::vec& q,
     List opt = stopping.minimise(theta, [&](const arma::vec& trial, bool hessian) { return fit.objective(trial, hessian); });
     iter = opt["counts"];
     ndec = opt["ndec"];
-    NumericVector par = opt["par"];
-    theta = arma::vec(par.begin(), par.size(), false);
+    // The refinement below solves its own equations, so it can still complete a search whose Newton step failed.
+    if (as<int>(opt["convergence"]) == 4) failure = as<std::string>(opt["message"]);
+    const NumericVector par = opt["par"];
+    theta = arma::vec(par.begin(), par.size());  // A copy, because the refinement works in place
     arma::vec curvature;
     fit.tilt(X * theta, p, &curvature);
     arma::vec g = fit.gradient(p);
@@ -1475,6 +1474,12 @@ List fitBoundedGEL(NumericMatrix z, const NumericVector& mu, const arma::vec& q,
       infeasible = boundedGELSeparated(Z, mass_lower, mass_upper, theta.tail(d));
     if ((!valid || (require_positive && p.min() < 64.0 * eps)) && !infeasible)
       infeasible = moments::hullInfeasible(z, mu, Z, units, theta.tail(d), require_positive);
+    if (!valid && !infeasible && !failure.empty()) {
+      // The refinement could not complete the search either, and it may have diverged. Return to the last Newton iterate.
+      theta = arma::vec(par.begin(), par.size());
+      fit.tilt(X * theta, p);
+      g = fit.gradient(p);
+    }
 
     const arma::vec lambda = multiplier_sign * theta.tail(d) / units;
     const arma::vec residual = g.tail(d) % units;
@@ -1483,45 +1488,58 @@ List fitBoundedGEL(NumericMatrix z, const NumericVector& mu, const arma::vec& q,
     if (quartic) gradnorm = std::hypot(gradnorm, g[0]);
     if (scalar) f_root = -N * residual[0];
     if (!v.is_empty()) f_root = arma::norm(residual, "inf");
-    if (valid && !infeasible && lambda.is_finite()) {
-      score = N * fit.score(p);
-      valid = std::isfinite(score);
-      if (valid) {
-        lam = NumericVector(lambda.begin(), lambda.end());
-        eta = theta[0];
+    valid = valid && !infeasible && lambda.is_finite();
+    if (!infeasible) {
+      score = N * (valid ? fit.score(p) : fit.objective(theta, false).value);
+      lam = NumericVector(lambda.begin(), lambda.end());
+      eta = theta[0];
+      if (!std::isfinite(score)) {
+        score = R_NegInf;
+        valid = false;
       }
-      if (valid && deriv && !corrected) {
-        bool knot = false;
-        arma::vec trial, ray;
-        fit.tilt(X * theta, trial, nullptr, nullptr, &knot);
-        // The scalar interface differentiates along its target coordinate, the others along the ray.
-        if (!scalar && !targetRay(Z, q, units, ray)) {
-          derivs = NumericVector::create(0.0, 0.0);
-        } else {
-          // The intercept absorbs the translation of the centred design.
-          // The radial curvature is minus the inverse free-row Hessian along the ray.
-          arma::vec direction(d + 1, arma::fill::zeros);
-          if (scalar) direction[1] = 1.0 / units[0]; else direction.tail(d) = ray;
-          const double slope = arma::dot(theta, direction);
-          double second = NA_REAL;
-          if (raySecondDerivative(X, curvature, 1.0, slope, direction, second))
-            derivs = NumericVector::create(N * slope, knot ? NA_REAL : N * second);
-        }
+    }
+    if (valid && deriv && !corrected) {
+      bool knot = false;
+      arma::vec trial, ray;
+      fit.tilt(X * theta, trial, nullptr, nullptr, &knot);
+      // The scalar interface differentiates along its target coordinate, the others along the ray.
+      if (!scalar && !targetRay(Z, q, units, ray)) {
+        derivs = NumericVector::create(0.0, 0.0);
+      } else {
+        // The intercept absorbs the translation of the centred design.
+        // The radial curvature is minus the inverse free-row Hessian along the ray.
+        arma::vec direction(d + 1, arma::fill::zeros);
+        if (scalar) direction[1] = 1.0 / units[0]; else direction.tail(d) = ray;
+        const double slope = arma::dot(theta, direction);
+        double second = NA_REAL;
+        if (raySecondDerivative(X, curvature, 1.0, slope, direction, second))
+          derivs = NumericVector::create(N * slope, knot ? NA_REAL : N * second);
       }
-    } else {
-      valid = false;
     }
   }
 
-  const int exitcode = infeasible ? 6 : (valid ? 0 : (iter == control.itermax ? 1 : 3));
-  if (control.verbose && exitcode == 6) warning("The target has no finite GEL fit under the supplied ratio bounds.");
-  if (control.verbose && exitcode == 3) warning("Could not verify the mass, moments, and ratio bounds.");
+  int exitcode = 3;
+  std::string message = "Could not verify the mass, moments, and ratio bounds.";
+  if (infeasible) {
+    exitcode = 6;
+    message = "The target has no finite fit under the ratio bounds.";
+  } else if (valid) {
+    exitcode = 0;
+    message = "Successful bounded GEL fit.";
+  } else if (!failure.empty()) {
+    exitcode = 4;
+    message = failure;
+  } else if (iter == control.itermax) {
+    exitcode = 1;
+    message = "Bounded GEL exhausted the iteration budget (itermax).";
+  }
   if (return_weights)
     wts = infeasible ? NumericVector(z.nrow()) : NumericVector(p.begin(), p.end());
-  List result = List::create(_["logelr"] = valid ? score : R_NegInf, _["lam"] = lam, _["wts"] = wts, _["deriv"] = derivs,
+  List result = List::create(_["logelr"] = score, _["lam"] = lam, _["wts"] = wts, _["deriv"] = derivs,
                              _["exitcode"] = exitcode, _["iter"] = iter, _["ndec"] = ndec, _["gradnorm"] = infeasible ? NA_REAL : gradnorm);
   if (scalar || !v.is_empty()) result["f.root"] = infeasible ? NA_REAL : f_root;
   if (quartic) result["eta"] = eta;
+  result["message"] = message;
   return result;
 }
 
@@ -1602,11 +1620,11 @@ EmpiricalFit::EmpiricalFit(const GELInput& input, const ELLog& log)
     const arma::uvec face = arma::find((lower_moment >= 0.0 && upper_moment > 0.0) ||
                                       (upper_moment <= 0.0 && lower_moment < 0.0));
     if (!face.is_empty()) {
-      if (control.verbose) warning("EL1: A coordinate plane rules out strictly positive probabilities on the eligible support.");
       early = List::create(_["logelr"] = R_NegInf, _["lam"] = NumericVector(d, NA_REAL),
                           _["wts"] = return_weights ? RObject(NumericVector(n)) : RObject(R_NilValue),
                           _["deriv"] = deriv ? RObject(NumericVector(2, NA_REAL)) : RObject(R_NilValue),
-                          _["exitcode"] = 5, _["iter"] = 0, _["ndec"] = NA_REAL, _["gradnorm"] = NA_REAL);
+                          _["exitcode"] = 5, _["iter"] = 0, _["ndec"] = NA_REAL, _["gradnorm"] = NA_REAL,
+                          _["message"] = "The target is on a boundary of the positive-weight support.");
       return;
     }
   }
@@ -1675,8 +1693,11 @@ List EmpiricalFit::finish(const List& opt) {
         if (visible.n_elem < p.n_elem) {
           // A fit supported numerically by a lower-dimensional subset is ambiguous
           // unless a plane has been certified. Do not equate rank loss to infeasibility.
+          // An unknown rank leaves the fit unverified, too.
           const double rank_tol = std::max(n, d) * eps * arma::norm(Z, "fro");
-          if (arma::rank(Z.rows(visible), rank_tol) < arma::rank(Z, rank_tol)) exitcode = 3;
+          arma::uword visible_rank = 0, full_rank = 0;
+          const bool known = arma::rank(visible_rank, Z.rows(visible), rank_tol) && arma::rank(full_rank, Z, rank_tol);
+          if (!known || visible_rank < full_rank) exitcode = 3;
         }
       } else {
         exitcode = 3;
@@ -1686,9 +1707,10 @@ List EmpiricalFit::finish(const List& opt) {
       const arma::vec s = Z * lambda;
       logelr = 0.0;
       for (arma::uword i = 0; i < s.n_elem; ++i) logelr -= counts[i] * std::log1p(s[i]);
-      gradnorm = arma::norm((scaled.t() * p) % units, 2) * N;
     }
 
+    // The optimiser measures the gradient in its own units.
+    gradnorm = arma::norm((scaled.t() * p) % units, 2) * N;
     const arma::vec original_lambda = scaled_lambda / units;
     par = NumericVector(original_lambda.begin(), original_lambda.end());
     if (infeasible) {
@@ -1696,11 +1718,9 @@ List EmpiricalFit::finish(const List& opt) {
       par = NumericVector(d, NA_REAL);
       gradnorm = NA_REAL;
       p.zeros();
-      if (control.verbose) warning("EL1: A separating plane rules out strictly positive probabilities on the eligible support.");
     } else if (exitcode == 0 && (!original_lambda.is_finite() || !std::isfinite(logelr))) {
       exitcode = 3;
     }
-    if (control.verbose && exitcode == 3) warning("EL1: Could not verify the probability mass and moment constraints.");
     if (return_weights) wts = NumericVector(p.begin(), p.end());
     if (deriv && exitcode != 0) derivs = NumericVector(2, NA_REAL);
   }
@@ -1710,7 +1730,6 @@ List EmpiricalFit::finish(const List& opt) {
     gradnorm = NA_REAL;
     if (return_weights) wts = NumericVector(n);
     if (deriv) derivs = NumericVector(2, NA_REAL);
-    if (control.verbose) warning("EL1: A separating plane makes the extended dual unbounded below.");
   }
 
   // The shifted and Taylor-log objectives retain their own implied-weight
@@ -1750,7 +1769,7 @@ List EmpiricalFit::finish(const List& opt) {
     }
   }
 
-  if (exitcode != 0 || !std::isfinite(logelr)) logelr = R_NegInf;
+  if (exitcode == 5 || !std::isfinite(logelr)) logelr = R_NegInf;
 
   return List::create(
     _["logelr"] = logelr, _["lam"] = par, _["wts"] = wts,
@@ -1790,6 +1809,7 @@ List fitEL0(const NumericMatrix& z, const NumericVector& ct, double mu, const EL
   // Without a search, the result reports a target outside the hull (code 5).
   double logelr = R_NegInf, lam = R_PosInf, scaled_lambda = NA_REAL, estim_prec = NA_REAL, f_root = NA_REAL;
   int iter = NA_INTEGER, exitcode = 5;
+  std::string failure;
   arma::vec bracket = {R_NegInf, R_PosInf}, wvec;
   if (n < 2) {
     exitcode = 6;
@@ -1823,8 +1843,9 @@ List fitEL0(const NumericMatrix& z, const NumericVector& ct, double mu, const EL
     BrentRoot root{};
     try {
       root = brentZeroCore(slope, bracket[0], bracket[1], slope(bracket[0]), slope(bracket[1]), mode, eps, 100, verbose ? 2 : 0);
-    } catch (const std::exception&) {
+    } catch (const std::exception& error) {
       found = false;
+      failure = error.what();
     }
 
     if (found) {
@@ -1905,11 +1926,12 @@ List fitEL0(const NumericMatrix& z, const NumericVector& ct, double mu, const EL
     "mu is strictly in the convex hull of z, sum(weights) != 1 and/or weights < 0.",
     "Lambda search succeeded but some probabilities are not finite (division by zero?)"
   };
-  if (verbose && exitcode > 0) warning("%s", msgs[exitcode]);
+  std::string message = msgs[exitcode];
+  if (!failure.empty()) message += " " + failure;
   return List::create(_["logelr"] = logelr, _["lam"] = lam, _["wts"] = wts, _["iter"] = iter,
                       _["bracket"] = NumericVector(bracket.begin(), bracket.end()), _["estim.prec"] = estim_prec,
                       _["f.root"] = f_root, _["deriv"] = derivs, _["exitcode"] = exitcode,
-                      _["message"] = msgs[exitcode]);
+                      _["message"] = message);
 }
 
 // ---- Dispatch shared by single and batched fits ----
@@ -1951,16 +1973,14 @@ List coordinateBoxFailure(const GELInput& input, double gamma) {
     face = face || (lowest < highest && (target == lowest || target == highest));
   }
   if (!exterior && !(face && gamma < 0.0 && gamma != -1.0)) return List();
-  if (input.control.verbose) {
-    if (exterior) warning("The target is strictly outside the coordinate bounds of the positive-weight support.");
-    else warning("The target is on a boundary of the positive-weight support.");
-  }
+  const char* message = exterior ? "The target is strictly outside the coordinate bounds of the positive-weight support."
+                                 : "The target is on a boundary of the positive-weight support.";
   RObject wts = R_NilValue, derivs = R_NilValue;
   if (input.return_weights) wts = NumericVector(n);
   if (input.deriv) derivs = NumericVector(2, NA_REAL);
   return List::create(_["logelr"] = R_NegInf, _["lam"] = NumericVector(d, NA_REAL), _["wts"] = wts,
                       _["deriv"] = derivs, _["exitcode"] = 5, _["iter"] = 0, _["ndec"] = NA_REAL,
-                      _["gradnorm"] = NA_REAL);
+                      _["gradnorm"] = NA_REAL, _["message"] = message);
 }
 
 // The fits without ratio bounds or Euclidean closed form. Only ordinary EL reads the logarithm
@@ -1985,7 +2005,10 @@ List fitUnbounded(const GELInput& input, double gamma, bool quartic, bool scalar
 
 } // namespace
 
-// Every member enters here after the R interface has selected the eligible observations.
+// Every member enters here after the R interface has selected the eligible observations. A fit returns its exit code
+// with an explanation in `message`. An unfinished or unverified Newton-based fit (codes 1 to 4) returns its last
+// iterate, where `logelr` is the dual value, an upper bound of the log-ratio. gelNativeFit() and SGEL() in R then
+// report -Inf, an error, or, if forced, the iterate itself. Codes 5 and 6 certify that no finite fit exists.
 // The R callers pass quartic = true only with gamma = -1, and a non-zero shift or a
 // Taylor order only to ordinary EL. A non-vacuous ratio box selects the joint dual. Without
 // one, scalar = true selects the one-dimensional EL root finder of EL0.
@@ -2004,7 +2027,6 @@ List CRCPP(NumericMatrix z, NumericVector ct, NumericVector mu, NumericVector la
   if (!std::isfinite(gamma)) stop("gamma must be finite.");
   if (shift.size() != 1 && shift.size() != n) stop("shift must have length one or the number of retained observations.");
   if (!std::all_of(shift.begin(), shift.end(), [](double x) { return std::isfinite(x); })) stop("shift must be finite.");
-  const bool verbose = newton_control["verbose"];
   bool bounded = false;
   arma::vec L, U;
   if (ratio_lower.isNotNull() || ratio_upper.isNotNull()) {
@@ -2031,7 +2053,7 @@ List CRCPP(NumericMatrix z, NumericVector ct, NumericVector mu, NumericVector la
     const double total = NumericVector::is_na(total_count) ? arma::accu(counts) : total_count;
     const arma::vec q = counts / total;
     const arma::vec v = vt.isNull() ? q : as<arma::vec>(NumericVector(vt));
-    List result = fitEuclidean(as<arma::mat>(z), as<arma::vec>(mu), q, v, return_weights, verbose);
+    List result = fitEuclidean(as<arma::mat>(z), as<arma::vec>(mu), q, v, return_weights);
     result["logelr"] = total * as<double>(result["logelr"]);
     return result;
   }
@@ -2132,6 +2154,7 @@ List localGELCPP(NumericMatrix z, NumericVector mu, IntegerVector p, IntegerVect
   const NewtonControl control = readNewtonControl(newton_control);
   NumericVector logelr(fits), nabla(fits), total(fits);
   IntegerVector exitcode(fits);
+  CharacterVector message(fits);
   NumericMatrix lam(d, fits);
   List wts(return_weights ? fits : 0);
   const ELLog plain{NumericVector::create(0.0), NumericVector(), NumericVector(), NA_INTEGER};
@@ -2172,6 +2195,7 @@ List localGELCPP(NumericMatrix z, NumericVector mu, IntegerVector p, IntegerVect
     const List fit = fitUnbounded(input, gamma, quartic, scalar, plain, 1e-9);
     logelr[j] = as<double>(fit["logelr"]);
     exitcode[j] = as<int>(fit["exitcode"]);
+    message[j] = as<CharacterVector>(fit["message"])[0];
     const NumericVector multiplier = fit["lam"];
     for (int c = 0; c < d; ++c) lam(c, j) = multiplier[c];
     // SGEL's nabla is the gradient norm of a Newton fit and the dual derivative of a root finder.
@@ -2187,6 +2211,7 @@ List localGELCPP(NumericMatrix z, NumericVector mu, IntegerVector p, IntegerVect
       }
     }
   }
-  return List::create(_["logelr"] = logelr, _["exitcode"] = exitcode, _["lam"] = lam, _["nabla"] = nabla,
-                      _["total"] = total, _["wts"] = return_weights ? RObject(wts) : RObject(R_NilValue));
+  return List::create(_["logelr"] = logelr, _["exitcode"] = exitcode, _["message"] = message, _["lam"] = lam,
+                      _["nabla"] = nabla, _["total"] = total,
+                      _["wts"] = return_weights ? RObject(wts) : RObject(R_NilValue));
 }

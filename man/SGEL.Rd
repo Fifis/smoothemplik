@@ -29,7 +29,8 @@ SGEL(
   exgel.control = list(),
   scale = TRUE,
   newton.control = list(),
-  eel.control = list()
+  eel.control = list(),
+  force = FALSE
 )
 }
 \arguments{
@@ -83,7 +84,7 @@ otherwise, attaches certain attributes for diagnostics:
 \code{"residuals"} for the residuals (moment function values),
 \code{"lam"} for the Lagrange multipliers lambda in the EL problems,
 \code{"nabla"} for d/d(lambda)EL (should be close to zero because this must be true for any \code{theta}),
-\code{"exitcode"} for the \code{EL} exit codes (0 for success),
+\code{"exitcode"} for the exit codes of the local fits (0 for success), explained in the attribute \code{"message"} if any is not zero,
 \code{"probabilities"} for the matrix of weights (very large, not recommended for sample sizes larger than 2000).}
 
 \item{...}{Passed to \code{rho}.}
@@ -105,6 +106,12 @@ If \code{rho} also takes an argument named \code{scale}, supply it through the m
 \item{newton.control}{Newton settings passed to \code{\link[=GEL]{GEL()}} for each local fit.}
 
 \item{eel.control}{Similarity mapping controls passed to \code{\link[=GEL]{GEL()}} for \code{chull.fail = "extended"}.}
+
+\item{force}{Logical. By default, the local fits that \code{\link[=GEL]{GEL()}} cannot complete stop the evaluation with one error,
+which states their rows, exit codes, and explanations. If \code{TRUE}, the error becomes a warning with the same text,
+and the last iterates of those fits enter the sum. A warning then also covers the fits with exit codes 1 to 3, which
+otherwise count as \code{bad.value}. An unfinished fit overstates its local criterion.
+If \code{rho} also takes an argument named \code{force}, supply it through the moment function itself.}
 }
 \value{
 The sum of the local criterion values, with diagnostic attributes if requested.

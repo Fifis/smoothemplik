@@ -70,7 +70,7 @@ probability. Vacuous bounds select the ordinary fit.}
 \value{
 A list with \code{logelr}, the fitted score, \code{lam}, the
 multiplier, and \code{wts}, the implied probabilities in the original row
-order if requested, or \code{NULL}. It also includes \code{exitcode},
+order if requested, or \code{NULL}. It also includes \code{exitcode}, \code{message} (its explanation),
 \code{iter}, \code{ndec} (Newton decrement), and \code{gradnorm} (norm of
 the fitted moment residual in the original units). Exit code 0 indicates
 success, 1 indicates that the iteration limit was reached, 3 indicates an inaccurate or

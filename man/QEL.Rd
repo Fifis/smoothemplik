@@ -86,6 +86,7 @@ and 3 indicates an inaccurate or non-finite numerical solution.
 \item \code{iter} Number of iterations taken.
 \item \code{ndec} Newton decrement.
 \item \code{gradnorm} Euclidean norm of the constraint residuals at the returned multipliers.
+\item \code{message} Character string that explains \code{exitcode}.
 }
 
 In case of unsuccessful optimisation, \code{logelr} is set to \code{-Inf}.
