@@ -54,9 +54,8 @@ row order. \code{NULL} means zero for \code{lower} and infinity for \code{upper}
 In a bounded fit, rows with zero processed counts have zero implied
 probability. Vacuous bounds select the ordinary fit.}
 
-\item{newton.control}{Newton settings described in \code{\link[=EL1]{EL1()}}. These are used
-for the bounded fit, except that an explicit \code{verbose} entry takes
-precedence over \code{verbose} in either fit.}
+\item{newton.control}{Newton settings described in \code{\link[=EL1]{EL1()}}. Without effective ratio bounds,
+the unrestricted fit accepts only \code{verbose}. An explicit \code{verbose} entry takes precedence in either fit.}
 
 \item{lambda.init}{Starting moment multiplier for the bounded fit, which uses
 the damped Newton method. Without ratio bounds, Brent's method needs only

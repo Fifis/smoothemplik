@@ -5,6 +5,10 @@ CRCPP <- function(z, ct, mu, lambda_init, return_weights, gamma, newton_control,
     .Call(`_smoothemplik_CRCPP`, z, ct, mu, lambda_init, return_weights, gamma, newton_control, deriv, quartic, scalar, vt, ratio_lower, ratio_upper, shift, order, log_lower, log_upper, total_count, boundary_tolerance)
 }
 
+countSummaryCPP <- function(ct, allow_negative, tolerance, truncate_to) {
+    .Call(`_smoothemplik_countSummaryCPP`, ct, allow_negative, tolerance, truncate_to)
+}
+
 localGELCPP <- function(z, mu, p, i, x, gamma, quartic, scalar, newton_control, allow_negative, tolerance, truncate_to, renormalise, return_weights) {
     .Call(`_smoothemplik_localGELCPP`, z, mu, p, i, x, gamma, quartic, scalar, newton_control, allow_negative, tolerance, truncate_to, renormalise, return_weights)
 }

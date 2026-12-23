@@ -12,7 +12,7 @@ List NewtonControl::minimise(const arma::vec& start, const NewtonObjective& obje
   NewtonValue current = objective(x, true);
 
   bool converged = false;
-  bool separated = false;
+  bool separated = false, stalled = false;
   int iter = 0;
   double ndec = NA_REAL;
   double gradnorm = arma::norm(current.gradient, 2);
@@ -40,31 +40,34 @@ List NewtonControl::minimise(const arma::vec& start, const NewtonObjective& obje
     ndec = std::sqrt(std::max(0.0, -gTp));
     gradnorm = arma::norm(g, 2);
 
-    // A decrease below the rounding error of the objective cannot be measured.
-    const double value_noise = 8.0 * eps * std::max({1.0, std::abs(current.value), current.value_scale});
+    // Rounding errors of the objective are of order eps times its size, and grow with the number of its terms.
+    // They hide a decrease below value_noise, and they blur all the small differences near the minimum.
+    const double value_size = std::max({1.0, std::abs(current.value), current.value_scale});
+    const double value_noise = 8.0 * eps * value_size;
+    const double near_minimum = std::sqrt(eps) * value_size;
     double t = 1.0;
     bool moved = false;
-    if (newton && -gTp <= value_noise) {
-      // The predicted decrease, half the squared Newton decrement, is lost in rounding, so values
-      // cannot be compared. So small a decrement lies deep in the region of quadratic convergence,
-      // where the full step shrinks the gradient by orders of magnitude in exact arithmetic. If it
-      // fails even to halve the gradient, the gradient is rounding noise and the point is final.
+    if (newton && -gTp <= near_minimum) {
+      // Values locate a minimum only to the square root of machine precision, but gradients locate it to full
+      // precision. So the gradient judges the full step here, much as in the approximate Wolfe conditions of
+      // Hager and Zhang (2005). With so small a squared decrement, twice the predicted decrease, this step
+      // shrinks the gradient by orders of magnitude in exact arithmetic. The value must only not rise grossly.
       NewtonValue trial = objective(x + step, true);
       if (std::isfinite(trial.value) && trial.gradient.is_finite() && trial.hessian.is_finite() &&
-          trial.value <= current.value + value_noise && arma::norm(trial.gradient, 2) <= 0.5 * gradnorm) {
+          trial.value <= current.value + near_minimum && arma::norm(trial.gradient, 2) <= 0.5 * gradnorm) {
         x += step;
         current = std::move(trial);
         moved = true;
-      } else if (verbose) {
-        Rcout << "The gradient is at its rounding level: stopping.\n";
       }
-    } else {
+    }
+    if (!moved && (!newton || -gTp > value_noise)) {
       // Backtracking with the Armijo condition. Only an accepted point needs the Hessian.
       for (int n_back = 0; n_back < max_backtracks && t >= t_min; ++n_back, t *= beta) {
         // The Armijo test needs only the value, but the full step is usually accepted, and in these
         // duals the transcendental terms dominate the cost of the value, gradient, and Hessian alike.
         // So the full step is evaluated once with its Hessian, and a shorter one only after acceptance.
         const arma::vec x_trial = x + t * step;
+        if (arma::all(x_trial == x)) break;  // Further shortening cannot change this iterate.
         NewtonValue trial = objective(x_trial, n_back == 0);
         if (!std::isfinite(trial.value) || trial.value > current.value + alpha * t * gTp + backeps) continue;
         if (n_back > 0) trial = objective(x_trial, true);
@@ -74,12 +77,17 @@ List NewtonControl::minimise(const arma::vec& start, const NewtonObjective& obje
         moved = true;
         break;
       }
-      if (!moved && verbose) Rcout << "Line search found no measurable decrease: stopping.\n";
     }
-    // Either the gradient is rounding noise, or no step length gives a measurable decrease along a
-    // descent direction. No further step can improve the point, and the caller certifies it.
+    // No step is left to take. The point is a solution only if it passes a first-order stopping rule, with each
+    // tolerance no tighter than rounding permits. GEL can also certify the fit in primal units.
     if (!moved) {
-      converged = true;
+      // The length of the full step relative to x, measured as rel_step is after an accepted step.
+      const double rel_full_step = arma::norm(step, 2) / std::max(1.0, arma::norm(x, 2));
+      converged = std::isfinite(current.value) && std::isfinite(gradnorm) &&
+        (gradnorm <= std::max(grad_tol, eps * current.gradient_scale) ||
+         (newton && (-gTp <= std::max(thresh, value_noise) || rel_full_step <= std::max(step_tol, eps))));
+      stalled = !converged;
+      if (stalled && verbose) Rcout << "Line search stalled before convergence.\n";
       break;
     }
 
@@ -117,7 +125,7 @@ List NewtonControl::minimise(const arma::vec& start, const NewtonObjective& obje
 
   return List::create(
     _["par"]       = NumericVector(x.begin(), x.end()),
-    _["value"]     = current.value, _["counts"]    = iter, _["convergence"] = separated ? 5 : (converged ? 0 : 1),
+    _["value"]     = current.value, _["counts"]    = iter, _["convergence"] = separated ? 5 : (stalled ? 2 : (converged ? 0 : 1)),
     _["ndec"]      = ndec, _["gradnorm"]  = gradnorm
   );
 }

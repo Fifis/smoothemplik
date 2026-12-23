@@ -155,6 +155,12 @@ test_that("CR delegates the special powers to the established estimators", {
                    GEL(X, mu = c(3, 0), ct = w, type = "QEL", chull.fail = "taylor"))
   expect_error(GEL(X, mu = c(3, 0), ct = w, type = "CR", gamma = -1, quartic = TRUE, chull.fail = "extended"), "unavailable for quartic")
 
+  # An explicit FALSE is the ordinary CR family, including both limiting and closed-form cases.
+  powers <- c(-1, -0.5, 0, 0.6, 1)
+  expect_identical(lapply(powers, function(g) GEL(z, type = "CR", gamma = g, quartic = FALSE)),
+                   lapply(powers, function(g) GEL(z, type = "CR", gamma = g)))
+  expect_error(GEL(z, type = "EL0", upper = Inf, newton.control = list(itermax = 1L)), "only verbose")
+
   # The family dispatcher preserves the selected method alongside the backend result.
   global <- CR(z, ct = ct, gamma = 0.6, return.weights = TRUE)
   routed.hd <- GEL(z, ct = ct, type = "HD", return.weights = TRUE)

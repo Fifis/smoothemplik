@@ -19,9 +19,11 @@
 #'   `"discrepancy"` uses the exact local Cressie--Read discrepancy.
 #'   `"gel"` uses the centred local GEL criterion. For other types,
 #'   an explicitly supplied `criterion` is passed to the moment function.
-#' @param sel.weights Either a matrix with valid kernel smoothing weights with rows adding up to 1,
-#'   or a function that computes the kernel weights based on the `data` argument passed to `...`.
-#' @param weight.control Passed to [GEL()].
+#' @param sel.weights A matrix of kernel weights, a list of weight rows, or a function of the
+#'   requested row indices and `data` returning either form. A compact row has observation
+#'   subscripts `idx` and one count in `ct` per selected observation, in subscript order.
+#' @param weight.control Count-processing settings passed to [GEL()]. Both the batch and row-by-row
+#'   evaluators accept logical flags or their numeric equivalents, e.g. `renormalise = 1`.
 #' @param chull.fail Passed to [GEL()]. For `"extended"`, the similarity
 #'   mapping acts on the local moment means for each kernel row.
 #' @param exgel.control Splice controls passed to [GEL()] for Taylor or Wald extrapolation.
@@ -204,8 +206,8 @@ SGEL <- function(rho, theta, data, sel.weights = NULL,
     if (!minus) return(bad.value) else return(-bad.value)
   }
 
-  moments <- gelData(rho.series, NULL, type)
-  options$type <- moments$type
+  moments <- gelData(rho.series, NULL)
+  options$solver <- elDimension(options$solver, ncol(moments$z))
   n <- nrow(moments$z)
   if (is.null(chunks)) chunks <- ceiling(n / 2000)
   if (any("none" %in% attach.attributes)) attach.attributes <- "none"
@@ -242,7 +244,26 @@ SGEL <- function(rho, theta, data, sel.weights = NULL,
   }
 
   # Pass the reference-weight requirement to the routine that prepares each row.
+  # Both evaluators receive identical scalar controls. Preserve R's interpretation
+  # of numeric flags, including renormalise = 1, before passing them to C++.
+  defaults <- list(allow.negative = options$solver == "EuL", renormalise = FALSE, tolerance = NULL, truncate.to = 0)
+  if (is.null(weight.control)) weight.control <- list()
+  keys <- names(gelArguments(weight.control))
+  if (!is.list(weight.control) || any(!keys %in% names(defaults)))
+    stop("weight.control accepts only allow.negative, renormalise, tolerance, and truncate.to.", call. = FALSE)
+  weight.control <- utils::modifyList(defaults, weight.control, keep.null = TRUE)
+  for (key in c("allow.negative", "renormalise")) {
+    flag <- weight.control[[key]]
+    if (!(is.logical(flag) || is.numeric(flag)) || length(flag) != 1L || is.na(flag))
+      stop("weight.control$", key, " must be a scalar logical flag.")
+    weight.control[[key]] <- as.logical(flag)
+  }
   if (criterion == "gel") weight.control$allow.negative <- FALSE
+  tolerance <- weight.control$tolerance
+  if (!is.null(tolerance) && (length(tolerance) != 1L || !is.finite(tolerance) || tolerance < 0))
+    stop("Weight tolerance must be a non-negative scalar.")
+  floor <- weight.control$truncate.to
+  if (length(floor) != 1L || !is.finite(floor) || floor < 0) stop("The truncation floor must be a non-negative scalar.")
   inner.args <- list()
   if (extrapolate && criterion == "gel" && gamma != -1) {
     # Transform the exact profile before the splice is chosen. A continued
@@ -275,7 +296,7 @@ SGEL <- function(rho, theta, data, sel.weights = NULL,
   eval_one <- function(wrow) {
     # Subset whole observations for compact rows, retaining all moment columns.
     if (is.list(wrow) && !is.null(wrow$idx) && !is.null(wrow$ct)) {
-      zi <- if (is.null(dim(rho.series))) as.matrix(rho.series[wrow$idx]) else moments$z[wrow$idx, , drop = FALSE]
+      zi <- moments$z[wrow$idx, , drop = FALSE]
       # Some R subscripts can introduce missing rows even in a finite sample.
       checked.data <- nrow(zi) > 0L && !anyNA(zi[, 1L])
       counts <- wrow$ct
@@ -293,30 +314,20 @@ SGEL <- function(rho, theta, data, sel.weights = NULL,
   # Euclidean likelihood also uses zero-count rows through its variance weights, and per-fit diagnostics are
   # reported row by row, so both keep the R path.
   d <- ncol(moments$z)
-  native <- chull.fail == "none" && !options$euclidean
+  native <- chull.fail == "none" && options$solver != "EuL"
   if (native) {
-    scalar <- options$type == "EL0" || (options$type == "CR" && gamma == -1 && d == 1L)
+    scalar <- options$solver == "EL0"
     newton <- newtonControls(newton.control, FALSE, uses.newton = !scalar)
     native <- !isTRUE(newton$verbose)
   }
   if (native) {
-    counts <- utils::modifyList(list(allow.negative = FALSE, renormalise = FALSE, tolerance = NULL, truncate.to = 0),
-                                if (is.null(weight.control)) list() else weight.control, keep.null = TRUE)
-    if (length(counts) != 4L)
-      stop("weight.control accepts only allow.negative, renormalise, tolerance, and truncate.to.", call. = FALSE)
-    tolerance <- counts$tolerance
-    if (!is.null(tolerance) && (length(tolerance) != 1L || !is.finite(tolerance) || tolerance < 0))
-      stop("Weight tolerance must be a non-negative scalar.")
-    if (length(counts$truncate.to) != 1L || !is.finite(counts$truncate.to) || counts$truncate.to < 0)
-      stop("The truncation floor must be a non-negative scalar.")
-    power <- switch(options$type, CR = gamma, ET = 0, HD = -0.5, -1)
     fitColumns <- function(columns, csc) {
       first <- columns[1L]
       last <- columns[length(columns)]
       entries <- seq.int(csc$p[first] + 1L, length.out = csc$p[last + 1L] - csc$p[first])
       localGELCPP(moments$z, moments$mu, csc$p[first:(last + 1L)] - csc$p[first], csc$i[entries], csc$x[entries],
-                  power, options$type == "QEL", scalar, newton, isTRUE(counts$allow.negative),
-                  if (is.null(tolerance)) NA_real_ else tolerance, counts$truncate.to, isTRUE(counts$renormalise),
+                  options$gamma, options$solver == "QEL", scalar, newton, weight.control$allow.negative,
+                  if (is.null(tolerance)) NA_real_ else tolerance, floor, weight.control$renormalise,
                   attach.probs)
     }
   }
@@ -327,6 +338,8 @@ SGEL <- function(rho, theta, data, sel.weights = NULL,
   lam <- matrix(NA_real_, d, n)
   probabilities <- vector("list", n)
   names.z <- rownames(moments$z)
+  row.index <- seq_len(n)
+  names(row.index) <- names.z
 
   # Loop over chunks
   for (k in seq_along(chunk.list)) {
@@ -352,6 +365,18 @@ SGEL <- function(rho, theta, data, sel.weights = NULL,
       stop("SGEL: sel.weights returned an unsupported type (must be function, list, or matrix).")
     }
 
+    if (!is.null(rows)) {
+      # Interpret compact subscripts once, using R indexing for names, logical masks,
+      # exclusions, and repetitions. Both fit paths now see the same observation numbers.
+      compact <- vapply(rows, function(row) is.list(row) && !is.null(row$idx) && !is.null(row$ct), logical(1))
+      for (r in which(compact)) {
+        idx <- unname(row.index[rows[[r]]$idx])
+        if (!length(idx)) stop("z must not be empty.")
+        if (length(idx) != length(rows[[r]]$ct)) stop("The length of ct must equal the number of rows in z")
+        rows[[r]]$idx <- idx
+      }
+    }
+
     if (native) {
       # Column j of a compressed sparse column (CSC) matrix holds the observations and counts of the j-th local fit.
       if (is.null(rows)) {
@@ -366,7 +391,6 @@ SGEL <- function(rho, theta, data, sel.weights = NULL,
         }
         compact <- logical(length(inds))
       } else {
-        compact <- vapply(rows, function(row) is.list(row) && !is.null(row$idx) && !is.null(row$ct), NA)
         idx <- lapply(seq_along(rows), function(r) if (compact[r]) rows[[r]]$idx else seq_len(n))
         x <- lapply(seq_along(rows), function(r) if (compact[r]) rows[[r]]$ct else as.numeric(rows[[r]]))
         if (any(lengths(idx) != lengths(x))) stop("The length of ct must equal the number of rows in z")

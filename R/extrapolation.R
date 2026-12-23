@@ -94,7 +94,7 @@
 #' -2*ExGEL2(X, mu = c(-1, -1),  ct = ct)
 ExGEL1 <- function(z, mu, gamma = -1, type = c("EL", "EL0", "EL1"),
                    exgel.control = list(), ..., newton.control = list()) {
-  exgelTaylor(z, mu, validateCRGamma(gamma, extrapolate = TRUE), match.arg(type), exgel.control,
+  exgelTaylor(z, mu, gamma, match.arg(type), exgel.control,
               c(list(newton.control = newton.control), list(...)))
 }
 
@@ -119,7 +119,7 @@ exgelTaylor <- function(z, mu, gamma, type, exgel.control, args, prepared = FALS
     if (setup$rank < d) {
       reduced <- exgelReduce(setup, targets)
       control$fmax <- fmax
-      return(as.numeric(exgelTaylor(reduced$z, reduced$mu, gamma, setup$type, control, reduced$args, prepared = TRUE)))
+      return(as.numeric(exgelTaylor(reduced$z, reduced$mu, setup$gamma, setup$type, control, reduced$args, prepared = TRUE)))
     }
 
     logelr <- apply(targets, 1, function(murow) {
@@ -245,7 +245,7 @@ exgelTaylor <- function(z, mu, gamma, type, exgel.control, args, prepared = FALS
 #' @export
 ExGEL2 <- function(z, mu, gamma = -1, type = c("EL", "EL0", "EL1"),
                    exgel.control = list(), ..., newton.control = list()) {
-  exgelWald(z, mu, validateCRGamma(gamma, extrapolate = TRUE), match.arg(type), exgel.control,
+  exgelWald(z, mu, gamma, match.arg(type), exgel.control,
             c(list(newton.control = newton.control), list(...)))
 }
 
@@ -270,7 +270,7 @@ exgelWald <- function(z, mu, gamma, type, exgel.control, args, prepared = FALSE)
   if (setup$rank < d) {
     reduced <- exgelReduce(setup, mu)
     control$fmax <- fmax
-    return(as.numeric(exgelWald(reduced$z, reduced$mu, gamma, setup$type, control, reduced$args, prepared = TRUE)))
+    return(as.numeric(exgelWald(reduced$z, reduced$mu, setup$gamma, setup$type, control, reduced$args, prepared = TRUE)))
   }
   if (d == 1L) mu <- drop(mu)
   if (!length(mu)) return(numeric())
@@ -484,7 +484,6 @@ exgelWald <- function(z, mu, gamma, type, exgel.control, args, prepared = FALSE)
 
 exgelSample <- function(z, gamma, type, args, prepared) {
   if (!prepared) {
-    if (gamma == 1) stop("Euclidean likelihood requires no extrapolation.")
     z <- as.matrix(z)
     if (!is.numeric(z) || is.complex(z) || !nrow(z) || !ncol(z))
       stop("z must be a non-empty numeric vector or matrix.")
@@ -496,15 +495,14 @@ exgelSample <- function(z, gamma, type, args, prepared) {
   args[names(private)] <- NULL
   transform <- private$.score.transform
   if (!is.null(transform) && !is.function(transform)) stop(".score.transform must be a function.")
-  quartic <- isTRUE(private$.quartic)
-  # Ordinary EL uses Brent's method for a scalar moment unless EL1 is requested.
-  if (quartic || gamma != -1) {
-    type <- "EL"
-  } else if (ncol(z) > 1L) {
-    type <- "EL1"
-  } else if (type == "EL") {
-    type <- "EL0"
+  if (!prepared) {
+    options <- gelEstimator("CR", gamma, isTRUE(private$.quartic), aliases = TRUE)
+    gamma <- options$gamma
+    if (options$solver == "EuL") stop("Euclidean likelihood requires no extrapolation.")
+    # ExGEL has historically promoted an explicit scalar EL request for vector moments.
+    type <- if (options$solver == "EL") elDimension(if (ncol(z) > 1L) "EL1" else type, ncol(z)) else options$solver
   }
+  quartic <- type == "QEL"
   scalar <- type == "EL0"
 
   # Use one set of processed counts for the geometry and all exact fits. GEL and the
@@ -543,7 +541,7 @@ exgelSample <- function(z, gamma, type, args, prepared) {
     fit.args$lambda.init <- NULL
   }
   fit.args <- c(list(gamma = gamma, quartic = quartic, scalar = scalar,
-                     newton = newtonControls(newton.control, verbose, uses.newton = !scalar), prepared = TRUE), fit.args)
+                     newton = newton.control, verbose = verbose, prepared = TRUE), fit.args)
   evaluate <- function(mu, deriv = FALSE, verify = FALSE) {
     check <- verify && scalar
     fit <- do.call(crFit, c(list(z = z, ct = ct, mu = mu, deriv = deriv, return.weights = check), fit.args))
@@ -572,7 +570,7 @@ exgelSample <- function(z, gamma, type, args, prepared) {
   decomposition <- svd(scaled, nu = 0L)
   rank <- sum(decomposition$d > max(dim(scaled)) * .Machine$double.eps * max(decomposition$d))
 
-  list(z = z, ct = ct, centre = centre, evaluate = evaluate, type = type,
+  list(z = z, ct = ct, centre = centre, evaluate = evaluate, type = type, gamma = gamma,
        rank = rank, scaled = scaled, scale = scale, basis = decomposition$v, args = c(list(ct = ct), args, private),
        quartic = quartic, transformed = !is.null(transform), ordinary.el = ordinary.el)
 }

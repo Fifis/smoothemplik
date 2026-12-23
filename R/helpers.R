@@ -173,7 +173,10 @@ getParabola <- function(x, f, fp, fpp) {
 #' @references
 #' \insertAllCited{}
 #'
-#' @return A list:
+#' @return A list with the final parameters, objective, iteration count, Newton decrement, and gradient norm.
+#'   The `convergence` code is 0 when a stopping tolerance is met or any further decrease would be lost to
+#'   rounding, 1 when the iteration budget is exhausted, and 2 when the line search stalls although the
+#'   quadratic model still predicts a measurable decrease.
 #' @export
 #'
 #' @examples
@@ -324,38 +327,22 @@ processWeights <- function(ct, n, verbose = FALSE, renormalise = FALSE,
                            allow.negative = FALSE, tolerance = NULL, truncate.to = 0) {
   if (is.null(ct)) ct <- rep(1, n)
   if (length(ct) != n) stop("The length of ct must equal the number of rows in z")
-  if (any(!is.finite(ct))) stop("Non-finite weights (NA, NaN, Inf) are not welcome.")
-  if (any(ct < 0)) {
-    if (!allow.negative) stop("Negative weights are not allowed.")
-    if (verbose) warning("Negative weights are present.")
-  }
-
-  ctsum <- sum(ct)
-  if (!is.finite(ctsum) || ctsum <= 0)
-    stop("The total sum of observation weights must be finite and positive.")
-
-  # If originally the weights were too small, too many points would be truncated
-  # Warn if any non-zero weights are smaller than weight.tolerance
-  if (is.null(tolerance)) tolerance <- max(ct, 1) * sqrt(.Machine$double.eps)
-  if (length(tolerance) != 1L || !is.finite(tolerance) || tolerance < 0)
+  if (!is.null(tolerance) && (length(tolerance) != 1L || !is.finite(tolerance) || tolerance < 0))
     stop("Weight tolerance must be a non-negative scalar.")
-
   if (length(truncate.to) != 1L || !is.finite(truncate.to) || truncate.to < 0)
     stop("The truncation floor must be a non-negative scalar.")
 
-  # Do not issue a warning if zero weights undergo idempotent truncation
-  closeto0 <- (ct > 0 & ct < tolerance)
-  if (any(closeto0)) {
-    if (verbose) warning("Positive counts closer to 0 than ", sprintf("%1.2e", tolerance),
+  # Apply the same count rule as the compiled SGEL batch. R subassignment preserves
+  # the names and storage type of the original vector whenever the operation permits.
+  allow.negative <- if (allow.negative) TRUE else FALSE
+  summary <- countSummaryCPP(ct, allow.negative, if (is.null(tolerance)) NA_real_ else tolerance, truncate.to)
+  if (verbose && summary$negative) warning("Negative weights are present.")
+  if (summary$truncated) {
+    if (verbose) warning("Positive counts closer to 0 than ", sprintf("%1.2e", summary$threshold),
                          " have been replaced with ", if (truncate.to == 0) "0." else truncate.to)
-    ct[closeto0] <- truncate.to
+    ct[ct > 0 & ct < summary$threshold] <- truncate.to
   }
-
-  # Check the total weight after truncation
-  ctsum <- sum(ct)
-  if (!is.finite(ctsum) || ctsum <= 0)
-    stop("The total sum of observation weights after truncation must be finite and positive.")
-  if (renormalise) ct <- ct / ctsum
+  if (renormalise) ct <- ct / summary$total
 
   # Re-normalising (optionally) only after weight truncation
   nonz <- which(ct != 0)  # These have not been truncated

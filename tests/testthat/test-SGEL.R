@@ -173,6 +173,18 @@ test_that("SGEL validates local weights and missing rows introduced by subscript
   expect_error(SGEL(rho, 0, z, sel.weights = weights, type = "CR", gamma = 0.6, criterion = "gel",
                     weight.control = list(allow.negative = TRUE)), "Negative weights")
 
+  # Logical masks, exclusions, row names, and repeated indices have R subscript semantics.
+  # A numeric flag must give the same total, probabilities, and multipliers when tracing forces the R path.
+  names(z) <- letters[1:4]
+  rows <- list(list(idx = c(TRUE, FALSE, TRUE, TRUE), ct = c(2, 1e-10, 4)),
+               list(idx = -2L, ct = c(1, 2, 3)), list(idx = c("b", "c"), ct = c(1, 2)),
+               list(idx = c(1L, 1L, 3L), ct = c(1, 2, 4)))
+  local <- function(trace, normalise = 1) SGEL(rho, 0, z, sel.weights = rows, type = "ET", attach.attributes = "all",
+                                weight.control = list(renormalise = normalise, tolerance = 1e-8, truncate.to = 0.01),
+                                newton.control = list(verbose = trace))
+  invisible(capture.output(traced <- suppressWarnings(local(TRUE))))
+  expect_identical(list(local(FALSE), local(FALSE, TRUE)), list(traced, traced))
+
   compact <- rep(list(list(idx = seq_along(z), ct = rep(1, length(z)))), length(z))
   compact[[1L]]$idx[1L] <- length(z) + 1L
   expect_error(SGEL(rho, 0, z, sel.weights = compact, type = "CR", gamma = 0.6), "Non-finite observations")

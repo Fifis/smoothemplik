@@ -56,8 +56,9 @@ column by the power of two in \eqn{(q/2, q]}, where \eqn{q} is the 90th percenti
 
 With the zero defaults, the search runs until rounding error stops it. It ends once the
 gradient is no larger than machine epsilon times the size of the terms summed into it.
-It also ends when the predicted decrease falls below the rounding error of the objective and a
-full Newton step fails to halve the gradient, or when no step length gives a measurable decrease.
+Near the minimum, rounding blurs the differences of the objective, so a full Newton step is accepted
+there if it halves the gradient. The search also ends when neither this rule nor a measurable decrease
+of the objective admits another step.
 Positive tolerances end the search earlier.}
 
 \item{lower, upper}{Multiplicative bounds on each implied probability divided

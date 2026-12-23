@@ -70,8 +70,9 @@ column by the power of two in \eqn{(q/2, q]}, where \eqn{q} is the 90th percenti
 
 With the zero defaults, the search runs until rounding error stops it. It ends once the
 gradient is no larger than machine epsilon times the size of the terms summed into it.
-It also ends when the predicted decrease falls below the rounding error of the objective and a
-full Newton step fails to halve the gradient, or when no step length gives a measurable decrease.
+Near the minimum, rounding blurs the differences of the objective, so a full Newton step is accepted
+there if it halves the gradient. The search also ends when neither this rule nor a measurable decrease
+of the objective admits another step.
 Positive tolerances end the search earlier.}
 
 \item{lower, upper}{Multiplicative bounds on each implied probability divided
@@ -89,7 +90,7 @@ A list with the following values:
 failure the last trial weights may be returned for diagnosis.
 \item \code{deriv} Length-2 vector: directional first and second derivatives along the ray toward mu (if \code{deriv = TRUE})
 \item \code{exitcode} Integer termination code. Zero indicates success, 1 indicates an
-exhausted iteration budget, and 3 indicates an unverified numerical solution.
+exhausted iteration budget, 2 a stalled shifted or Taylor-log search, and 3 an unverified numerical solution.
 Code 5 indicates a certified separating plane, so no strictly positive weights exist. A shifted
 or Taylor-extended logarithm with the default \code{upper = Inf} then has a dual unbounded below,
 and \code{logelr} is \code{-Inf}.

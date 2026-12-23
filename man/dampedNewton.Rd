@@ -41,7 +41,10 @@ to a less crude search.}
 if backtracking seems to be failing due to round-off.}
 }
 \value{
-A list:
+A list with the final parameters, objective, iteration count, Newton decrement, and gradient norm.
+The \code{convergence} code is 0 when a stopping tolerance is met or any further decrease would be lost to
+rounding, 1 when the iteration budget is exhausted, and 2 when the line search stalls although the
+quadratic model still predicts a measurable decrease.
 }
 \description{
 Damped Newton optimiser

@@ -40,8 +40,9 @@ Returns a numeric vector or a numeric matrix with one observation per row.}
 
 \item{data}{A data object on which the moment function is computed.}
 
-\item{sel.weights}{Either a matrix with valid kernel smoothing weights with rows adding up to 1,
-or a function that computes the kernel weights based on the \code{data} argument passed to \code{...}.}
+\item{sel.weights}{A matrix of kernel weights, a list of weight rows, or a function of the
+requested row indices and \code{data} returning either form. A compact row has observation
+subscripts \code{idx} and one count in \code{ct} per selected observation, in subscript order.}
 
 \item{type}{The default \code{"EL"} selects \code{"EL0"} for scalar moments and \code{"EL1"}
 for vector moments. Use \code{"EuL"} for Euclidean likelihood. \code{"EL0"} is \emph{strongly}
@@ -56,7 +57,8 @@ mapping acts on the local moment means for each kernel row.}
 \item{kernel.args}{A list of arguments passed to \code{kernelWeights()} if
 \code{sel.weights} is a function.}
 
-\item{weight.control}{Passed to \code{\link[=GEL]{GEL()}}.}
+\item{weight.control}{Count-processing settings passed to \code{\link[=GEL]{GEL()}}. Both the batch and row-by-row
+evaluators accept logical flags or their numeric equivalents, e.g. \code{renormalise = 1}.}
 
 \item{minus}{If \code{TRUE}, negates the criterion for minimisation.}
 

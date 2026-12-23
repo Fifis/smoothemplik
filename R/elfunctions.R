@@ -21,9 +21,8 @@
 #' @param log.control List of arguments passed to [logTaylor()].
 #' @param verbose Logical: if `TRUE`, prints warnings.
 #' @inheritParams EL1
-#' @param newton.control Newton settings described in [EL1()]. These are used
-#'   for the bounded fit, except that an explicit `verbose` entry takes
-#'   precedence over `verbose` in either fit.
+#' @param newton.control Newton settings described in [EL1()]. Without effective ratio bounds,
+#'   the unrestricted fit accepts only `verbose`. An explicit `verbose` entry takes precedence in either fit.
 #' @param lambda.init Starting moment multiplier for the bounded fit, which uses
 #'   the damped Newton method. Without ratio bounds, Brent's method needs only
 #'   the bracket derived below, so `lambda.init` is ignored with a warning.
@@ -134,13 +133,8 @@ EL0 <- function(z, mu = NULL, ct = NULL, shift = NULL, return.weights = FALSE,
   if (NCOL(z) > 1) stop("Only one-dimensional vectors or matrices are supported.")
   if (is.data.frame(z)) z <- as.matrix(z)
   if (any(!is.finite(z))) stop("Non-finite observations (NA, NaN, Inf) are not welcome.")
-  # An explicit newton.control$verbose takes precedence over verbose, as in every estimator.
-  if (is.list(newton.control) && "verbose" %in% names(newton.control)) verbose <- newton.control$verbose
-  # Only the bounded fit uses Newton's method; Brent's method reads only verbose.
-  bounded <- !is.null(lower) || !is.null(upper)
-  newton <- newtonControls(if (bounded) newton.control else list(), verbose)
-  crFit(z, mu, ct, -1, lambda.init, return.weights, deriv, weight.control, newton, lower, upper, shift = shift,
-        log.control = log.control, scalar = TRUE, boundary.tolerance = boundary.tolerance)
+  crFit(z, mu, ct, -1, lambda.init, return.weights, deriv, weight.control, newton.control, lower, upper, shift = shift,
+        log.control = log.control, scalar = TRUE, boundary.tolerance = boundary.tolerance, verbose = verbose)
 }
 
 
@@ -187,8 +181,9 @@ EL0 <- function(z, mu = NULL, ct = NULL, shift = NULL, return.weights = FALSE,
 #'
 #'   With the zero defaults, the search runs until rounding error stops it. It ends once the
 #'   gradient is no larger than machine epsilon times the size of the terms summed into it.
-#'   It also ends when the predicted decrease falls below the rounding error of the objective and a
-#'   full Newton step fails to halve the gradient, or when no step length gives a measurable decrease.
+#'   Near the minimum, rounding blurs the differences of the objective, so a full Newton step is accepted
+#'   there if it halves the gradient. The search also ends when neither this rule nor a measurable decrease
+#'   of the objective admits another step.
 #'   Positive tolerances end the search earlier.
 #'
 #'
@@ -231,7 +226,7 @@ EL0 <- function(z, mu = NULL, ct = NULL, shift = NULL, return.weights = FALSE,
 #'   failure the last trial weights may be returned for diagnosis.
 #' - `deriv` Length-2 vector: directional first and second derivatives along the ray toward mu (if `deriv = TRUE`)
 #' - `exitcode` Integer termination code. Zero indicates success, 1 indicates an
-#'   exhausted iteration budget, and 3 indicates an unverified numerical solution.
+#'   exhausted iteration budget, 2 a stalled shifted or Taylor-log search, and 3 an unverified numerical solution.
 #'   Code 5 indicates a certified separating plane, so no strictly positive weights exist. A shifted
 #'   or Taylor-extended logarithm with the default `upper = Inf` then has a dual unbounded below,
 #'   and `logelr` is `-Inf`.
@@ -278,7 +273,7 @@ EL1 <- function(z, mu = NULL, ct = NULL, shift = NULL, lambda.init = NULL,
                 weight.control = list(allow.negative = FALSE, renormalise = FALSE, tolerance = NULL, truncate.to = 0),
                 log.control = list(order = NULL, lower = NULL, upper = NULL),
                 newton.control = list(), lower = NULL, upper = NULL) {
-  crFit(z, mu, ct, -1, lambda.init, return.weights, deriv, weight.control, newtonControls(newton.control), lower, upper,
+  crFit(z, mu, ct, -1, lambda.init, return.weights, deriv, weight.control, newton.control, lower, upper,
         shift = shift, log.control = log.control)
 }
 
@@ -287,7 +282,7 @@ EL1 <- function(z, mu = NULL, ct = NULL, shift = NULL, lambda.init = NULL,
 # fit and the signed Euclidean and quartic fits.
 gelNativeFit <- function(z, mu, counts, nonz, lower, upper, lambda.init, return.weights, deriv, newton,
                          gamma = -1, quartic = FALSE, vt = NULL, scalar = FALSE, shift = 0, order = NA_integer_,
-                         log.lower = NULL, log.upper = NULL, boundary.tolerance = 1e-9) {
+                         log.lower = NULL, log.upper = NULL, boundary.tolerance = 1e-9, verbose = FALSE) {
   n <- nrow(z)
   euclidean <- !is.null(vt)
   total <- if (euclidean) sum(counts) else NA_real_
@@ -314,6 +309,9 @@ gelNativeFit <- function(z, mu, counts, nonz, lower, upper, lambda.init, return.
       nonz <- rows
     }
   }
+  # Only the retained rows can impose a ratio bound. Choose which controls apply
+  # after that support is known, including for EuL with separate variance weights.
+  newton <- newtonControls(newton, verbose, uses.newton = bounded || !(scalar || euclidean))
   # Brent's method brackets the multiplier and needs no starting value.
   brent <- scalar && !bounded
   if (brent && !is.null(lambda.init))
@@ -524,8 +522,8 @@ euclideanData <- function(z, mu = NULL, ct = NULL, vt = NULL, shift = NULL, verb
 
 
 fitEuclidean <- function(z, mu, ct, vt, nonz, return.weights, verbose, lower = NULL, upper = NULL, newton.control = list()) {
-  control <- if (is.null(lower) && is.null(upper)) list(verbose = verbose) else newtonControls(newton.control, verbose)
-  gelNativeFit(z, mu, ct, nonz, lower, upper, numeric(ncol(z)), return.weights, FALSE, control, gamma = 1, vt = vt)
+  gelNativeFit(z, mu, ct, nonz, lower, upper, numeric(ncol(z)), return.weights, FALSE, newton.control,
+               gamma = 1, vt = vt, verbose = verbose)
 }
 
 
@@ -663,7 +661,7 @@ ET <- function(z, mu = NULL, ct = NULL, lambda.init = NULL,
                return.weights = FALSE, deriv = FALSE,
                weight.control = list(allow.negative = FALSE, renormalise = FALSE, tolerance = NULL, truncate.to = 0),
                newton.control = list(), lower = NULL, upper = NULL) {
-  crFit(z, mu, ct, 0, lambda.init, return.weights, deriv, weight.control, newtonControls(newton.control), lower, upper)
+  crFit(z, mu, ct, 0, lambda.init, return.weights, deriv, weight.control, newton.control, lower, upper)
 }
 
 
@@ -737,7 +735,7 @@ HD <- function(z, mu = NULL, ct = NULL, lambda.init = NULL,
                return.weights = FALSE, deriv = FALSE,
                weight.control = list(allow.negative = FALSE, renormalise = FALSE, tolerance = NULL, truncate.to = 0),
                newton.control = list(), lower = NULL, upper = NULL) {
-  crFit(z, mu, ct, -0.5, lambda.init, return.weights, deriv, weight.control, newtonControls(newton.control), lower, upper)
+  crFit(z, mu, ct, -0.5, lambda.init, return.weights, deriv, weight.control, newton.control, lower, upper)
 }
 
 
@@ -835,7 +833,7 @@ QEL <- function(z, mu = NULL, ct = NULL, shift = NULL, lambda.init = NULL,
                 return.weights = FALSE, deriv = FALSE,
                 weight.control = list(allow.negative = FALSE, renormalise = FALSE, tolerance = NULL, truncate.to = 0),
                 newton.control = list(), lower = NULL, upper = NULL) {
-  crFit(z, mu, ct, -1, lambda.init, return.weights, deriv, weight.control, newtonControls(newton.control), lower, upper,
+  crFit(z, mu, ct, -1, lambda.init, return.weights, deriv, weight.control, newton.control, lower, upper,
         shift = shift, quartic = TRUE)
 }
 
@@ -940,16 +938,16 @@ EEL <- function(z, mu = NULL, ct = NULL, return.weights = FALSE, deriv = FALSE,
                 verbose = FALSE, weight.control = list(), newton.control = list()) {
   # An explicit newton.control$verbose takes precedence over verbose, as in every estimator.
   if (is.list(newton.control) && "verbose" %in% names(newton.control)) verbose <- newton.control$verbose
-  data <- gelData(z, mu, match.arg(type))
+  data <- gelData(z, mu)
+  type <- elDimension(match.arg(type), ncol(data$z))
   control <- eelControls(list(order = order, expansion = expansion, bartlett = bartlett, fixed.factor = fixed.factor))
   weights <- do.call(processWeights, c(list(ct = ct, n = nrow(data$z), verbose = verbose), weight.control))
-  scalar <- data$type == "EL0"
-  newton <- newtonControls(newton.control, verbose, uses.newton = !scalar)
+  scalar <- type == "EL0"
   evaluate <- function(z, mu, ct, deriv) {
-    crFit(z, mu, ct, return.weights = TRUE, deriv = deriv, newton = newton, scalar = scalar, prepared = TRUE)
+    crFit(z, mu, ct, return.weights = TRUE, deriv = deriv, newton = newton.control, scalar = scalar, prepared = TRUE, verbose = verbose)
   }
   fit <- eelFit(data$z, data$mu, weights$ct, evaluate, control, return.weights, deriv, verbose,
-                positive.weights = TRUE, scalar.deriv = data$type == "EL0", strict = TRUE)
+                positive.weights = TRUE, scalar.deriv = scalar, strict = TRUE)
   attr(fit, "method") <- "EEL"
   attr(fit, "total.count") <- sum(weights$ct)
   fit
@@ -1208,28 +1206,21 @@ eelFit <- function(z, mu, ct, evaluate, control, return.weights, deriv, verbose,
 CR <- function(z, mu = NULL, ct = NULL, gamma = -1, return.weights = FALSE, newton.control = list(), ...,
                verbose = FALSE, shift = NULL, lambda.init = NULL, deriv = FALSE, weight.control = list(), log.control = list(),
                lower = NULL, upper = NULL, quartic = FALSE) {
-  gamma <- validateCRGamma(gamma)
+  options <- gelEstimator("CR", gamma, quartic)
   args <- gelArguments(list(...))
-  if (!is.logical(quartic) || length(quartic) != 1L || is.na(quartic)) stop("quartic must be TRUE or FALSE.")
-  if (quartic && gamma != -1) stop("The quartic logarithm requires gamma = -1.")
-  bounded <- !is.null(lower) || !is.null(upper)
-
-  # Empirical likelihood chooses Brent's scalar solver or EL1 in EL().
-  if (gamma == -1 && !quartic) {
+  if (options$solver == "EL") {
     return(EL(z, ct, mu, shift, return.weights = return.weights, verbose = verbose, ...,
               newton.control = newton.control, lower = lower, upper = upper, lambda.init = lambda.init, deriv = deriv,
               weight.control = weight.control, log.control = log.control))
   }
 
   # Euclidean likelihood has a closed form, so it needs no Newton settings unless bounded.
-  if (gamma == 1) {
+  if (options$solver == "EuL") {
     unknown <- names(args)[names(args) != "vt"]
     if (length(unknown)) stop("Unused CR arguments: ", paste(unknown, collapse = ", "), ".", call. = FALSE)
     if (!is.null(lambda.init) || !isFALSE(deriv) || length(log.control))
       stop("Euclidean likelihood (gamma = 1) does not use lambda.init, deriv, or log.control.", call. = FALSE)
     vt <- if ("vt" %in% names(args)) args[["vt"]] else ct
-    # Unless bounded, the closed form rejects Newton settings other than verbose.
-    if (!bounded) newtonControls(newton.control, verbose, uses.newton = FALSE)
     return(EuL(z, mu = mu, ct = ct, vt = vt, shift = shift, return.weights = return.weights, verbose = verbose,
                weight.control = weight.control, lower = lower, upper = upper, newton.control = newton.control))
   }
@@ -1238,8 +1229,8 @@ CR <- function(z, mu = NULL, ct = NULL, gamma = -1, return.weights = FALSE, newt
   if (length(args)) stop("Unused CR arguments: ", paste(names(args), collapse = ", "), ".", call. = FALSE)
   if (!quartic && !is.null(shift) && (any(!is.finite(shift)) || any(shift != 0)))
     stop("Non-zero shift requires gamma = -1.", call. = FALSE)
-  crFit(z, mu, ct, gamma, lambda.init, return.weights, deriv, weight.control, newtonControls(newton.control, verbose),
-        lower, upper, shift = if (quartic) shift, log.control = log.control, quartic = quartic)
+  crFit(z, mu, ct, gamma, lambda.init, return.weights, deriv, weight.control, newton.control,
+        lower, upper, shift = if (quartic) shift, log.control = log.control, quartic = quartic, verbose = verbose)
 }
 
 # Prepare and fit the members of the Cressie--Read family that use the damped
@@ -1247,9 +1238,9 @@ CR <- function(z, mu = NULL, ct = NULL, gamma = -1, return.weights = FALSE, newt
 # powers. All share one preparation; only ordinary EL takes a shift and log.control.
 # Preserve the active rows and count scale throughout.
 crFit <- function(z, mu = NULL, ct = NULL, gamma = -1, lambda.init = NULL, return.weights = FALSE, deriv = FALSE,
-                  weight.control = list(), newton = newtonControls(list()), lower = NULL, upper = NULL,
+                  weight.control = list(), newton = list(), lower = NULL, upper = NULL,
                   shift = NULL, log.control = NULL, quartic = FALSE, scalar = FALSE, boundary.tolerance = NULL,
-                  prepared = FALSE) {
+                  prepared = FALSE, verbose = FALSE) {
   # GEL and its continuations prepare a numeric matrix, a valid target, and processed counts themselves.
   if (!prepared) {
     # Coercible matrices include logical indicator moments.
@@ -1259,7 +1250,8 @@ crFit <- function(z, mu = NULL, ct = NULL, gamma = -1, lambda.init = NULL, retur
     if (length(mu) == 0) mu <- rep(0, ncol(z))
     if (length(mu) != ncol(z)) stop("The length of mu must be the same as the dimension of z.")
     if (any(!is.finite(mu))) stop("Non-finite values of mu are not allowed.")
-    ct <- do.call(processWeights, c(list(ct = ct, n = nrow(z), verbose = newton$verbose), weight.control))$ct
+    if (is.list(newton) && "verbose" %in% names(newton)) verbose <- newton$verbose
+    ct <- do.call(processWeights, c(list(ct = ct, n = nrow(z), verbose = verbose), weight.control))$ct
   }
   n <- nrow(z)
   d <- ncol(z)
@@ -1294,18 +1286,18 @@ crFit <- function(z, mu = NULL, ct = NULL, gamma = -1, lambda.init = NULL, retur
       stop("EL0: the extrapolation order must be a positive even number, typically 2 or 4.")
     # The lower cutoff defaults to the median retained count share in EL0 and to 1/n in EL1.
     log.lower <- log.control$lower
-    if (is.null(log.lower)) log.lower <- if (scalar) stats::median(ct[nonz]) / sum(ct[nonz]) else 1 / n
+    if (is.null(log.lower) && !is.na(order)) log.lower <- if (scalar) stats::median(ct[nonz]) / sum(ct[nonz]) else 1 / n
     log.upper <- log.control$upper
-    if (is.null(log.upper)) log.upper <- Inf
-    if (!length(log.lower) %in% c(1L, n)) stop("The length of lower must be either 1 or n.")
-    if (!length(log.upper) %in% c(1L, n)) stop("The length of upper must be either 1 or n.")
-    log.lower <- rep_len(log.lower, n)[nonz]
-    log.upper <- rep_len(log.upper, n)[nonz]
+    if (is.null(log.upper) && !is.na(order)) log.upper <- Inf
+    if (!is.null(log.lower) && !length(log.lower) %in% c(1L, n)) stop("The length of lower must be either 1 or n.")
+    if (!is.null(log.upper) && !length(log.upper) %in% c(1L, n)) stop("The length of upper must be either 1 or n.")
+    if (length(log.lower) > 1L) log.lower <- log.lower[nonz]
+    if (length(log.upper) > 1L) log.upper <- log.upper[nonz]
   }
   gelNativeFit(z, mu, ct[nonz], nonz, lower, upper, lambda.init, return.weights, deriv, newton, gamma = gamma,
-               quartic = quartic, scalar = scalar, shift = rep_len(shift, n)[nonz], order = order,
+               quartic = quartic, scalar = scalar, shift = if (length(shift) > 1L) shift[nonz] else shift, order = order,
                log.lower = log.lower, log.upper = log.upper,
-               boundary.tolerance = if (is.null(boundary.tolerance)) 1e-9 else boundary.tolerance)
+               boundary.tolerance = if (is.null(boundary.tolerance)) 1e-9 else boundary.tolerance, verbose = verbose)
 }
 
 
@@ -1355,11 +1347,8 @@ EL <- function(z, ct = NULL, mu = NULL, shift = NULL,
                type = c("EL", "EL1", "EL0"), return.weights = FALSE, verbose = FALSE, ..., newton.control = list(),
                lower = NULL, upper = NULL) {
   type <- match.arg(type)
-  if (type == "EL") type <- if (NCOL(z) == 1L) "EL0" else "EL1"
-  bounded <- !is.null(lower) || !is.null(upper)
-  # Without bounds, Brent's method of EL0 reads only verbose.
-  newtonControls(newton.control, verbose, uses.newton = type == "EL1" || bounded)
-  if (!"verbose" %in% names(newton.control)) newton.control["verbose"] <- list(verbose)
+  type <- elDimension(type, NCOL(z))
+  if (is.list(newton.control) && !"verbose" %in% names(newton.control)) newton.control["verbose"] <- list(verbose)
   res <- if (type == "EL0") {
     EL0(z, mu, ct, shift, return.weights, newton.control = newton.control, lower = lower, upper = upper, ...)
   } else {
@@ -1464,14 +1453,12 @@ GEL <- function(z, ct = NULL, mu = NULL, shift = NULL, type = c("EL", "EL1", "EL
     args$upper <- upper
   }
   gamma <- if ("gamma" %in% names(args)) args[["gamma"]] else -1
-  # The quartic power case is QEL, whose own paths handle the convex-hull options.
-  if (type == "CR" && isTRUE(args$quartic)) {
-    if (validateCRGamma(gamma, TRUE) != -1) stop("The quartic logarithm requires gamma = -1.", call. = FALSE)
-    type <- "QEL"
+  if (type == "CR") {
+    quartic <- if ("quartic" %in% names(args)) args[["quartic"]] else FALSE
     args[c("gamma", "quartic")] <- NULL
-  }
-  options <- gelOptions(type, chull.fail, scale, gamma, eel.control)
-  if (type == "CR") args$gamma <- NULL
+  } else quartic <- FALSE
+  options <- gelOptions(type, chull.fail, scale, gamma, eel.control, quartic)
+  options$solver <- elDimension(options$solver, NCOL(z))
   gelFit(z, ct, mu, options, args, shift, return.weights, verbose, weight.control, exgel.control, newton.control = newton.control)
 }
 
@@ -1480,16 +1467,16 @@ gelFit <- function(z, ct, mu, options, args = list(), shift = NULL, return.weigh
                    weight.control = list(), exgel.control = list(), checked.data = FALSE, newton.control = list()) {
   # An explicit newton.control$verbose takes precedence over verbose, as in every estimator.
   if (is.list(newton.control) && "verbose" %in% names(newton.control)) verbose <- newton.control$verbose
-  type <- options$type
+  solver <- options$solver
+  type <- if (options$type == "EL") solver else options$type
   chull.fail <- options$chull.fail
   gamma <- options$gamma
-  euclidean <- options$euclidean
+  euclidean <- solver == "EuL"
   extrapolate <- options$extrapolate
   extended <- !is.null(options$eel.control)
   # The solvers scale their working columns themselves. Only the continuations computed here work in
   # scaled coordinates, and Euclidean likelihood, which admits neither, is never scaled here.
   scale <- options$scale && (extrapolate || extended)
-  bounded <- !is.null(args[["lower"]]) || !is.null(args[["upper"]])
 
   # EuL prepares the data, count weights, and variance weights together so
   # the counts are processed on the variance support.
@@ -1497,10 +1484,9 @@ gelFit <- function(z, ct, mu, options, args = list(), shift = NULL, return.weigh
   total <- NULL
   if (!euclidean) {
     if (!checked.data) {
-      data <- gelData(z, mu, type)
+      data <- gelData(z, mu)
       z <- data$z
       mu <- data$mu
-      type <- data$type
     }
     n <- nrow(z)
 
@@ -1569,7 +1555,7 @@ gelFit <- function(z, ct, mu, options, args = list(), shift = NULL, return.weigh
     stop("Non-zero shift is unavailable with the similarity mapping.", call. = FALSE)
   # A zero shift is equivalent to leaving it out for the solvers without a shift.
   if (!is.null(shift)) {
-    has.shift <- type %in% c("EL0", "EL1", "EuL", "QEL") || (type == "CR" && gamma %in% c(-1, 1))
+    has.shift <- solver %in% c("EL0", "EL1", "EuL", "QEL")
     if (has.shift) {
       args$shift <- shift
     } else if (any(!is.finite(shift)) || any(shift != 0)) {
@@ -1583,7 +1569,6 @@ gelFit <- function(z, ct, mu, options, args = list(), shift = NULL, return.weigh
     eul.lower <- args[["lower"]]
     eul.upper <- args[["upper"]]
     args[c("lower", "upper")] <- NULL
-    if (!bounded) verbose <- newtonControls(newton.control, verbose, uses.newton = FALSE)$verbose
     eul <- do.call(euclideanData, c(list(z = z, mu = mu, ct = ct, verbose = verbose, weight.control = weight.control,
                                         checked.data = checked.data), args))
     z <- eul$z
@@ -1629,11 +1614,8 @@ gelFit <- function(z, ct, mu, options, args = list(), shift = NULL, return.weigh
   if (extrapolate) {
     # Use the same prepared count scale for the exact score, splice, and Wald tail.
     backend <- if (chull.fail == "taylor") exgelTaylor else exgelWald
-    el.type <- if (type %in% c("EL0", "EL1")) type else "EL"
-    power <- switch(type, CR = gamma, ET = 0, HD = -0.5, -1)
-    args$gamma <- NULL
-    inner <- c(list(ct = ct, verbose = verbose, newton.control = newton.control, .quartic = type == "QEL"), args)
-    score <- backend(z, mu, power, el.type, exgel.control, inner, prepared = TRUE)
+    inner <- c(list(ct = ct, verbose = verbose, newton.control = newton.control), args)
+    score <- backend(z, mu, gamma, solver, exgel.control, inner, prepared = TRUE)
     # A continuation is a value of the criterion, with no associated fitted probabilities.
     res <- list(logelr = as.numeric(score), wts = NULL, lam = rep(NA_real_, ncol(z)),
                 gradnorm = NA_real_, exitcode = NA_integer_)
@@ -1647,28 +1629,27 @@ gelFit <- function(z, ct, mu, options, args = list(), shift = NULL, return.weigh
       res <- fitEuclidean(z, mu, eul$ct, eul$vt, eul$nonz, fit.weights, verbose, eul.lower, eul.upper, newton.control)
     } else {
       # Unbounded scalar EL is Brent's method, which reads only verbose.
-      scalar <- type == "EL0" || (type == "CR" && gamma == -1 && ncol(z) == 1L)
-      fixed <- list(gamma = switch(type, CR = gamma, ET = 0, HD = -0.5, -1), quartic = type == "QEL", scalar = scalar,
-                    newton = newtonControls(newton.control, verbose, uses.newton = !scalar || bounded), prepared = TRUE)
+      scalar <- solver == "EL0"
+      fixed <- list(gamma = gamma, quartic = solver == "QEL", scalar = scalar, newton = newton.control,
+                    verbose = verbose, prepared = TRUE)
       if (extended) {
         # The map reuses the ordinary backend at each candidate inverse image.
-        el <- type %in% c("EL0", "EL1") || (type == "CR" && gamma == -1)
+        el <- solver %in% c("EL0", "EL1")
         log.order <- if (el) args$log.control$order
         if (isTRUE(is.finite(log.order)) && log.order != 0)
           stop("The similarity mapping requires the ordinary EL logarithm.", call. = FALSE)
         deriv <- isTRUE(args$deriv)
         args$deriv <- NULL
-        scalar.deriv <- type == "EL0" || (type == "CR" && gamma == -1 && ncol(z) == 1L)
         # The map refits EL0 repeatedly; warn once that Brent's method ignores a start.
-        if (scalar.deriv && !is.null(args$lambda.init)) {
+        if (scalar && !is.null(args$lambda.init)) {
           warning("lambda.init is ignored: without ratio bounds, EL0 finds lambda by Brent's method within a bracket.", call. = FALSE)
           args$lambda.init <- NULL
         }
         evaluate <- function(z, mu, ct, deriv) {
           do.call(crFit, c(list(z = z, mu = mu, ct = ct, return.weights = TRUE, deriv = deriv), fixed, args))
         }
-        positive.weights <- el || type == "HD" || (type == "CR" && gamma < 0)
-        res <- eelFit(z, mu, ct, evaluate, options$eel.control, fit.weights, deriv, verbose, positive.weights, scalar.deriv)
+        positive.weights <- gamma < 0
+        res <- eelFit(z, mu, ct, evaluate, options$eel.control, fit.weights, deriv, verbose, positive.weights, scalar)
       } else {
         res <- do.call(crFit, c(list(z = z, mu = mu, ct = ct, return.weights = fit.weights), fixed, args))
       }
@@ -1676,7 +1657,7 @@ gelFit <- function(z, ct, mu, options, args = list(), shift = NULL, return.weigh
     if (restore.units) {
       # Restore the multiplier and the scalar solver diagnostics to data units.
       counts <- ct[active]
-      el.gradient <- type == "EL1" || (type == "CR" && gamma == -1)
+      el.gradient <- solver == "EL1"
       res$lam <- res$lam / scales
       scalar <- length(scales) == 1L
       if (scalar) {
@@ -1726,7 +1707,7 @@ gelFit <- function(z, ct, mu, options, args = list(), shift = NULL, return.weigh
 }
 
 
-gelData <- function(z, mu, type = NULL) {
+gelData <- function(z, mu) {
   if (is.null(dim(z)) || is.data.frame(z)) z <- as.matrix(z)
   if (!is.matrix(z) || !is.numeric(z) || is.complex(z)) stop("z must be a numeric vector or matrix.")
   if (nrow(z) == 0L || ncol(z) == 0L) stop("z must not be empty.")
@@ -1734,9 +1715,7 @@ gelData <- function(z, mu, type = NULL) {
   if (length(mu) == 0L) mu <- rep(0, d)
   if (length(mu) != d) stop("The length of mu must be the same as the dimension of z.")
   if (!is.numeric(mu) || is.complex(mu) || any(!is.finite(mu))) stop("mu must be finite and numeric.")
-  if (identical(type, "EL")) type <- if (d == 1L) "EL0" else "EL1"
-  if (identical(type, "EL0") && d > 1L) stop("Only one-dimensional vectors or matrices are supported.")
-  list(z = z, mu = mu, type = type)
+  list(z = z, mu = mu)
 }
 
 gelArguments <- function(args) {
@@ -1756,16 +1735,38 @@ validateCRGamma <- function(gamma, extrapolate = FALSE) {
   gamma
 }
 
-gelOptions <- function(type, chull.fail, scale, gamma, eel.control = list()) {
+# Resolve a named estimator or a CR power once. Keep the public method label
+# separately: CR with gamma = 1, for instance, supplies counts as the default vt.
+gelEstimator <- function(type, gamma, quartic = FALSE, aliases = FALSE) {
+  solver <- type
+  if (type == "CR") {
+    gamma <- validateCRGamma(gamma, aliases)
+    if (!is.logical(quartic) || length(quartic) != 1L || is.na(quartic)) stop("quartic must be TRUE or FALSE.")
+    if (quartic && gamma != -1) stop("The quartic logarithm requires gamma = -1.")
+    if (quartic) type <- solver <- "QEL"
+    else if (gamma == -1) solver <- "EL"
+    else if (gamma == 1) solver <- "EuL"
+    else if (gamma == 0) solver <- "ET"
+    else if (gamma == -0.5) solver <- "HD"
+  } else gamma <- switch(type, EuL = 1, ET = 0, HD = -0.5, -1)
+  list(type = type, solver = solver, gamma = gamma)
+}
+
+elDimension <- function(solver, d) {
+  if (solver == "EL") return(if (d == 1L) "EL0" else "EL1")
+  if (solver == "EL0" && d > 1L) stop("Only one-dimensional vectors or matrices are supported.")
+  solver
+}
+
+gelOptions <- function(type, chull.fail, scale, gamma, eel.control = list(), quartic = FALSE) {
   if (!is.logical(scale) || length(scale) != 1L || is.na(scale)) stop("scale must be TRUE or FALSE.")
   extrapolate <- chull.fail %in% c("taylor", "wald")
   extended <- chull.fail == "extended"
-  gamma <- if (type == "CR") validateCRGamma(gamma, extrapolate || extended) else NULL
-  euclidean <- type == "EuL" || (type == "CR" && gamma == 1)
-  if (euclidean && chull.fail != "none")
+  estimator <- gelEstimator(type, gamma, quartic, aliases = extrapolate || extended || isTRUE(quartic))
+  if (estimator$solver == "EuL" && chull.fail != "none")
     stop("Convex-hull adjustments are unavailable for Euclidean likelihood.", call. = FALSE)
-  if (extended && type == "QEL")
+  if (extended && estimator$solver == "QEL")
     stop("Similarity mapping is unavailable for quartic empirical likelihood (QEL).", call. = FALSE)
-  list(type = type, chull.fail = chull.fail, scale = scale, gamma = gamma, euclidean = euclidean, extrapolate = extrapolate,
-       eel.control = if (extended) eelControls(eel.control))
+  c(estimator, list(chull.fail = chull.fail, scale = scale, extrapolate = extrapolate,
+                    eel.control = if (extended) eelControls(eel.control)))
 }

@@ -1,1 +1,5 @@
+# With -fopenmp among the user's own flags, Armadillo splits exp(), log(), and sqrt() over threads. That slowed
+# ET() and EL1() down for 1,000 to 10,000 observations and gained only about 5% for a million, so Armadillo is
+# serial in every source file. The kernel smoothers use RcppParallel, which this setting does not affect.
+PKG_CPPFLAGS = -DARMA_DONT_USE_OPENMP
 PKG_LIBS = $(LAPACK_LIBS) $(BLAS_LIBS) $(FLIBS) $(RCPP_PARALLEL_LDFLAGS)

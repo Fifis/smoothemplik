@@ -40,6 +40,20 @@ BEGIN_RCPP
     return rcpp_result_gen;
 END_RCPP
 }
+// countSummaryCPP
+List countSummaryCPP(NumericVector ct, bool allow_negative, double tolerance, double truncate_to);
+RcppExport SEXP _smoothemplik_countSummaryCPP(SEXP ctSEXP, SEXP allow_negativeSEXP, SEXP toleranceSEXP, SEXP truncate_toSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< NumericVector >::type ct(ctSEXP);
+    Rcpp::traits::input_parameter< bool >::type allow_negative(allow_negativeSEXP);
+    Rcpp::traits::input_parameter< double >::type tolerance(toleranceSEXP);
+    Rcpp::traits::input_parameter< double >::type truncate_to(truncate_toSEXP);
+    rcpp_result_gen = Rcpp::wrap(countSummaryCPP(ct, allow_negative, tolerance, truncate_to));
+    return rcpp_result_gen;
+END_RCPP
+}
 // localGELCPP
 List localGELCPP(NumericMatrix z, NumericVector mu, IntegerVector p, IntegerVector i, NumericVector x, double gamma, bool quartic, bool scalar, List newton_control, bool allow_negative, double tolerance, double truncate_to, bool renormalise, bool return_weights);
 RcppExport SEXP _smoothemplik_localGELCPP(SEXP zSEXP, SEXP muSEXP, SEXP pSEXP, SEXP iSEXP, SEXP xSEXP, SEXP gammaSEXP, SEXP quarticSEXP, SEXP scalarSEXP, SEXP newton_controlSEXP, SEXP allow_negativeSEXP, SEXP toleranceSEXP, SEXP truncate_toSEXP, SEXP renormaliseSEXP, SEXP return_weightsSEXP) {
@@ -285,6 +299,7 @@ END_RCPP
 
 static const R_CallMethodDef CallEntries[] = {
     {"_smoothemplik_CRCPP", (DL_FUNC) &_smoothemplik_CRCPP, 19},
+    {"_smoothemplik_countSummaryCPP", (DL_FUNC) &_smoothemplik_countSummaryCPP, 4},
     {"_smoothemplik_localGELCPP", (DL_FUNC) &_smoothemplik_localGELCPP, 14},
     {"_smoothemplik_brentMinCPP", (DL_FUNC) &_smoothemplik_brentMinCPP, 7},
     {"_smoothemplik_brentZeroCPP", (DL_FUNC) &_smoothemplik_brentZeroCPP, 10},

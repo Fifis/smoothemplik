@@ -53,6 +53,7 @@ struct GELProblem : GELInput {
   arma::rowvec target;
   arma::mat Z;
   NewtonControl stopping;
+  bool certifies_primal = true;
   List early;  // A coordinate face can settle ordinary EL before Newton.
 };
 
@@ -69,6 +70,9 @@ List GELProblem::solve() {
   if (early.size()) return early;
   List opt = stopping.minimise(start, [&](const arma::vec& par, bool hessian) { return evaluate(par, hessian); },
                                [&](const arma::vec& par) { return separated(par); });
+  // Ordinary GEL members have an independent mass and moment certificate in finish().
+  // Let that certificate decide a stalled iterate. A shifted or Taylor log has its own dual.
+  if (as<int>(opt["convergence"]) == 2 && certifies_primal) opt["convergence"] = 0;
   return finish(opt);
 }
 
@@ -995,7 +999,7 @@ List QuarticFit::finish(const List& opt) {
     gradnorm = arma::norm(m, 2);
 
     // Check the final residuals, allowing for floating-point error
-    if (exitcode == 0 && relres(y) > std::sqrt(std::numeric_limits<double>::epsilon())) {
+    if (exitcode == 0 && !(p.is_finite() && std::isfinite(gradnorm) && relres(y) <= std::sqrt(std::numeric_limits<double>::epsilon()))) {
       exitcode = 3;
       if (control.verbose) warning("QEL: Optimiser stopped before satisfying the constraints.");
     }
@@ -1525,22 +1529,33 @@ List fitBoundedGEL(NumericMatrix z, const NumericVector& mu, const arma::vec& q,
 // The der-th derivative (der = 0, 1, 2) of the possibly Taylor-extended logarithm at u = 1 + s. Near
 // the weighted mean the EL objective is of order N s^2, while rounding u = 1 + s costs eps in every
 // term, so on the exact branch log1p of the deviation keeps the relative error near eps.
-inline double extendedLog(double s, double lower, double upper, int order, int der) {
-  const double u = 1.0 + s;
-  if (order != NA_INTEGER && (u < lower || u > upper)) return logTaylorDerivative(u, lower, upper, der, order);
-  if (der == 0) return std::log1p(s);
-  return der == 1 ? 1.0 / u : -1.0 / (u * u);
-}
+// Keep common shifts and cutoffs scalar. The plain logarithm never reads a cutoff.
+struct ELLog {
+  NumericVector shift, lower, upper;
+  int order;
+  // A scalar has stride zero. Record the strides once, outside Brent's and Newton's inner loops.
+  int shift_stride = shift.size() > 1, lower_stride = lower.size() > 1, upper_stride = upper.size() > 1;
+
+  double offset(int i) const { return shift[i * shift_stride]; }
+  bool unshifted() const { return std::all_of(shift.begin(), shift.end(), [](double x) { return x == 0.0; }); }
+  double evaluate(double s, int i, int der) const {
+    const double u = 1.0 + s;
+    if (order != NA_INTEGER) {
+      const double lo = lower[i * lower_stride], hi = upper[i * upper_stride];
+      if (u < lo || u > hi) return logTaylorDerivative(u, lo, hi, der, order);
+    }
+    if (der == 0) return std::log1p(s);
+    return der == 1 ? 1.0 / u : -1.0 / (u * u);
+  }
+};
 
 struct EmpiricalFit final : GELProblem {
-  EmpiricalFit(const GELInput& input, const arma::vec& shift, NumericVector lower, NumericVector upper, int order);
+  EmpiricalFit(const GELInput& input, const ELLog& log);
   NewtonValue evaluate(const arma::vec& lambda, bool hessian) const override;
   bool separated(const arma::vec& lambda) const override;
   List finish(const List& opt) override;
 
-  arma::vec shift;
-  NumericVector lower, upper;
-  int order;
+  ELLog log;
   bool ordinary;
   // With the plain logarithm on its upper branch, the dual of every variant decreases without bound
   // along the normal of a plane that strictly separates the target, so a certified plane gives -Inf.
@@ -1552,12 +1567,12 @@ struct EmpiricalFit final : GELProblem {
 
 // The objective is -sum(ct * log(1 + lambda'Z + shift)), with the possibly Taylor-extended logarithm.
 NewtonValue EmpiricalFit::evaluate(const arma::vec& lambda, bool hessian) const {
-  const arma::vec deviation = Z * lambda + shift;
+  const arma::vec deviation = Z * lambda;
   arma::vec value(n), slope(n), curvature(hessian ? n : 0);
   for (int i = 0; i < n; ++i) {
-    value[i] = extendedLog(deviation[i], lower[i], upper[i], order, 0);
-    slope[i] = counts[i] * extendedLog(deviation[i], lower[i], upper[i], order, 1);
-    if (hessian) curvature[i] = counts[i] * extendedLog(deviation[i], lower[i], upper[i], order, 2);
+    value[i] = log.evaluate(deviation[i] + log.offset(i), i, 0);
+    slope[i] = counts[i] * log.evaluate(deviation[i] + log.offset(i), i, 1);
+    if (hessian) curvature[i] = counts[i] * log.evaluate(deviation[i] + log.offset(i), i, 2);
   }
   const double fn = -arma::dot(counts, value);
   arma::vec g = -Z.t() * slope;
@@ -1574,11 +1589,12 @@ bool EmpiricalFit::separated(const arma::vec& lambda) const {
   return moments::separatesDirection(z, mu, scaled, units, to_original.is_empty() ? lambda : arma::vec(to_original * lambda), true);
 }
 
-EmpiricalFit::EmpiricalFit(const GELInput& input, const arma::vec& shift, NumericVector lower, NumericVector upper, int order)
-  : GELProblem(input), shift(shift), lower(lower), upper(upper), order(order),
-    ordinary(arma::all(shift == 0.0) && order == NA_INTEGER),
-    unbounded_outside(order == NA_INTEGER || std::all_of(upper.begin(), upper.end(), [](double u) { return u == R_PosInf; })),
+EmpiricalFit::EmpiricalFit(const GELInput& input, const ELLog& log)
+  : GELProblem(input), log(log),
+    ordinary(log.order == NA_INTEGER && log.unshifted()),
+    unbounded_outside(log.order == NA_INTEGER || std::all_of(log.upper.begin(), log.upper.end(), [](double u) { return u == R_PosInf; })),
     units(d, arma::fill::ones), rank(d) {
+  certifies_primal = ordinary;
   arma::vec singular;
   arma::mat rotation;
   if (ordinary) {
@@ -1700,11 +1716,11 @@ List EmpiricalFit::finish(const List& opt) {
   // The shifted and Taylor-log objectives retain their own implied-weight
   // conventions. For ordinary EL, derivatives require a certified fit.
   if ((!ordinary && exitcode != 5) || (ordinary && deriv && exitcode == 0)) {
-    const arma::vec deviation = Z * lambda + shift;
+    const arma::vec deviation = Z * lambda;
     arma::vec dl1(n), dl2(deriv ? n : 0);
     for (int i = 0; i < n; ++i) {
-      dl1[i] = extendedLog(deviation[i], lower[i], upper[i], order, 1);
-      if (deriv) dl2[i] = extendedLog(deviation[i], lower[i], upper[i], order, 2);
+      dl1[i] = log.evaluate(deviation[i] + log.offset(i), i, 1);
+      if (deriv) dl2[i] = log.evaluate(deviation[i] + log.offset(i), i, 2);
     }
 
     if (!ordinary) {
@@ -1754,8 +1770,7 @@ List EmpiricalFit::finish(const List& opt) {
 // hull, or on its boundary, a root exists only for the extended logarithm, two-sided on the boundary.
 // The search runs in the power-of-two unit of z, so the absolute tolerance eps of the root finder
 // is relative to the scale of lambda. Exit codes 1-12 are those of the R interface.
-List fitEL0(const NumericMatrix& z, const NumericVector& ct, double mu, const arma::vec& shift, int order,
-            const NumericVector& lower, const NumericVector& upper, bool return_weights, bool deriv,
+List fitEL0(const NumericMatrix& z, const NumericVector& ct, double mu, const ELLog& log, bool return_weights, bool deriv,
             double boundary_tolerance, bool verbose) {
   const double eps = std::numeric_limits<double>::epsilon();
   const int n = z.nrow();
@@ -1769,8 +1784,8 @@ List fitEL0(const NumericMatrix& z, const NumericVector& ct, double mu, const ar
   const arma::vec Z = centred / unit;
   const double z1 = Z.min(), zn = Z.max();
   const bool spanning = z1 <= 0.0 && zn >= 0.0;
-  const bool plain = order == NA_INTEGER;
-  const bool two_sided = !plain && std::all_of(upper.begin(), upper.end(), [](double u) { return std::isfinite(u); });
+  const bool plain = log.order == NA_INTEGER;
+  const bool two_sided = !plain && std::all_of(log.upper.begin(), log.upper.end(), [](double u) { return std::isfinite(u); });
 
   // Without a search, the result reports a target outside the hull (code 5).
   double logelr = R_NegInf, lam = R_PosInf, scaled_lambda = NA_REAL, estim_prec = NA_REAL, f_root = NA_REAL;
@@ -1789,8 +1804,8 @@ List fitEL0(const NumericMatrix& z, const NumericVector& ct, double mu, const ar
   } else if (spanning || !plain) {
     double min_lambda = R_NegInf, max_lambda = R_PosInf;
     for (int i = 0; i < n; ++i) {
-      if (Z[i] > 0.0) min_lambda = std::max(min_lambda, (counts[i] / N - 1.0 - shift[i]) / Z[i]);
-      if (Z[i] < 0.0) max_lambda = std::min(max_lambda, (counts[i] / N - 1.0 - shift[i]) / Z[i]);
+      if (Z[i] > 0.0) min_lambda = std::max(min_lambda, (counts[i] / N - 1.0 - log.offset(i)) / Z[i]);
+      if (Z[i] < 0.0) max_lambda = std::min(max_lambda, (counts[i] / N - 1.0 - log.offset(i)) / Z[i]);
     }
     if (!std::isfinite(min_lambda)) min_lambda = -max_lambda;
     if (!std::isfinite(max_lambda)) max_lambda = -min_lambda;
@@ -1799,7 +1814,7 @@ List fitEL0(const NumericMatrix& z, const NumericVector& ct, double mu, const ar
     // R's sum() accumulates in long double, which keeps the sign change of g clean near the root.
     const auto slope = [&](double lambda) {
       long double sum = 0.0L;
-      for (int i = 0; i < n; ++i) sum += counts[i] * Z[i] * extendedLog(Z[i] * lambda + shift[i], lower[i], upper[i], order, 1);
+      for (int i = 0; i < n; ++i) sum += counts[i] * Z[i] * log.evaluate(Z[i] * lambda + log.offset(i), i, 1);
       return static_cast<double>(sum);
     };
     // Outside a strict two-sided span the root may lie beyond the bracket of the extended logarithm.
@@ -1818,10 +1833,10 @@ List fitEL0(const NumericMatrix& z, const NumericVector& ct, double mu, const ar
       wvec.set_size(n);
       long double score = 0.0L, mass = 0.0L;
       for (int i = 0; i < n; ++i) {
-        const double s = Z[i] * scaled_lambda + shift[i];
-        wvec[i] = counts[i] / N * extendedLog(s, lower[i], upper[i], order, 1);
-        score -= counts[i] * extendedLog(s, lower[i], upper[i], order, 0);
-        mass += wvec[i] * (1.0 + shift[i]);
+        const double s = Z[i] * scaled_lambda + log.offset(i);
+        wvec[i] = counts[i] / N * log.evaluate(s, i, 1);
+        score -= counts[i] * log.evaluate(s, i, 0);
+        mass += wvec[i] * (1.0 + log.offset(i));
       }
       logelr = static_cast<double>(score);
       // An empirical fix for nonsensical probabilities, which arise only when the spanning
@@ -1861,9 +1876,9 @@ List fitEL0(const NumericMatrix& z, const NumericVector& ct, double mu, const ar
     if (std::isfinite(lam) && std::isfinite(logelr)) {
       arma::vec dl1(n), curvature(n);
       for (int i = 0; i < n; ++i) {
-        const double s = Z[i] * scaled_lambda + shift[i];
-        dl1[i] = extendedLog(s, lower[i], upper[i], order, 1);
-        curvature[i] = -counts[i] * extendedLog(s, lower[i], upper[i], order, 2);
+        const double s = Z[i] * scaled_lambda + log.offset(i);
+        dl1[i] = log.evaluate(s, i, 1);
+        curvature[i] = -counts[i] * log.evaluate(s, i, 2);
       }
       const double S0 = arma::dot(counts, dl1);
       double second;
@@ -1950,9 +1965,8 @@ List coordinateBoxFailure(const GELInput& input, double gamma) {
 
 // The fits without ratio bounds or Euclidean closed form. Only ordinary EL reads the logarithm
 // cutoffs and the shift, and the plain logarithm (order NA) ignores the cutoffs.
-List fitUnbounded(const GELInput& input, double gamma, bool quartic, bool scalar, const arma::vec& shifts, int order,
-                  const NumericVector& cutoff_lower, const NumericVector& cutoff_upper, double boundary_tolerance) {
-  if (!quartic && !scalar && order == NA_INTEGER && arma::all(shifts == 0.0)) {
+List fitUnbounded(const GELInput& input, double gamma, bool quartic, bool scalar, const ELLog& log, double boundary_tolerance) {
+  if (!quartic && !scalar && log.order == NA_INTEGER && log.unshifted()) {
     const List failure = coordinateBoxFailure(input, gamma);
     if (failure.size()) return failure;
   }
@@ -1961,9 +1975,9 @@ List fitUnbounded(const GELInput& input, double gamma, bool quartic, bool scalar
     // cannot be profiled out and is fitted with lambda.
     if (quartic) return QuarticFit(input).solve();
     // One-dimensional EL finds its multiplier by Brent's method rather than Newton's.
-    if (scalar) return fitEL0(input.z, input.ct, input.mu[0], shifts, order, cutoff_lower, cutoff_upper,
+    if (scalar) return fitEL0(input.z, input.ct, input.mu[0], log,
                               input.return_weights, input.deriv, boundary_tolerance, input.control.verbose);
-    return EmpiricalFit(input, shifts, cutoff_lower, cutoff_upper, order).solve();
+    return EmpiricalFit(input, log).solve();
   }
   if (gamma == 0.0) return ExponentialFit(input).solve();
   return PowerFit(input, gamma).solve();
@@ -1989,9 +2003,7 @@ List CRCPP(NumericMatrix z, NumericVector ct, NumericVector mu, NumericVector la
     stop("Inconsistent data, counts, target, or initial multiplier dimensions.");
   if (!std::isfinite(gamma)) stop("gamma must be finite.");
   if (shift.size() != 1 && shift.size() != n) stop("shift must have length one or the number of retained observations.");
-  arma::vec shifts(n);
-  for (int i = 0; i < n; ++i) shifts[i] = shift[shift.size() == 1 ? 0 : i];
-  if (!shifts.is_finite()) stop("shift must be finite.");
+  if (!std::all_of(shift.begin(), shift.end(), [](double x) { return std::isfinite(x); })) stop("shift must be finite.");
   const bool verbose = newton_control["verbose"];
   bool bounded = false;
   arma::vec L, U;
@@ -2026,7 +2038,7 @@ List CRCPP(NumericMatrix z, NumericVector ct, NumericVector mu, NumericVector la
 
   const NewtonControl control = readNewtonControl(newton_control);
   if (bounded) {
-    if (arma::any(shifts != 0.0) || order != NA_INTEGER) stop("Ratio bounds require the ordinary, unshifted EL logarithm.");
+    if (order != NA_INTEGER || std::any_of(shift.begin(), shift.end(), [](double x) { return x != 0.0; })) stop("Ratio bounds require the ordinary, unshifted EL logarithm.");
     const arma::vec counts(ct.begin(), n, false);
     const double N = arma::accu(counts);
     if (!std::isfinite(N) || N <= 0.0 || !counts.is_finite() || arma::any(counts <= 0.0))
@@ -2042,16 +2054,63 @@ List CRCPP(NumericMatrix z, NumericVector ct, NumericVector mu, NumericVector la
     return fitBoundedGEL(z, mu, q, N, v, L, U, gamma, quartic, scalar, lambda_init, return_weights, deriv, control);
   }
 
-  NumericVector cutoff_lower, cutoff_upper;
-  if (gamma == -1.0 && !quartic) {
-    if (log_lower.isNull() || log_upper.isNull()) stop("EL requires lower and upper logarithm cutoffs.");
-    cutoff_lower = log_lower;
-    cutoff_upper = log_upper;
-    if (cutoff_lower.size() != n || cutoff_upper.size() != n)
-      stop("The logarithm cutoffs must match the number of retained observations.");
+  NumericVector lo, hi;
+  if (gamma == -1.0 && !quartic && order != NA_INTEGER) {
+    if (log_lower.isNull() || log_upper.isNull()) stop("Taylor EL requires lower and upper logarithm cutoffs.");
+    lo = log_lower;
+    hi = log_upper;
+    if ((lo.size() != 1 && lo.size() != n) || (hi.size() != 1 && hi.size() != n))
+      stop("The logarithm cutoffs must be scalar or match the number of retained observations.");
   }
-  return fitUnbounded(GELInput{z, ct, mu, lambda_init, return_weights, deriv, control}, gamma, quartic, scalar, shifts,
-                      order, cutoff_lower, cutoff_upper, boundary_tolerance);
+  return fitUnbounded(GELInput{z, ct, mu, lambda_init, return_weights, deriv, control}, gamma, quartic, scalar,
+                      ELLog{shift, lo, hi, order}, boundary_tolerance);
+}
+
+// The public R weight processor and the sparse local fits use the same truncation rule
+// and extended-precision totals. Neither pass changes a caller's count vector.
+namespace {
+struct CountSummary {
+  double threshold, total;
+  bool negative, truncated;
+  bool small(double x) const { return x > 0.0 && x < threshold; }
+};
+
+CountSummary summariseCounts(const double* counts, R_xlen_t size, bool allow_negative, double tolerance, double floor) {
+  double largest = 1.0;
+  bool negative = false;
+  long double total = 0.0L;
+  for (R_xlen_t k = 0; k < size; ++k) {
+    const double x = counts[k];
+    if (!std::isfinite(x)) stop("Non-finite weights (NA, NaN, Inf) are not welcome.");
+    negative |= x < 0.0;
+    largest = std::max(largest, x);
+    total += x;
+  }
+  if (negative && !allow_negative) stop("Negative weights are not allowed.");
+  if (!std::isfinite(static_cast<double>(total)) || total <= 0.0L)
+    stop("The total sum of observation weights must be finite and positive.");
+  CountSummary result{std::isnan(tolerance) ? largest * std::sqrt(std::numeric_limits<double>::epsilon()) : tolerance,
+                      static_cast<double>(total), negative, false};
+  if (result.threshold > 0.0) {
+    long double adjusted = 0.0L;
+    for (R_xlen_t k = 0; k < size; ++k) {
+      const bool small = result.small(counts[k]);
+      result.truncated |= small;
+      adjusted += small ? floor : counts[k];
+    }
+    result.total = static_cast<double>(adjusted);
+    if (!std::isfinite(result.total) || result.total <= 0.0)
+      stop("The total sum of observation weights after truncation must be finite and positive.");
+  }
+  return result;
+}
+} // namespace
+
+// [[Rcpp::export]]
+List countSummaryCPP(NumericVector ct, bool allow_negative, double tolerance, double truncate_to) {
+  const CountSummary result = summariseCounts(ct.begin(), ct.size(), allow_negative, tolerance, truncate_to);
+  return List::create(_["threshold"] = result.threshold, _["total"] = result.total,
+                      _["negative"] = result.negative, _["truncated"] = result.truncated);
 }
 
 // SGEL fits one unbounded GEL per kernel row, with the plain logarithm, no shift, and a zero start.
@@ -2071,42 +2130,28 @@ List localGELCPP(NumericMatrix z, NumericVector mu, IntegerVector p, IntegerVect
       (scalar && d != 1))
     stop("Inconsistent data, target, or sparse count dimensions.");
   const NewtonControl control = readNewtonControl(newton_control);
-  const double root_eps = std::sqrt(std::numeric_limits<double>::epsilon());
-  const auto longSum = [](const std::vector<double>& values) {
-    long double sum = 0.0L;
-    for (const double value : values) sum += value;
-    return static_cast<double>(sum);
-  };
-
   NumericVector logelr(fits), nabla(fits), total(fits);
   IntegerVector exitcode(fits);
   NumericMatrix lam(d, fits);
   List wts(return_weights ? fits : 0);
+  const ELLog plain{NumericVector::create(0.0), NumericVector(), NumericVector(), NA_INTEGER};
+  const NumericVector start(d);
   for (int j = 0; j < fits; ++j) {
     if (j % 256 == 0) checkUserInterrupt();
     const int begin = p[j], size = p[j + 1] - p[j];
     if (size < 0) stop("The column pointers of the sparse counts must not decrease.");
-    if (size == 0) stop("z must not be empty.");
+    if (begin < 0 || p[j + 1] > x.size()) stop("Invalid sparse column pointers.");
     std::vector<double> counts(x.begin() + begin, x.begin() + begin + size);
-    double largest = 1.0;
-    for (const double count : counts) {
-      if (!std::isfinite(count)) stop("Non-finite weights (NA, NaN, Inf) are not welcome.");
-      if (count < 0.0 && !allow_negative) stop("Negative weights are not allowed.");
-      largest = std::max(largest, count);
-    }
-    double sum = longSum(counts);
-    if (!std::isfinite(sum) || sum <= 0.0) stop("The total sum of observation weights must be finite and positive.");
-    const double threshold = std::isnan(tolerance) ? largest * root_eps : tolerance;
+    const CountSummary summary = summariseCounts(counts.data(), size, allow_negative, tolerance, truncate_to);
+    long double normalised_total = 0.0L;
     for (double& count : counts) {
-      if (count > 0.0 && count < threshold) count = truncate_to;
+      if (summary.truncated && summary.small(count)) count = truncate_to;
+      if (renormalise) {
+        count /= summary.total;
+        normalised_total += count;
+      }
     }
-    sum = longSum(counts);
-    if (!std::isfinite(sum) || sum <= 0.0)
-      stop("The total sum of observation weights after truncation must be finite and positive.");
-    if (renormalise) {
-      for (double& count : counts) count /= sum;
-      sum = longSum(counts);
-    }
+    const double sum = renormalise ? static_cast<double>(normalised_total) : summary.total;
 
     std::vector<int> retained;
     for (int k = 0; k < size; ++k) {
@@ -2123,9 +2168,8 @@ List localGELCPP(NumericMatrix z, NumericVector mu, IntegerVector p, IntegerVect
       for (int c = 0; c < d; ++c) local(r, c) = z(row, c);
     }
 
-    const GELInput input{local, local_counts, mu, NumericVector(d), return_weights, false, control};
-    const List fit = fitUnbounded(input, gamma, quartic, scalar, arma::vec(m, arma::fill::zeros), NA_INTEGER,
-                                  NumericVector(m), NumericVector(m, R_PosInf), 1e-9);
+    const GELInput input{local, local_counts, mu, start, return_weights, false, control};
+    const List fit = fitUnbounded(input, gamma, quartic, scalar, plain, 1e-9);
     logelr[j] = as<double>(fit["logelr"]);
     exitcode[j] = as<int>(fit["exitcode"]);
     const NumericVector multiplier = fit["lam"];
