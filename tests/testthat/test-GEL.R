@@ -156,4 +156,7 @@ test_that("force turns the error of a failed fit into a warning and returns the 
   mu <- c(0.4, 300)
   last <- suppressWarnings(GEL(z, mu = mu, type = "EL1", newton.control = list(itermax = 1L), return.weights = TRUE, force = TRUE))
   expect_equal(last$gradnorm, 5 * norm(crossprod(sweep(z, 2L, mu), last$wts), "F"))
+  # The derivatives of the profile assume the optimal multiplier, which an unfinished shifted fit does not have.
+  shifted <- suppressWarnings(GEL(-2:2, mu = 0.8, type = "EL1", shift = 0.03, newton.control = list(itermax = 1L), deriv = TRUE, force = TRUE))
+  expect_identical(shifted$deriv, c(NA_real_, NA_real_))
 })

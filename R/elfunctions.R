@@ -68,8 +68,12 @@
 #' \eqn{\epsilon_m}{MachEps} is `.Machine$double.eps`.
 #'
 #' The sum of log-weights is maximised without Taylor expansion, forcing `mu` to be inside
-#' the convex hull of `z`. If a violation is happening, consider using
-#' `log.control = list(order = 4)` or switching to Euclidean likelihood via [EuL()].
+#' the convex hull of `z`; otherwise, `logelr` is `-Inf`. If a violation is happening, consider
+#' extending the logarithm above a finite limit, as in `log.control = list(order = 4, upper = length(z))`,
+#' or switching to Euclidean likelihood via [EuL()]. With the default `log.control$upper = Inf`, the
+#' logarithm is extended only below `log.control$lower`, and `logelr` remains `-Inf`, because all arguments
+#' of the logarithm can grow together outside the hull. A finite limit also changes `logelr` inside the
+#' hull if the probability of an observation is less than its share of the counts divided by the limit.
 #'
 #' @return A list with the following elements:
 #'
@@ -106,9 +110,10 @@
 #' abline(h = 0, lty = 2)
 #'
 #' # Handling the convex hull violation differently
-#' EL0(1:9)
-#' EL0(1:9, log.control = list(order = 2))  # Warning + huge lambda
-#' EL0(1:9, log.control = list(order = 4))  # Warning + huge lambda
+#' EL0(1:9)  # logelr = -Inf
+#' EL0(1:9, log.control = list(order = 4))  # Still -Inf: the logarithm is extended only below
+#' EL0(1:9, log.control = list(order = 2, upper = 9))  # Finite
+#' EL0(1:9, log.control = list(order = 4, upper = 9))  # Finite
 #'
 #' # Warning: depending on the compiler, the discrepancy between EL and EL0
 #' # can be one million (1) times larger than the machine epsilon despite both of them
@@ -224,7 +229,8 @@ EL0 <- function(z, mu = NULL, ct = NULL, shift = NULL, return.weights = FALSE,
 #' - `lam` Vector of Lagrange multipliers
 #' - `wts` Observation weights or probabilities (vector of length n). On numerical
 #'   failure the last trial weights may be returned for diagnosis.
-#' - `deriv` Length-2 vector: directional first and second derivatives along the ray toward mu (if `deriv = TRUE`)
+#' - `deriv` Length-2 vector: directional first and second derivatives along the ray toward mu (if `deriv = TRUE`).
+#'   They assume the optimal multipliers, so they are `NA` if `exitcode` is not zero.
 #' - `exitcode` Integer termination code. Zero indicates success, 1 indicates an
 #'   exhausted iteration budget, 2 a stalled shifted or Taylor-log search, and 3 an unverified numerical solution.
 #'   Code 5 indicates a certified separating plane, so no strictly positive weights exist. A shifted
@@ -1190,10 +1196,10 @@ eelFit <- function(z, mu, ct, evaluate, control, return.weights, deriv, verbose,
 #' The particular cases use dedicated forms of the dual problem, and each
 #' returns the result of its own function. At `gamma = -1`, empirical
 #' likelihood minimises the logarithmic dual, and `shift` adds a constant to
-#' the argument of its logarithm. Below a cutoff, `log.control` can continue
-#' the logarithm by a Taylor polynomial, which keeps the dual finite outside the
-#' convex hull; the quartic continuation is also self-concordant
-#' \insertCite{owen2013self}{smoothemplik}.
+#' the argument of its logarithm. Beyond its limits, `log.control` can continue
+#' the logarithm by a Taylor polynomial; the quartic continuation is self-concordant
+#' \insertCite{owen2013self}{smoothemplik}. Outside the convex hull, the fit is finite
+#' only if the upper limit, which is infinite by default, is finite.
 #' For a scalar moment, the default `type` uses the one-dimensional solver
 #' [EL0()]; without ratio bounds, it brackets the multiplier for Brent's method
 #' and ignores `lambda.init` with a warning. With `quartic = TRUE`, the quartic polynomial replaces the logarithm,
@@ -1229,9 +1235,9 @@ eelFit <- function(z, mu, ct, evaluate, control, return.weights, deriv, verbose,
 #' mu <- c(0.5, 1.2)
 #' vapply(c(-2, -1, -0.5, 0, 0.6, 1), function(g) CR(z, mu, gamma = g)$logelr, numeric(1))
 #'
-#' # Particular cases of empirical likelihood with all the arguments of EL1()
-#' CR(z, mu = c(5, 1), gamma = -1, log.control = list(order = 4))$logelr
-#' CR(z, mu = c(5, 1), gamma = -1, quartic = TRUE)$logelr  # Finite outside the hull
+#' # Particular cases of empirical likelihood with all the arguments of EL1(), finite outside the hull
+#' CR(z, mu = c(5, 1), gamma = -1, log.control = list(order = 4, upper = 5))$logelr
+#' CR(z, mu = c(5, 1), gamma = -1, quartic = TRUE)$logelr
 #' @export
 CR <- function(z, mu = NULL, ct = NULL, gamma = -1, return.weights = FALSE, newton.control = list(), ...,
                verbose = FALSE, shift = NULL, lambda.init = NULL, deriv = FALSE, weight.control = list(), log.control = list(),
@@ -1426,11 +1432,15 @@ EL <- function(z, ct = NULL, mu = NULL, shift = NULL,
 #'   observations, or by one for an identically zero column. The solvers always scale their working
 #'   columns by the same rule, so the setting does not affect the other modes. Use `FALSE` to bypass
 #'   the scaling of the continuations.
-#' @param force Logical. Even valid data can defeat a fit, for example, if the Hessian overflows or
-#'   the moments are collinear. By default, this is an error that states the exit code and its meaning.
-#'   If `TRUE`, the error becomes a warning with the same text, and the function returns the last iterate
-#'   of the search. It then also returns, with a warning, the last iterates of the searches that otherwise
-#'   end with `logelr = -Inf` and an exit code from 1 to 3. Invalid input remains an error.
+#' @param force Logical. Even valid data can defeat a fit, for example, if the Hessian overflows or if
+#'   collinear moments rule out the treatment selected in `chull.fail`. By default, this is an error that
+#'   states the exit code and its meaning. If `TRUE`, the error becomes a warning with the same text, and
+#'   the function returns the last iterate of the search. It then also returns, with a warning, the
+#'   unfinished and unverified fits whose criterion is otherwise replaced by `-Inf` (exit codes 1 to 3).
+#'   However, `force` changes nothing if a fit fails without an error and leaves no finite criterion to
+#'   return. For example, [EuL()] without ratio bounds solves a linear system directly, so collinear moments
+#'   leave no iterate: `logelr` is `-Inf` (its exit code 2), and there is no warning.
+#'   Invalid input remains an error.
 #' @param ... Named arguments passed to the selected estimator.
 #'   For `type = "CR"`, supply the power as `gamma`. With extrapolation or
 #'   similarity mapping, `gamma` also accepts `"EL"`, `"ET"`, and `"HD"` as aliases for their usual powers.
@@ -1468,7 +1478,9 @@ EL <- function(z, ct = NULL, mu = NULL, shift = NULL,
 #' - `wts` Implied probabilities in the original order of the observations, followed by those of
 #'   the pseudo-observations. `NULL` unless `return.weights = TRUE`.
 #' - `deriv` First and second derivatives of `logelr` along the ray from the weighted mean to `mu`,
-#'   or with respect to `mu` for [EL0()]. `NULL` unless `deriv = TRUE`, and absent for [EuL()].
+#'   or with respect to `mu` for [EL0()]. They hold any pseudo-observations fixed. They also assume the
+#'   optimal multipliers, so they are `NA` after an unfinished search. `NULL` unless `deriv = TRUE`, and
+#'   absent for [EuL()].
 #' - `exitcode` Integer reason for the termination, 0 for success (see *Exit codes* below).
 #' - `message` Character string that explains `exitcode`.
 #' - `iter` Number of iterations.
@@ -1483,7 +1495,7 @@ EL <- function(z, ct = NULL, mu = NULL, shift = NULL,
 #' The attribute `"method"` is the name of the estimator, and `"total.count"` is the total processed
 #' count, which scales `logelr`. The attributes `"point1"` and `"point2"` are the pseudo-observations,
 #' if any. With Taylor or Wald extrapolation, `logelr` is the continued criterion, which has no
-#' probabilities, multipliers, or optimiser diagnostics.
+#' probabilities, multipliers, derivatives, or optimiser diagnostics.
 #' @section Exit codes:
 #' The estimators that use Newton's method and all the fits under ratio bounds share these codes:
 #'
@@ -1492,13 +1504,21 @@ EL <- function(z, ct = NULL, mu = NULL, shift = NULL,
 #' - 2: the line search stalled, which only a shifted or Taylor-extended logarithm can report;
 #' - 3: the probabilities or the moment conditions could not be verified;
 #' - 4: an operation failed during the search or during the treatment selected in `chull.fail`;
-#' - 5: no finite fit exists, because a plane separates `mu` from the observations;
+#' - 5: `mu` is outside the convex hull of the observations with positive processed counts or, if the fit
+#'   requires strictly positive probabilities, on its boundary;
 #' - 6: no finite fit exists under the ratio bounds.
 #'
-#' With codes 5 and 6, `-Inf` is the value of the criterion. With codes 1 to 3, it only marks a failed
-#' search, and `force = TRUE` returns the last iterate instead. Code 4 is an error unless
-#' `force = TRUE`, but a failed similarity mapping also returns `-Inf`. Without ratio bounds, [EL0()]
-#' and [EuL()] have their own codes, which `message` explains. Extrapolation returns `NA`.
+#' With codes 1 to 3, `logelr = -Inf` only marks a failed search, and `force = TRUE` returns the last
+#' iterate instead if its criterion is finite. Code 4 is an error unless `force = TRUE`, but a failed
+#' similarity mapping also returns `-Inf`. Without ratio bounds, [EL0()] and [EuL()] have their own codes,
+#' which `message` explains. Extrapolation returns `NA`.
+#'
+#' With code 6, and with code 5 outside the hull, `-Inf` is the value of the criterion. On the boundary of
+#' the hull, some probabilities must be zero, which gives `-Inf` for `gamma <= -1`, including ordinary
+#' empirical likelihood, but a finite value for `gamma > -1`. Nevertheless, without ratio bounds, [ET()],
+#' [HD()], and [CR()] with `-1 < gamma <= 0` admit only strictly positive probabilities, so they return
+#' code 5 and `-Inf` there. Ratio bounds, such as a finite `upper`, admit zeros, and a bounded fit can
+#' return the finite value. [CR()] with `gamma > 0` admits zeros in either case.
 #' @references
 #' \insertAllCited{}
 #' @seealso [EL()], [CR()], [EEL()], [ExGEL1()], [ExGEL2()]

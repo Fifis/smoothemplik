@@ -134,10 +134,10 @@ cutoff difficult to resolve numerically; the solver checks the fitted moments.
 The particular cases use dedicated forms of the dual problem, and each
 returns the result of its own function. At \code{gamma = -1}, empirical
 likelihood minimises the logarithmic dual, and \code{shift} adds a constant to
-the argument of its logarithm. Below a cutoff, \code{log.control} can continue
-the logarithm by a Taylor polynomial, which keeps the dual finite outside the
-convex hull; the quartic continuation is also self-concordant
-\insertCite{owen2013self}{smoothemplik}.
+the argument of its logarithm. Beyond its limits, \code{log.control} can continue
+the logarithm by a Taylor polynomial; the quartic continuation is self-concordant
+\insertCite{owen2013self}{smoothemplik}. Outside the convex hull, the fit is finite
+only if the upper limit, which is infinite by default, is finite.
 For a scalar moment, the default \code{type} uses the one-dimensional solver
 \code{\link[=EL0]{EL0()}}; without ratio bounds, it brackets the multiplier for Brent's method
 and ignores \code{lambda.init} with a warning. With \code{quartic = TRUE}, the quartic polynomial replaces the logarithm,
@@ -159,9 +159,9 @@ z <- cbind(c(-2, -1, 0.5, 2, 4), c(1, 3, 2, 0, 1))
 mu <- c(0.5, 1.2)
 vapply(c(-2, -1, -0.5, 0, 0.6, 1), function(g) CR(z, mu, gamma = g)$logelr, numeric(1))
 
-# Particular cases of empirical likelihood with all the arguments of EL1()
-CR(z, mu = c(5, 1), gamma = -1, log.control = list(order = 4))$logelr
-CR(z, mu = c(5, 1), gamma = -1, quartic = TRUE)$logelr  # Finite outside the hull
+# Particular cases of empirical likelihood with all the arguments of EL1(), finite outside the hull
+CR(z, mu = c(5, 1), gamma = -1, log.control = list(order = 4, upper = 5))$logelr
+CR(z, mu = c(5, 1), gamma = -1, quartic = TRUE)$logelr
 }
 \references{
 \insertAllCited{}

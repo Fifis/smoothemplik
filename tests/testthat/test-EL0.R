@@ -60,8 +60,15 @@ test_that("exit codes of EL0", {
   # and inside the hull it is flagged when it is active, because the probabilities no longer sum to one.
   two <- list(order = 2, lower = 0.5, upper = 2)
   codes <- c(EL0(0:3, log.control = two)$exitcode, EL0(1:5, log.control = two)$exitcode,
-             EL0(c(-3, 1, 2, 4), mu = 3.5, log.control = two)$exitcode, EL0(0:3, log.control = list(order = 2))$exitcode)
-  expect_identical(codes, c(9L, 10L, 11L, 7L))
+             EL0(c(-3, 1, 2, 4), mu = 3.5, log.control = two)$exitcode, EL0(0:3, log.control = list(order = 2))$exitcode,
+             # One finite upper limit suffices; without one, or with one out of reach, there is no fit outside the hull.
+             EL0(0:3, log.control = list(order = 2, upper = c(Inf, Inf, Inf, 2)))$exitcode,
+             EL0(1:5, log.control = list(order = 2))$exitcode,
+             suppressWarnings(EL0(1:5, log.control = list(order = 2, upper = 1e300)))$exitcode)
+  expect_identical(codes, c(9L, 10L, 11L, 7L, 9L, 5L, 4L))
+  # A negative shift can make the criterion positive outside the hull.
+  z <- c(1, 0.001, 0.002, 0.0015)
+  expect_equal(EL0(z, shift = -0.5, log.control = two)$logelr, EL1(z, shift = -0.5, log.control = two)$logelr)
   expect_warning(EL0(1:5, verbose = TRUE), "in the convex hull")
 })
 

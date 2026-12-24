@@ -29,6 +29,9 @@ using namespace Rcpp;
 
 namespace {
 
+const char* const boundary_message =
+  "The target is on a boundary of the positive-weight support, so no strictly positive probabilities satisfy the moment conditions.";
+
 struct GELInput {
   NumericMatrix z;
   NumericVector ct, mu, lambda_init;
@@ -55,6 +58,7 @@ struct GELProblem : GELInput {
   arma::mat Z;
   NewtonControl stopping;
   bool certifies_primal = true;
+  bool full_support = true;  // Whether the hull check rules out strictly positive probabilities only
   List early;  // A coordinate face can settle ordinary EL before Newton.
 };
 
@@ -83,8 +87,12 @@ List GELProblem::solve() {
     message = "Successful convergence.";
   } else if (exitcode == 3) {
     message = "Could not verify the probability mass and moment constraints.";
+  } else if (exitcode == 5 && full_support) {
+    message = "A separating plane shows that the target is not in the relative interior of the convex hull of the observations, "
+              "so no strictly positive probabilities satisfy the moment conditions.";
   } else if (exitcode == 5) {
-    message = "A separating plane shows that the target is not in the relative interior of the convex hull of the observations, so no finite fit exists.";
+    message = "A separating plane shows that the target is outside the convex hull of the observations, "
+              "so no probabilities satisfy the moment conditions.";
   }
   fit.push_back(message, "message");
   return fit;
@@ -585,6 +593,7 @@ NewtonValue PowerFit::evaluate(const arma::vec& lambda, bool hessian) const {
 PowerFit::PowerFit(const GELInput& input, double gamma)
   : GELProblem(input), gamma(gamma), label(gamma == -0.5 ? "HD" : "CR"), w(counts / N), log_w(n),
     face_normal(d, arma::fill::zeros), data{Z, w, log_w, face_projection, gamma} {
+  full_support = gamma < 0.0;  // Positive powers clip the tilt, so their probabilities can be zero
   const double log_N = std::log(N);
   for (int i = 0; i < n; ++i)
     log_w[i] = w[i] >= std::numeric_limits<double>::min() ? std::log(w[i]) : std::log(counts[i]) - log_N;
@@ -619,7 +628,7 @@ PowerFit::PowerFit(const GELInput& input, double gamma)
 }
 
 bool PowerFit::separated(const arma::vec& lambda) const {
-  return !on_face && moments::separatesDirection(z, mu, Z, units, lambda, gamma < 0.0);
+  return !on_face && moments::separatesDirection(z, mu, Z, units, lambda, full_support);
 }
 
 List PowerFit::finish(const List& opt) {
@@ -661,7 +670,6 @@ List PowerFit::finish(const List& opt) {
   const bool valid_tilt = crTilt(lambda, data, tilt);
   const double S = valid_tilt ? arma::accu(tilt.mass) : 0.0;
   const bool valid = std::isfinite(S) && S > 0.0;
-  const bool require_positive = gamma < 0.0;
   const double resolution = std::sqrt(std::numeric_limits<double>::epsilon());
   bool near_face = false;
   if (valid) {
@@ -676,14 +684,14 @@ List PowerFit::finish(const List& opt) {
     const double min_s = tilt.s.min();
     const double max_s = tilt.s.max();
     const bool one_sided = min_s > 0.0 || max_s < 0.0 ||
-      (require_positive && ((min_s < 0.0 && max_s == 0.0) || (min_s == 0.0 && max_s > 0.0)));
+      (full_support && ((min_s < 0.0 && max_s == 0.0) || (min_s == 0.0 && max_s > 0.0)));
     const arma::mat X(z.begin(), n, d, /*copy_aux_mem =*/ false);
     const bool tiny_mass = p.min() <= resolution;
-    const bool ambiguous = (require_positive || tiny_mass) && moments::supportRankAmbiguous(Z, p, units, X, target, tol);
-    near_face = residual > resolution || (require_positive ? tiny_mass : ambiguous);
-    const moments::Sign sign = require_positive ? moments::Sign::positive : moments::Sign::nonnegative;
+    const bool ambiguous = (full_support || tiny_mass) && moments::supportRankAmbiguous(Z, p, units, X, target, tol);
+    near_face = residual > resolution || (full_support ? tiny_mass : ambiguous);
+    const moments::Sign sign = full_support ? moments::Sign::positive : moments::Sign::nonnegative;
     if (exitcode == 0 && (one_sided || !original_lambda.is_finite() || !std::isfinite(gradnorm) ||
-                          residual > tol || moments::massError(p, sign) > resolution || (require_positive && ambiguous))) {
+                          residual > tol || moments::massError(p, sign) > resolution || (full_support && ambiguous))) {
       exitcode = 3;
     }
   } else if (exitcode == 0) {
@@ -693,7 +701,7 @@ List PowerFit::finish(const List& opt) {
   // Clipped fits can use zero masses on a supporting face. Require strict
   // separation to certify infeasibility for that branch.
   if (exitcode == 5 || ((exitcode != 0 || near_face || moments::illConditioned(Z)) &&
-                        moments::hullInfeasible(z, mu, Z, units, lambda, require_positive))) {
+                        moments::hullInfeasible(z, mu, Z, units, lambda, full_support))) {
     exitcode = 5;
     original_lambda.fill(NA_REAL);
     gradnorm = NA_REAL;
@@ -1624,7 +1632,7 @@ EmpiricalFit::EmpiricalFit(const GELInput& input, const ELLog& log)
                           _["wts"] = return_weights ? RObject(NumericVector(n)) : RObject(R_NilValue),
                           _["deriv"] = deriv ? RObject(NumericVector(2, NA_REAL)) : RObject(R_NilValue),
                           _["exitcode"] = 5, _["iter"] = 0, _["ndec"] = NA_REAL, _["gradnorm"] = NA_REAL,
-                          _["message"] = "The target is on a boundary of the positive-weight support.");
+                          _["message"] = boundary_message);
       return;
     }
   }
@@ -1670,6 +1678,7 @@ List EmpiricalFit::finish(const List& opt) {
   // Certify ordinary EL even when the caller requests only the score.
   Rcpp::RObject wts = R_NilValue;
   Rcpp::RObject derivs = R_NilValue;
+  if (deriv) derivs = NumericVector(2, NA_REAL);
   arma::vec u, p;
   if (ordinary) {
     const arma::vec w = counts / N;
@@ -1722,24 +1731,23 @@ List EmpiricalFit::finish(const List& opt) {
       exitcode = 3;
     }
     if (return_weights) wts = NumericVector(p.begin(), p.end());
-    if (deriv && exitcode != 0) derivs = NumericVector(2, NA_REAL);
   }
 
   if (!ordinary && exitcode == 5) {
     par = NumericVector(d, NA_REAL);
     gradnorm = NA_REAL;
     if (return_weights) wts = NumericVector(n);
-    if (deriv) derivs = NumericVector(2, NA_REAL);
   }
 
-  // The shifted and Taylor-log objectives retain their own implied-weight
-  // conventions. For ordinary EL, derivatives require a certified fit.
-  if ((!ordinary && exitcode != 5) || (ordinary && deriv && exitcode == 0)) {
+  // The shifted and Taylor-log objectives retain their own implied-weight conventions, even if unfinished.
+  // The derivatives of the profile assume the optimal multiplier, so only a successful fit has them.
+  const bool profiled = deriv && exitcode == 0;
+  if ((!ordinary && exitcode != 5) || profiled) {
     const arma::vec deviation = Z * lambda;
-    arma::vec dl1(n), dl2(deriv ? n : 0);
+    arma::vec dl1(n), dl2(profiled ? n : 0);
     for (int i = 0; i < n; ++i) {
       dl1[i] = log.evaluate(deviation[i] + log.offset(i), i, 1);
-      if (deriv) dl2[i] = log.evaluate(deviation[i] + log.offset(i), i, 2);
+      if (profiled) dl2[i] = log.evaluate(deviation[i] + log.offset(i), i, 2);
     }
 
     if (!ordinary) {
@@ -1755,7 +1763,7 @@ List EmpiricalFit::finish(const List& opt) {
 
     // Directional derivatives of the profiled log-ELR. The extended logarithm is not a
     // Cressie--Read discrepancy, so all variants use the form in lambda alone.
-    if (deriv) {
+    if (profiled) {
       double first = 0.0, second = 0.0;
       arma::vec direction;
       if (targetRay(scaled, counts / N, units, direction)) {
@@ -1785,8 +1793,8 @@ List EmpiricalFit::finish(const List& opt) {
 //   g(lambda) = sum_i ct_i z_i log'(1 + lambda z_i + shift_i)
 // is non-increasing, because log' decreases on its domain and an even-order Taylor extension keeps
 // it decreasing. Brent's method therefore finds the root within Owen's (2013) bracket, on which
-// every 1 + lambda z_i + shift_i stays above ct_i / N, without a start or a Hessian. Outside the
-// hull, or on its boundary, a root exists only for the extended logarithm, two-sided on the boundary.
+// every 1 + lambda z_i + shift_i stays above ct_i / N, without a start or a Hessian. Outside the hull,
+// or on its boundary, a root exists only if the logarithm is extended above for a non-zero z_i.
 // The search runs in the power-of-two unit of z, so the absolute tolerance eps of the root finder
 // is relative to the scale of lambda. Exit codes 1-12 are those of the R interface.
 List fitEL0(const NumericMatrix& z, const NumericVector& ct, double mu, const ELLog& log, bool return_weights, bool deriv,
@@ -1804,7 +1812,12 @@ List fitEL0(const NumericMatrix& z, const NumericVector& ct, double mu, const EL
   const double z1 = Z.min(), zn = Z.max();
   const bool spanning = z1 <= 0.0 && zn >= 0.0;
   const bool plain = log.order == NA_INTEGER;
-  const bool two_sided = !plain && std::all_of(log.upper.begin(), log.upper.end(), [](double u) { return std::isfinite(u); });
+  // Unless mu lies strictly between two observations, one direction of lambda raises every 1 + lambda z_i with
+  // z_i != 0, so the dual falls without bound. A finite upper cutoff of any such observation prevents this.
+  bool capped = false;
+  if (!plain) {
+    for (int i = 0; i < n; ++i) capped = capped || (Z[i] != 0.0 && std::isfinite(log.upper[i * log.upper_stride]));
+  }
 
   // Without a search, the result reports a target outside the hull (code 5).
   double logelr = R_NegInf, lam = R_PosInf, scaled_lambda = NA_REAL, estim_prec = NA_REAL, f_root = NA_REAL;
@@ -1815,13 +1828,12 @@ List fitEL0(const NumericMatrix& z, const NumericVector& ct, double mu, const EL
     exitcode = 6;
   } else if (z1 == 0.0 && zn == 0.0) {
     exitcode = 8;  // All observations equal mu: the sample is degenerate
-  } else if ((z1 == 0.0 || zn == 0.0) && !two_sided) {
-    // On the boundary, log(1 + lambda z) diverges unless both tails are extended.
+  } else if ((z1 == 0.0 || zn == 0.0) && !capped) {
     lam = estim_prec = f_root = 0.0;
     iter = 0;
     bracket.zeros();
     exitcode = 7;
-  } else if (spanning || !plain) {
+  } else if (spanning || capped) {
     double min_lambda = R_NegInf, max_lambda = R_PosInf;
     for (int i = 0; i < n; ++i) {
       if (Z[i] > 0.0) min_lambda = std::max(min_lambda, (counts[i] / N - 1.0 - log.offset(i)) / Z[i]);
@@ -1843,6 +1855,8 @@ List fitEL0(const NumericMatrix& z, const NumericVector& ct, double mu, const EL
     BrentRoot root{};
     try {
       root = brentZeroCore(slope, bracket[0], bracket[1], slope(bracket[0]), slope(bracket[1]), mode, eps, 100, verbose ? 2 : 0);
+      // An extension that gives up, as with an enormous upper cutoff, returns its last end-point, not a root.
+      if (mode == EXT_YES && root.exitcode == 1) stop("No sign change was found.");
     } catch (const std::exception& error) {
       found = false;
       failure = error.what();
@@ -1860,10 +1874,6 @@ List fitEL0(const NumericMatrix& z, const NumericVector& ct, double mu, const EL
         mass += wvec[i] * (1.0 + log.offset(i));
       }
       logelr = static_cast<double>(score);
-      // An empirical fix for nonsensical probabilities, which arise only when the spanning
-      // condition fails and the Taylor extension is very inaccurate.
-      if (arma::any(wvec < 0.0) && logelr > 0.0) logelr = -logelr;
-
       estim_prec = root.estim_prec / unit;
       f_root = root.f_root * unit;
       iter = root.iter;
@@ -1872,6 +1882,8 @@ List fitEL0(const NumericMatrix& z, const NumericVector& ct, double mu, const EL
       const double width = max_lambda - min_lambda;
       if (std::min(std::abs(scaled_lambda - max_lambda), std::abs(scaled_lambda - min_lambda)) < boundary_tolerance * width)
         exitcode += 2;
+      // Without convergence, negative weights can come with a positive criterion, which must not attract an optimiser.
+      if (exitcode != 0 && logelr > 0.0 && arma::any(wvec < 0.0)) logelr = -logelr;
       // A converged solution reports where mu lies and whether the extension was needed. The first-order
       // condition implies sum(wvec * (1 + shift)) = 1 wherever the exact logarithm is used.
       if (exitcode == 0) {
@@ -1917,7 +1929,7 @@ List fitEL0(const NumericMatrix& z, const NumericVector& ct, double mu, const EL
     "Lambda is very close to the boundary! (May happen with extremely small weights.)",
     "Lambda is very close to the boundary and FOC not met: |d/dlambda(EL)| > sqrt(Mach.eps)!",
     "Root finder returned an error!",
-    "mu is not strictly in the convex hull of z, and no Taylor expansion is used.",
+    "mu is not strictly in the convex hull of z, and no Taylor expansion with a finite upper limit is used.",
     "At least two points are needed for meaningful EL computations.",
     "mu lies exactly on the boundary of the convex hull, log ELR(mu) := -Inf.",
     "Observations with substantial counts are identical and equal to mu (degenerate sample).",
@@ -1974,7 +1986,7 @@ List coordinateBoxFailure(const GELInput& input, double gamma) {
   }
   if (!exterior && !(face && gamma < 0.0 && gamma != -1.0)) return List();
   const char* message = exterior ? "The target is strictly outside the coordinate bounds of the positive-weight support."
-                                 : "The target is on a boundary of the positive-weight support.";
+                                 : boundary_message;
   RObject wts = R_NilValue, derivs = R_NilValue;
   if (input.return_weights) wts = NumericVector(n);
   if (input.deriv) derivs = NumericVector(2, NA_REAL);
@@ -2008,7 +2020,9 @@ List fitUnbounded(const GELInput& input, double gamma, bool quartic, bool scalar
 // Every member enters here after the R interface has selected the eligible observations. A fit returns its exit code
 // with an explanation in `message`. An unfinished or unverified Newton-based fit (codes 1 to 4) returns its last
 // iterate, where `logelr` is the dual value, an upper bound of the log-ratio. gelNativeFit() and SGEL() in R then
-// report -Inf, an error, or, if forced, the iterate itself. Codes 5 and 6 certify that no finite fit exists.
+// report -Inf, an error, or, if forced, the iterate itself. Code 5 certifies that no admissible probabilities satisfy
+// the moment conditions. Only positive powers admit zeros, so for -1 < gamma <= 0 and a target on a hull face, a finite
+// fit can still exist, and a ratio box admits it. Code 6 certifies that no finite fit exists under the ratio bounds.
 // The R callers pass quartic = true only with gamma = -1, and a non-zero shift or a
 // Taylor order only to ordinary EL. A non-vacuous ratio box selects the joint dual. Without
 // one, scalar = true selects the one-dimensional EL root finder of EL0.

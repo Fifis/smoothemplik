@@ -85,11 +85,15 @@ row order. \code{NULL} means zero for \code{lower} and infinity for \code{upper}
 In a bounded fit, rows with zero processed counts have zero implied
 probability. Vacuous bounds select the ordinary fit.}
 
-\item{force}{Logical. Even valid data can defeat a fit, for example, if the Hessian overflows or
-the moments are collinear. By default, this is an error that states the exit code and its meaning.
-If \code{TRUE}, the error becomes a warning with the same text, and the function returns the last iterate
-of the search. It then also returns, with a warning, the last iterates of the searches that otherwise
-end with \code{logelr = -Inf} and an exit code from 1 to 3. Invalid input remains an error.}
+\item{force}{Logical. Even valid data can defeat a fit, for example, if the Hessian overflows or if
+collinear moments rule out the treatment selected in \code{chull.fail}. By default, this is an error that
+states the exit code and its meaning. If \code{TRUE}, the error becomes a warning with the same text, and
+the function returns the last iterate of the search. It then also returns, with a warning, the
+unfinished and unverified fits whose criterion is otherwise replaced by \code{-Inf} (exit codes 1 to 3).
+However, \code{force} changes nothing if a fit fails without an error and leaves no finite criterion to
+return. For example, \code{\link[=EuL]{EuL()}} without ratio bounds solves a linear system directly, so collinear moments
+leave no iterate: \code{logelr} is \code{-Inf} (its exit code 2), and there is no warning.
+Invalid input remains an error.}
 }
 \value{
 A list with the following elements:
@@ -101,7 +105,9 @@ no fit or the search has failed.
 \item \code{wts} Implied probabilities in the original order of the observations, followed by those of
 the pseudo-observations. \code{NULL} unless \code{return.weights = TRUE}.
 \item \code{deriv} First and second derivatives of \code{logelr} along the ray from the weighted mean to \code{mu},
-or with respect to \code{mu} for \code{\link[=EL0]{EL0()}}. \code{NULL} unless \code{deriv = TRUE}, and absent for \code{\link[=EuL]{EuL()}}.
+or with respect to \code{mu} for \code{\link[=EL0]{EL0()}}. They hold any pseudo-observations fixed. They also assume the
+optimal multipliers, so they are \code{NA} after an unfinished search. \code{NULL} unless \code{deriv = TRUE}, and
+absent for \code{\link[=EuL]{EuL()}}.
 \item \code{exitcode} Integer reason for the termination, 0 for success (see \emph{Exit codes} below).
 \item \code{message} Character string that explains \code{exitcode}.
 \item \code{iter} Number of iterations.
@@ -117,7 +123,7 @@ applied expansion factor, for \code{chull.fail = "extended"}.
 The attribute \code{"method"} is the name of the estimator, and \code{"total.count"} is the total processed
 count, which scales \code{logelr}. The attributes \code{"point1"} and \code{"point2"} are the pseudo-observations,
 if any. With Taylor or Wald extrapolation, \code{logelr} is the continued criterion, which has no
-probabilities, multipliers, or optimiser diagnostics.
+probabilities, multipliers, derivatives, or optimiser diagnostics.
 }
 \description{
 Selects a mean estimator from the GEL family and can extend the domain,
@@ -158,14 +164,22 @@ The estimators that use Newton's method and all the fits under ratio bounds shar
 \item 2: the line search stalled, which only a shifted or Taylor-extended logarithm can report;
 \item 3: the probabilities or the moment conditions could not be verified;
 \item 4: an operation failed during the search or during the treatment selected in \code{chull.fail};
-\item 5: no finite fit exists, because a plane separates \code{mu} from the observations;
+\item 5: \code{mu} is outside the convex hull of the observations with positive processed counts or, if the fit
+requires strictly positive probabilities, on its boundary;
 \item 6: no finite fit exists under the ratio bounds.
 }
 
-With codes 5 and 6, \code{-Inf} is the value of the criterion. With codes 1 to 3, it only marks a failed
-search, and \code{force = TRUE} returns the last iterate instead. Code 4 is an error unless
-\code{force = TRUE}, but a failed similarity mapping also returns \code{-Inf}. Without ratio bounds, \code{\link[=EL0]{EL0()}}
-and \code{\link[=EuL]{EuL()}} have their own codes, which \code{message} explains. Extrapolation returns \code{NA}.
+With codes 1 to 3, \code{logelr = -Inf} only marks a failed search, and \code{force = TRUE} returns the last
+iterate instead if its criterion is finite. Code 4 is an error unless \code{force = TRUE}, but a failed
+similarity mapping also returns \code{-Inf}. Without ratio bounds, \code{\link[=EL0]{EL0()}} and \code{\link[=EuL]{EuL()}} have their own codes,
+which \code{message} explains. Extrapolation returns \code{NA}.
+
+With code 6, and with code 5 outside the hull, \code{-Inf} is the value of the criterion. On the boundary of
+the hull, some probabilities must be zero, which gives \code{-Inf} for \code{gamma <= -1}, including ordinary
+empirical likelihood, but a finite value for \code{gamma > -1}. Nevertheless, without ratio bounds, \code{\link[=ET]{ET()}},
+\code{\link[=HD]{HD()}}, and \code{\link[=CR]{CR()}} with \verb{-1 < gamma <= 0} admit only strictly positive probabilities, so they return
+code 5 and \code{-Inf} there. Ratio bounds, such as a finite \code{upper}, admit zeros, and a bounded fit can
+return the finite value. \code{\link[=CR]{CR()}} with \code{gamma > 0} admits zeros in either case.
 }
 
 \examples{

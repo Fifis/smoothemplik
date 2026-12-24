@@ -88,7 +88,8 @@ A list with the following values:
 \item \code{lam} Vector of Lagrange multipliers
 \item \code{wts} Observation weights or probabilities (vector of length n). On numerical
 failure the last trial weights may be returned for diagnosis.
-\item \code{deriv} Length-2 vector: directional first and second derivatives along the ray toward mu (if \code{deriv = TRUE})
+\item \code{deriv} Length-2 vector: directional first and second derivatives along the ray toward mu (if \code{deriv = TRUE}).
+They assume the optimal multipliers, so they are \code{NA} if \code{exitcode} is not zero.
 \item \code{exitcode} Integer termination code. Zero indicates success, 1 indicates an
 exhausted iteration budget, 2 a stalled shifted or Taylor-log search, and 3 an unverified numerical solution.
 Code 5 indicates a certified separating plane, so no strictly positive weights exist. A shifted

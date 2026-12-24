@@ -47,6 +47,8 @@ These bug fixes and features are scheduled for the upcoming releases.
 
 - Added bounded estimation for all types supported by `GEL()`: useful for bounded calibration
 - Added verification of EL probabilities before reporting success to handle convex-hull violations
+- `EL0()` and `EL1()` now return `-Inf` if `mu` is outside the convex hull and `log.control` extends the logarithm only
+  downwards: no finite optimum exists, and the former values were arbitrary
 - Added `force = FALSE` to `GEL()` and `SGEL()`: if `TRUE`, a failed fit gives a warning and its last iterate instead of an error
 - All estimators now explain their exit code in `message`, and errors during a fit state both the code and the explanation
 - Fused all EL-like estimators into a single GEL C++ umbrella

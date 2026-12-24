@@ -123,8 +123,12 @@ where \code{tol} is \code{.Machine$double.eps} and
 \eqn{\epsilon_m}{MachEps} is \code{.Machine$double.eps}.
 
 The sum of log-weights is maximised without Taylor expansion, forcing \code{mu} to be inside
-the convex hull of \code{z}. If a violation is happening, consider using
-\code{log.control = list(order = 4)} or switching to Euclidean likelihood via \code{\link[=EuL]{EuL()}}.
+the convex hull of \code{z}; otherwise, \code{logelr} is \code{-Inf}. If a violation is happening, consider
+extending the logarithm above a finite limit, as in \code{log.control = list(order = 4, upper = length(z))},
+or switching to Euclidean likelihood via \code{\link[=EuL]{EuL()}}. With the default \code{log.control$upper = Inf}, the
+logarithm is extended only below \code{log.control$lower}, and \code{logelr} remains \code{-Inf}, because all arguments
+of the logarithm can grow together outside the hull. A finite limit also changes \code{logelr} inside the
+hull if the probability of an observation is less than its share of the counts divided by the limit.
 }
 \examples{
 # Figure 2.4 from Owen (2001) -- with a slightly different data point
@@ -143,9 +147,10 @@ plot(apply(r0, 2, "[[", "logelr"), apply(r1, 2, "[[", "logelr") - apply(r0, 2, "
 abline(h = 0, lty = 2)
 
 # Handling the convex hull violation differently
-EL0(1:9)
-EL0(1:9, log.control = list(order = 2))  # Warning + huge lambda
-EL0(1:9, log.control = list(order = 4))  # Warning + huge lambda
+EL0(1:9)  # logelr = -Inf
+EL0(1:9, log.control = list(order = 4))  # Still -Inf: the logarithm is extended only below
+EL0(1:9, log.control = list(order = 2, upper = 9))  # Finite
+EL0(1:9, log.control = list(order = 4, upper = 9))  # Finite
 
 # Warning: depending on the compiler, the discrepancy between EL and EL0
 # can be one million (1) times larger than the machine epsilon despite both of them
