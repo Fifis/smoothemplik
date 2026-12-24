@@ -2102,8 +2102,9 @@ List CRCPP(NumericMatrix z, NumericVector ct, NumericVector mu, NumericVector la
                       ELLog{shift, lo, hi, order}, boundary_tolerance);
 }
 
-// The public R weight processor and the sparse local fits use the same truncation rule
-// and extended-precision totals. Neither pass changes a caller's count vector.
+// The public R weight processor and the sparse local fits use the same truncation rule and extended-precision
+// totals. The fitted probabilities depend only on the ratios of the counts, so the default threshold is relative
+// to the largest count, which therefore always survives. Neither pass changes a caller's count vector.
 namespace {
 struct CountSummary {
   double threshold, total;
@@ -2112,7 +2113,7 @@ struct CountSummary {
 };
 
 CountSummary summariseCounts(const double* counts, R_xlen_t size, bool allow_negative, double tolerance, double floor) {
-  double largest = 1.0;
+  double largest = 0.0;
   bool negative = false;
   long double total = 0.0L;
   for (R_xlen_t k = 0; k < size; ++k) {
@@ -2153,7 +2154,7 @@ List countSummaryCPP(NumericVector ct, bool allow_negative, double tolerance, do
 // Column j of the compressed sparse column (CSC) matrix (p, i, x) holds the 0-based rows of z and the
 // counts of the j-th local fit. The counts are processed as GEL processes them in R (processWeights()
 // with renormalise = FALSE): non-finite counts and, unless allowed, negative ones are errors, positive
-// counts below the tolerance (NA: max(counts, 1) sqrt(eps)) become truncate_to, the total must stay
+// counts below the tolerance (NA: max(counts) sqrt(eps)) become truncate_to, the total must stay
 // finite and positive, and renormalise then divides the counts by it. Sums accumulate in long double,
 // as R's sum() does, so that the processed counts agree with R's. A row with a zero count never enters
 // its fit, so only the retained rows must index z. The weights are aligned with the entries of the column.

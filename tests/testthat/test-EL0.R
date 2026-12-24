@@ -4,7 +4,6 @@ test_that("EL0 validates its inputs", {
   expect_error(EL0(z = a, ct = 1/a), "Non-finite weights")
   expect_error(EL0(z = cbind(-4:4, 1:9)), "Only one-dimensional")
   expect_error(EL0(z = 1:6, ct = c(rep(1, 5), -0.9), mu = 3), "Negative weights")
-  expect_error(EL0(a, ct = abs(a) * 1e-9), "total sum")
   expect_error(EL0(a, shift = 1:2), "length of shift")
   expect_error(EL0(a, log.control = list(order = 3)), "even number")
   expect_warning(capture.output(EL0(z = 1:10, mu = pi, ct = c(9:1, 1e-12), verbose = TRUE)), "Positive counts closer to 0")
@@ -15,11 +14,11 @@ test_that("EL0 is invariant to count scaling and equivalent to replication", {
   z <- c(a = 1, b = 2, c = 4, d = 7, e = 10)
   ct <- c(3, 1, 2, 2, 1)
   a <- EL0(z, ct = ct, mu = pi, return.weights = TRUE)
-  b <- EL0(z, ct = 10 * ct, mu = pi, return.weights = TRUE)
+  b <- EL0(z, ct = 2^-40 * ct, mu = pi, return.weights = TRUE)
   c <- EL0(z, ct = ct, mu = pi, return.weights = TRUE, weight.control = list(renormalise = TRUE))
   r <- EL0(rep(unname(z), ct), mu = pi, return.weights = TRUE)
-  expect_equal(list(b$lam, c$lam, r$lam, b$wts, c$wts, b$logelr, c$logelr, r$logelr),
-               list(a$lam, a$lam, a$lam, a$wts, a$wts, 10 * a$logelr, a$logelr / sum(ct), a$logelr))
+  expect_equal(list(b$lam, c$lam, r$lam, b$wts, c$wts, 2^40 * b$logelr, c$logelr, r$logelr),
+               list(a$lam, a$lam, a$lam, a$wts, a$wts, a$logelr, a$logelr / sum(ct), a$logelr))
   expect_equal(c(sum(a$wts), sum(a$wts * z)), c(1, pi))
   expect_named(a$wts, names(z))
   expect_equal(EL0(data.frame(z), ct = ct, mu = pi)$logelr, a$logelr)
@@ -42,7 +41,7 @@ test_that("very small counts result in bad uniroot output", {
   expect_identical(rEL0$exitcode, 3L)  # A solution too close to the boundary, FOC not met
   expect_identical(rEL1$exitcode, 0L)
   expect_identical(length(rEL0$wts), length(rEL1$wts))
-  expect_identical(sum(rEL1$wts == 0), 17L) # If the defaults change, this will break
+  expect_identical(sum(rEL1$wts == 0), 16L) # If the defaults change, this will break
   expect_equal(c(sum(rEL1$wts), sum(rEL1$wts * z)), c(1, 0), tolerance = 1e-10)
 })
 

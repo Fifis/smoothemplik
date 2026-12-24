@@ -48,14 +48,13 @@ test_that("weight matrices, lists, and chunked weight functions give identical r
   rho <- function(theta, ...) y - theta
   a <- SGEL(rho, theta = 0, data = NULL, sel.weights = w, chunks = 1)
   invisible(capture.output(verbose <- SGEL(rho, theta = 0, data = d, sel.weights = wlist, chunks = n, verbose = TRUE)))
+  # Kernel round-off leaves weights near 1e-16 at the window edges. Compact lists omit them, so the other formats agree
+  # with these lists only if SGEL() trims such weights itself. The scale of the weights must not matter, however small.
   expect_equal(list(SGEL(rho, theta = 0, data = d, sel.weights = wfun, chunks = 5),
                     SGEL(rho, theta = 0, data = d, sel.weights = wfun, chunks = 5, sparse = TRUE),
-                    SGEL(rho, theta = 0, data = d, sel.weights = w, sparse = TRUE)), rep(list(a), 3), tolerance = 1e-14)
-  # Lists drop weights below 2 eps. Kernel round-off leaves some at the window edges, and even such
-  # weights enter the support and hence the convex hull, so the matrix must be trimmed to agree.
-  trimmed <- SGEL(rho, theta = 0, data = d, sel.weights = w * (w >= 2 * .Machine$double.eps))
-  expect_gt(abs(trimmed - a), 0.05)
-  expect_equal(c(SGEL(rho, theta = 0, data = d, sel.weights = sparseMatrixToList(w)), verbose), rep(trimmed, 2), tolerance = 1e-14)
+                    SGEL(rho, theta = 0, data = d, sel.weights = w, sparse = TRUE),
+                    SGEL(rho, theta = 0, data = d, sel.weights = split(2^-40 * w, row(w))),
+                    SGEL(rho, theta = 0, data = d, sel.weights = sparseMatrixToList(w)), verbose), rep(list(a), 6), tolerance = 1e-14)
 
   # Trimming drops small weights from the compact rows.
   m <- rbind(rep(0, 5), c(1, 0, 1, 0, 0), c(0, 0.0001, 0, 0, 0))

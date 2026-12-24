@@ -14,7 +14,7 @@ SGEL(
     "extended"),
   kernel.args = list(bw = NULL, kernel = "epanechnikov", order = 2, PIT = TRUE, sparse =
     TRUE),
-  weight.control = list(renormalise = TRUE, tolerance = 0, truncate.to = 0),
+  weight.control = list(renormalise = TRUE),
   minus = FALSE,
   cores = 1,
   chunks = NULL,
@@ -58,8 +58,11 @@ mapping acts on the local moment means for each kernel row.}
 \item{kernel.args}{A list of arguments passed to \code{kernelWeights()} if
 \code{sel.weights} is a function.}
 
-\item{weight.control}{Count-processing settings passed to \code{\link[=GEL]{GEL()}}. Both the batch and row-by-row
-evaluators accept logical flags or their numeric equivalents, e.g. \code{renormalise = 1}.}
+\item{weight.control}{Count-processing settings passed to \code{\link[=GEL]{GEL()}}. By default, each row is normalised to sum to one,
+and weights below \code{sqrt(.Machine$double.eps)} times the largest weight in the row are set to zero, as in \code{\link[=processWeights]{processWeights()}}.
+Rounding errors at the edge of a kernel can leave weights of about \code{1e-16}, which would otherwise extend the local convex hull.
+To keep all positive weights, use \code{list(renormalise = TRUE, tolerance = 0)}.
+Both the batch and row-by-row evaluators accept logical flags or their numeric equivalents, e.g. \code{renormalise = 1}.}
 
 \item{minus}{If \code{TRUE}, negates the criterion for minimisation.}
 

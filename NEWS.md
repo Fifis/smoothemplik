@@ -45,6 +45,9 @@ These bug fixes and features are scheduled for the upcoming releases.
 
 # smoothemplik 0.1.1 (2026-12-23)
 
+- Breaking: `SGEL()` now sets negligible weights to zero by default, like `GEL()`; rounding errors of about 1e-16 at the edge of a kernel
+  used to extend the local convex hull, which could give `-Inf` or distorted values.
+  The default weight threshold is now relative to the largest weight even if all weights are below 1, as documented
 - Added bounded estimation for all types supported by `GEL()`: useful for bounded calibration
 - Added verification of EL probabilities before reporting success to handle convex-hull violations
 - `EL0()` and `EL1()` now return `-Inf` if `mu` is outside the convex hull and `log.control` extends the logarithm only

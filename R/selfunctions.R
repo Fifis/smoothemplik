@@ -22,8 +22,11 @@
 #' @param sel.weights A matrix of kernel weights, a list of weight rows, or a function of the
 #'   requested row indices and `data` returning either form. A compact row has observation
 #'   subscripts `idx` and one count in `ct` per selected observation, in subscript order.
-#' @param weight.control Count-processing settings passed to [GEL()]. Both the batch and row-by-row
-#'   evaluators accept logical flags or their numeric equivalents, e.g. `renormalise = 1`.
+#' @param weight.control Count-processing settings passed to [GEL()]. By default, each row is normalised to sum to one,
+#'   and weights below `sqrt(.Machine$double.eps)` times the largest weight in the row are set to zero, as in [processWeights()].
+#'   Rounding errors at the edge of a kernel can leave weights of about `1e-16`, which would otherwise extend the local convex hull.
+#'   To keep all positive weights, use `list(renormalise = TRUE, tolerance = 0)`.
+#'   Both the batch and row-by-row evaluators accept logical flags or their numeric equivalents, e.g. `renormalise = 1`.
 #' @param chull.fail Passed to [GEL()]. For `"extended"`, the similarity
 #'   mapping acts on the local moment means for each kernel row.
 #' @param exgel.control Splice controls passed to [GEL()] for Taylor or Wald extrapolation.
@@ -177,7 +180,7 @@ SGEL <- function(rho, theta, data, sel.weights = NULL,
                  type = c("EL", "EL0", "EL1", "EuL", "ET", "HD", "CR", "QEL"),
                  chull.fail = c("none", "taylor", "wald", "adjusted", "adjusted2", "balanced", "extended"),
                  kernel.args = list(bw = NULL, kernel = "epanechnikov", order = 2, PIT = TRUE, sparse = TRUE),
-                 weight.control = list(renormalise = TRUE, tolerance = 0, truncate.to = 0),
+                 weight.control = list(renormalise = TRUE),
                  minus = FALSE,
                  cores = 1, chunks = NULL, sparse = FALSE, verbose = FALSE,
                  bad.value = -Inf,
