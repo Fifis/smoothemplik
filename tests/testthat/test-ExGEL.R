@@ -184,3 +184,18 @@ test_that("a verified EL cut preserves its level, the deviance barrier, and affi
   })
   expect_equal(transformed, lapply(fits, values), tolerance = 1e-8)
 })
+
+test_that("both splices reach a remote target through a thin cloud of moments", {
+  # Moments (1, x)*(r - a) with a binary x: at a remote intercept a, their condition number is of the order of a.
+  # Beyond its bridge, ExGEL2 is the Wald statistic n*(1/Q - 1), where Q is the mean of s2/(s2 + (m - a)^2)
+  # over the two cells with means m and variances s2. Both statistics grow as a^2.
+  set.seed(1)
+  x <- rep(0:1, each = 10)
+  r <- rnorm(20)
+  m <- tapply(r, x, mean)
+  s2 <- tapply(r, x, function(v) mean((v - mean(v))^2))
+  stat <- function(f, a) as.numeric(-2 * f(cbind(1, x) * (r - a), mu = c(0, 0)))
+  for (a in c(1e2, 1e6, 1e10))
+    expect_equal(stat(ExGEL2, a), 20 * (1 / mean(s2 / (s2 + (m - a)^2)) - 1), tolerance = 1e-5)
+  expect_equal(stat(ExGEL1, 1e10) / 1e20, stat(ExGEL1, 1e6) / 1e12, tolerance = 1e-5)
+})

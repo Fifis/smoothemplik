@@ -99,7 +99,7 @@ ExGEL1 <- function(z, mu, gamma = -1, type = c("EL", "EL0", "EL1"),
 }
 
 
-exgelTaylor <- function(z, mu, gamma, type, exgel.control, args, prepared = FALSE) {
+exgelTaylor <- function(z, mu, gamma, type, exgel.control, args, prepared = FALSE, white = FALSE) {
   setup <- exgelSample(z, gamma, type, args, prepared)
   z <- setup$z
   d <- ncol(z)
@@ -116,11 +116,7 @@ exgelTaylor <- function(z, mu, gamma, type, exgel.control, args, prepared = FALS
   targets <- if (prepared) matrix(mu, ncol = d) else exgelTargets(mu, d)
 
   if (d > 1) {
-    if (setup$rank < d) {
-      reduced <- exgelReduce(setup, targets)
-      control$fmax <- fmax
-      return(as.numeric(exgelTaylor(reduced$z, reduced$mu, setup$gamma, setup$type, control, reduced$args, prepared = TRUE)))
-    }
+    if (!white || setup$rank < d) return(as.numeric(exgelWhiten(exgelTaylor, setup, targets, control, fmax, strict.cut)))
 
     logelr <- apply(targets, 1, function(murow) {
       vv <- murow - wm
@@ -250,7 +246,7 @@ ExGEL2 <- function(z, mu, gamma = -1, type = c("EL", "EL0", "EL1"),
 }
 
 
-exgelWald <- function(z, mu, gamma, type, exgel.control, args, prepared = FALSE) {
+exgelWald <- function(z, mu, gamma, type, exgel.control, args, prepared = FALSE, white = FALSE) {
   setup <- exgelSample(z, gamma, type, args, prepared)
   z <- setup$z
   d <- ncol(z)
@@ -267,11 +263,7 @@ exgelWald <- function(z, mu, gamma, type, exgel.control, args, prepared = FALSE)
   usable <- function(fit, direction = 1) exgelUsable(fit, setup$transformed, strict.cut, direction, setup$type)
   if (d > 1L && !identical(control$xlim, "auto")) stop("ExGEL2 (multivariate): only xlim='auto' is supported.")
   mu <- if (prepared) matrix(mu, ncol = d) else exgelTargets(mu, d)
-  if (setup$rank < d) {
-    reduced <- exgelReduce(setup, mu)
-    control$fmax <- fmax
-    return(as.numeric(exgelWald(reduced$z, reduced$mu, setup$gamma, setup$type, control, reduced$args, prepared = TRUE)))
-  }
+  if (setup$rank < d || (d > 1L && !white)) return(exgelWhiten(exgelWald, setup, mu, control, fmax, strict.cut))
   if (d == 1L) mu <- drop(mu)
   if (!length(mu)) return(numeric())
 
@@ -571,24 +563,45 @@ exgelSample <- function(z, gamma, type, args, prepared) {
   rank <- sum(decomposition$d > max(dim(scaled)) * .Machine$double.eps * max(decomposition$d))
 
   list(z = z, ct = ct, centre = centre, evaluate = evaluate, type = type, gamma = gamma,
-       rank = rank, scaled = scaled, scale = scale, basis = decomposition$v, args = c(list(ct = ct), args, private),
-       quartic = quartic, transformed = !is.null(transform), ordinary.el = ordinary.el)
+       rank = rank, scaled = scaled, scale = scale, basis = decomposition$v, singular = decomposition$d,
+       args = c(list(ct = ct), args, private), quartic = quartic, transformed = !is.null(transform), ordinary.el = ordinary.el)
+}
+
+# Vector moments: ordinary EL needs no continuation up to the cut-off; beyond it, 'criterion' (exgelTaylor or exgelWald)
+# is evaluated in whitened coordinates. The continuation along a ray is affine-invariant, but the numerical search for the
+# splice is not: if the cloud of moments is thin compared with its distance from the target, the rounding errors in the
+# original coordinates exceed the tolerance of the search.
+exgelWhiten <- function(criterion, setup, targets, control, fmax, strict.cut) {
+  logelr <- rep(NA_real_, nrow(targets))
+  if (strict.cut && setup$rank == ncol(targets))
+    logelr <- apply(targets, 1L, function(m) setup$evaluate(m, verify = TRUE)$logelr)
+  beyond <- !exgelBelowCut(logelr, fmax)
+  if (!any(beyond)) return(logelr)
+  reduced <- exgelReduce(setup, targets[beyond, , drop = FALSE])
+  control$fmax <- fmax
+  continued <- criterion(reduced$z, reduced$mu, setup$gamma, setup$type, control, reduced$args, prepared = TRUE, white = TRUE)
+  logelr[beyond] <- as.numeric(continued)
+  fallback <- attr(continued, "taylor.fallback")
+  if (!is.null(fallback)) attr(logelr, "taylor.fallback") <- replace(logical(nrow(targets)), beyond, fallback)
+  logelr
 }
 
 exgelReduce <- function(setup, targets) {
   if (!setup$rank) stop(gelFailure("There must be at least two unique observations for extrapolation."))
   # Work in the effective affine span when moments are redundant. A ray leaving
-  # that span starts outside the hull and has no interior splice.
+  # that span starts outside the hull and has no interior splice. The coordinates of
+  # the span are the principal ones, divided by their root mean squares.
   basis <- setup$basis[, seq_len(setup$rank), drop = FALSE]
   scaled <- sweep(sweep(targets, 2L, setup$centre, "-"), 2L, setup$scale, "/")
   reduced <- scaled %*% basis
   residual <- scaled - reduced %*% t(basis)
   if (any(sqrt(rowSums(residual^2)) > sqrt(.Machine$double.eps) * pmax(1, sqrt(rowSums(scaled^2)))))
     stop(gelFailure("Extrapolation targets must lie in the affine span of the positive-weight observations."))
+  size <- setup$singular[seq_len(setup$rank)] / sqrt(nrow(setup$scaled))
   args <- setup$args
   if (length(args$lambda.init) == ncol(setup$z))
-    args$lambda.init <- drop(crossprod(basis, setup$scale * args$lambda.init))
-  list(z = setup$scaled %*% basis, mu = reduced, args = args)
+    args$lambda.init <- size * drop(crossprod(basis, setup$scale * args$lambda.init))
+  list(z = sweep(setup$scaled %*% basis, 2L, size, "/"), mu = sweep(reduced, 2L, size, "/"), args = args)
 }
 
 exgelTargets <- function(mu, d) {
