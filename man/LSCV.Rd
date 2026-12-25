@@ -16,7 +16,8 @@ LSCV(
   PIT = FALSE,
   chunks = 0,
   robust.iterations = 0,
-  cores = 1
+  cores = 1,
+  no.dedup = FALSE
 )
 }
 \arguments{
@@ -53,7 +54,10 @@ no matrix has more than 2^27 elements).}
 
 \item{robust.iterations}{The number of robustifying iterations (due to Cleveland, 1979). If greater than 0, \code{xout} is ignored.}
 
-\item{cores}{Integer: the number of CPU cores to use. High core count = high RAM usage.
+\item{cores}{Integer: the number of CPU cores to use. High core count = high RAM usage.}
+
+\item{no.dedup}{Logical: if \code{TRUE}, skips the search for duplicates. Use it only if \code{x} and \code{y}
+contain none: otherwise, the copies of an observation would predict it.
 
 Note: since LSCV requires zeroing out the diagonals of the weight matrix,
 repeated observations are combined first; the de-duplication is therefore

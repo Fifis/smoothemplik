@@ -597,6 +597,8 @@ kernelSmooth <- function(x, y, xout = NULL, weights = NULL,
     warning("kernelSmooth: Leave-One-Out estimation requested, but a custom xout passed! Ignoring it.")
     xout <- NULL
   }
+  # The grid to return: arg$xout has no repeated points, and the PIT changes its scale
+  grid <- if (is.null(xout)) x else xout
   arg <- prepareKernel(x = x, y = y, xout = xout, weights = weights, bw = bw, kernel = kernel,
                         PIT = PIT, order = order, convolution = convolution,
                         deduplicate.x = deduplicate.x, deduplicate.xout = deduplicate.xout, no.dedup = no.dedup)
@@ -704,10 +706,7 @@ kernelSmooth <- function(x, y, xout = NULL, weights = NULL,
   ds <- c(arg$duplicate.stats, seconds.smoother = as.numeric(difftime(Sys.time(), tic0, units = "secs")))
   checkDupStat(ds)
 
-  if (return.grid) result <- cbind(xout, mu = result)
-  if (arg$deduplicate.xout) { # If de-duplication was done
-    result <- if (return.grid) result[arg$xout.matches, ] else result[arg$xout.matches]
-  }
+  if (arg$deduplicate.xout) result <- result[arg$xout.matches] # If de-duplication was done
   if (degree == 0) bad <- which(!is.finite(result)) # This belongs after the restoration of duplicates
   if (any(is.nan(result)))
     warning(paste0("Some smoothed values are NaN, which happens (among other reasons) when ",
@@ -720,6 +719,10 @@ kernelSmooth <- function(x, y, xout = NULL, weights = NULL,
                    "or something else. Check the inputs via 'all(is.finite(x))' ",
                    "or run 'debugonce(kernelSmooth)' and retry the last call."))
 
+  if (return.grid) {
+    if (is.data.frame(grid)) grid <- as.matrix(grid)
+    result <- cbind(xout = grid, mu = result)
+  }
   attr(result, "duplicate.stats") <- ds
   attr(result, "bad.indices") <- bad
   return(result)
@@ -1020,6 +1023,8 @@ DCV <- function(x, bw, weights = NULL, same = FALSE, kernel = "gaussian", order 
 #' @param bw Candidate bandwidth values: scalar, vector, or a matrix (with columns corresponding to columns of `x`).
 #' @param same Logical: use the same bandwidth for all columns of `x`?
 #' @param cores Integer: the number of CPU cores to use. High core count = high RAM usage.
+#' @param no.dedup Logical: if `TRUE`, skips the search for duplicates. Use it only if `x` and `y`
+#'   contain none: otherwise, the copies of an observation would predict it.
 #'
 #' Note: since LSCV requires zeroing out the diagonals of the weight matrix,
 #'   repeated observations are combined first; the de-duplication is therefore
@@ -1055,11 +1060,11 @@ DCV <- function(x, bw, weights = NULL, same = FALSE, kernel = "gaussian", order 
 #' points(g, yhat, pch = 16, col = 2, cex = 0.5)
 #' par(oldpar)
 LSCV <- function(x, y, bw, weights = NULL, same = FALSE, degree = 0, kernel = "gaussian",
-                 order = 2, PIT = FALSE, chunks = 0, robust.iterations = 0, cores = 1) {
+                 order = 2, PIT = FALSE, chunks = 0, robust.iterations = 0, cores = 1, no.dedup = FALSE) {
   arg <- prepareKernel(x = x, y = y, weights = weights, bw = bw[1],
                        # bw[1] skips the length check in case multiple bw values are given as a vector not equal to NCOL(x)
                        kernel = kernel, PIT = PIT, order = order,
-                       convolution = FALSE, deduplicate.x = TRUE)
+                       convolution = FALSE, deduplicate.x = !no.dedup)
   one.dim <- ncol(arg$x) == 1 # Are the data one-dimensional? Determines how vector bw is handled.
   n <- sum(arg$weights)
 
@@ -1119,9 +1124,12 @@ LSCV <- function(x, y, bw, weights = NULL, same = FALSE, degree = 0, kernel = "g
 #'   cannot be less than this value.
 #' @param verbose Logical: print out the optimiser return code for diagnostics?
 #' @param attach.attributes Logical: if TRUE, returns the output of `optim()` for diagnostics.
-#' @param control List: extra arguments to pass to the control-argument list of `optim`.
+#' @param control List: extra arguments to pass to the control-argument list of `optim`. They take precedence
+#'   over `tol`, `verbose`, and the difference step (but not the lower bound) `ndeps`.
 #'
-#' @return Numeric vector or scalar of the optimal bandwidth.
+#' @return Numeric vector or scalar of the optimal bandwidth. If the search fails, its starting value is returned
+#'   with a warning. This can happen in density estimation if many values are repeated: the criterion then
+#'   decreases without bound as the bandwidth tends to zero.
 #' @export
 #'
 #' @examples
@@ -1161,8 +1169,10 @@ bw.CV <- function(x, y = NULL, weights = NULL,
                         # The value '1' skips the bw length check
                         kernel = kernel, PIT = PIT, order = order,
                         convolution = FALSE, deduplicate.x = TRUE)
+  # The duplicates have been merged above; in small samples, a search for them at every evaluation
+  # would take longer than the evaluation itself
   arg.list <- list(x = arg$x, weights = arg$weights, kernel = arg$kernel, order = arg$order,
-                   chunks = chunks, same = same) # Processed data to pass further
+                   chunks = chunks, same = same, no.dedup = TRUE)
   if (CV == "LSCV") arg.list <- c(arg.list, list(y = arg$y), degree = degree, robust.iterations = robust.iterations)
 
   f.to.min <- function(b) {
@@ -1182,7 +1192,10 @@ bw.CV <- function(x, y = NULL, weights = NULL,
   start.bw <- pmax(start.bw, xgaps * (1 + 1e-3))
   if (same && ncol(arg$x) > 1) start.bw <- stats::quantile(start.bw, 0.75) # To the over-smoothing side
 
-  optim.control <- list(reltol = tol, REPORT = 1, trace = if (verbose) 2 else 0, ndeps = rep(ndeps, length(start.bw)))
+  # Both optimisers receive the same list and disregard the entries that they do not use
+  optim.control <- list(reltol = tol, REPORT = 1, trace = if (verbose) 2 else 0, ndeps = rep(ndeps, length(start.bw)),
+                        warn.1d.NelderMead = FALSE)
+  optim.control <- utils::modifyList(optim.control, control)
   start.bw <- unname(start.bw) # For proper handling of named arguments inside do.call
   f0 <- suppressWarnings(f.to.min(start.bw))
   # A quick grid search to avoid multi-modality
@@ -1212,11 +1225,16 @@ bw.CV <- function(x, y = NULL, weights = NULL,
     if (grepl("non-finite finite-difference", opt.result$message)) {
       warning("CV gradient could not be computed (initial bw at the boundary? the optimiser tries strange values?). Retrying optimisation with the Nelder-Mead method.")
     } else {
-      warning("Generic optimiser error. Retrying optimisation with the Nelder-Mead method.")
+      warning("Generic optimiser error (", conditionMessage(opt.result),
+              "). Retrying optimisation with the Nelder-Mead method.")
     }
-    opt.result <- tryCatch(stats::optim(par = start.bw, fn = f.to.min, method = "Nelder-Mead",
-                                        control = list(reltol = tol, REPORT = 1, trace = if (verbose) 2 else 0), warn.1d.NelderMead = FALSE),
+    opt.result <- tryCatch(stats::optim(par = start.bw, fn = f.to.min, method = "Nelder-Mead", control = optim.control),
                            error = function(e) return(e))
+    # As the bandwidth vanishes, the density criterion behaves like C / prod(bw). Many ties make C negative:
+    # there is no minimum, and the search ends at its lower limit, ndeps
+    if (CV == "DCV" && any(opt.result$par < 2 * ndeps)) {
+      opt.result <- simpleError("the density criterion has no minimum because many values are repeated.")
+    }
   }
   if (inherits(opt.result, "error")) {
     warning(paste0("'optim' failed to optimise the bandwidth. Returning a very rough rule-of-thumb value. Reason: ",

@@ -69,10 +69,13 @@ cannot be less than this value.}
 
 \item{attach.attributes}{Logical: if TRUE, returns the output of \code{optim()} for diagnostics.}
 
-\item{control}{List: extra arguments to pass to the control-argument list of \code{optim}.}
+\item{control}{List: extra arguments to pass to the control-argument list of \code{optim}. They take precedence
+over \code{tol}, \code{verbose}, and the difference step (but not the lower bound) \code{ndeps}.}
 }
 \value{
-Numeric vector or scalar of the optimal bandwidth.
+Numeric vector or scalar of the optimal bandwidth. If the search fails, its starting value is returned
+with a warning. This can happen in density estimation if many values are repeated: the criterion then
+decreases without bound as the bandwidth tends to zero.
 }
 \description{
 Finds the optimal bandwidth by minimising the density cross-valication or least-squares criteria.

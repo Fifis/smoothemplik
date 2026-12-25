@@ -4,7 +4,7 @@ These bug fixes and features are scheduled for the upcoming releases.
 
 - BUG: Fix the DCV code with convolutions (especially the quartic one)
 - BUG: LOO estimation: instead of dropping unique (X, Y) observations, leave each conditioning points (only X)
-- BUG: Fix the optimiser control argument in `bw.CV()`, add `log()` for non-negativity and better scaling.
+- BUG: In `bw.CV()`, add `log()` for non-negativity and better scaling.
 - BUG: `brent.cpp`, where `fsb = eval(fsb);` should become `fsb = eval(fsb);`? Check!
 - THEORY: Investigate if the weights ct in EuL must be renormalised or not; what yields the correct curvature?
 - FEATURE: de-duplicate weight validation; do it in R and pass clean non-zero weights to C++.
@@ -62,6 +62,11 @@ These bug fixes and features are scheduled for the upcoming releases.
 - Changed moment scaling: each column is divided by an exact power of two near the 90th percentile of its absolute values
 - Sped up the Newton solvers with a Horner kernel for the extended logarithm and one function evaluation per accepted step;
   EL fits run about twice as fast, and HD, ET, and QEL fits up to 30% faster
+- Fixed `kernelSmooth()` with `return.grid = TRUE`: the grid is returned as given
+- Fixed the Nelder--Mead fallback of `bw.CV()`; if the density criterion has no minimum because many values are
+  repeated, the starting bandwidth is still returned, and the warning states the reason
+- `bw.CV()` now passes its `control` list on to `optim()` (it was previously ignored)
+- Added `no.dedup` to `LSCV()`; `bw.CV()` now merges duplicates only once (6x faster with n=25, 3x faster with n=200)
 
 # smoothemplik 0.1.0 (2026-12-20)
 

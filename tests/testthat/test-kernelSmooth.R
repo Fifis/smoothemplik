@@ -31,10 +31,12 @@ test_that("robust iterations resist an outlier, and de-duplication does not chan
                     error(robust.iterations = 3, robust = "bisquare")) < error()))
   i <- rep(1:10, 1:10)
   g <- x[c(7, 7, 2)]
-  expect_equal(kernelSmooth(x[i], y[i], g, bw = 1.5), kernelSmooth(x[i], y[i], g, bw = 1.5, no.dedup = TRUE),
+  expect_equal(kernelSmooth(x[i], y[i], g, bw = 1.5, return.grid = TRUE),
+               cbind(g, kernelSmooth(x[i], y[i], g, bw = 1.5, no.dedup = TRUE)), ignore_attr = TRUE)
+  # The transformation to ranks leaves the returned grid on its own scale.
+  line <- kernelSmooth(x[i], y[i], data.frame(g), bw = 0.7, degree = 1, PIT = TRUE, return.grid = TRUE)
+  expect_equal(line, cbind(g, kernelSmooth(x, y, g, weights = 1:10, bw = 0.7, degree = 1, PIT = TRUE)),
                ignore_attr = TRUE)
-  line <- kernelSmooth(x[i], y[i], g, bw = 1.5, degree = 1, return.grid = TRUE)
-  expect_equal(line, cbind(g, kernelSmooth(x, y, g, weights = 1:10, bw = 1.5, degree = 1)), ignore_attr = TRUE)
 })
 
 test_that("kernelSmooth rejects bad inputs and warns about undefined fits", {
