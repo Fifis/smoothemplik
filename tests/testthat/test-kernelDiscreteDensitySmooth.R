@@ -12,9 +12,11 @@ test_that("the discrete smoother returns cell frequencies and cell means", {
   # Several discrete regressors define cells by their interaction.
   d <- data.frame(a = rep(1:2, 10), b = rep(1:4, 5))
   cell <- interaction(d, drop = TRUE, lex.order = TRUE)
-  fit <- kernelDiscreteDensitySmooth(d, 1:20)
+  fit <- kernelDiscreteDensitySmooth(as.matrix(d), 1:20)
   expect_equal(fit$fhat, as.numeric(table(cell)[cell]) / 20)
   expect_equal(fit$y, ave(1:20, cell))
   expect_error(kernelDiscreteDensitySmooth(1:3, 1:2), "equal length")
-  expect_equal(kernelDiscreteDensitySmooth(c(1, 1, 2, 3, 3, 3), compact = TRUE), list(x = 1:3, fhat = c(2, 1, 3) / 6), ignore_attr = TRUE)
+  expect_equal(kernelDiscreteDensitySmooth(c(1, 1, 2)), list(x = c(1, 1, 2), fhat = c(2, 2, 1) / 3))
+  expect_equal(kernelDiscreteDensitySmooth(c(1, 1, 2, 3, 3, 3), compact = TRUE), list(x = 1:3, fhat = c(2, 1, 3) / 6),
+               ignore_attr = TRUE)
 })

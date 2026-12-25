@@ -1,32 +1,28 @@
-test_that("ExGEL1 is the exact log-ratio between the splice points and the recorded Taylor parabola beyond them", {
+test_that("ExGEL1 is the exact log-ratio between the splice points and its Taylor parabolas beyond them", {
   z <- c(1, 4, 5, 5, 6, 6)
   ct <- 1:6
-  xseq <- seq(0, 7, 0.2)
-  exact <- ExGEL1(z, xseq, ct = ct, exgel.control = list(xlim = c(-1, 8)))  # No extrapolation
-  fit <- ExGEL1(z, xseq, ct = ct, exgel.control = list(xlim = c(2.5, 5.5)))
-  inside <- xseq >= 2.5 & xseq <= 5.5
-  expect_identical(fit[inside], exact[inside])
-  expect_true(all(is.finite(fit)) && all(fit[!inside] > exact[!inside]))
-  for (side in c("left", "right")) {
-    abc <- attr(fit, paste0("parabola.", side))
-    tail <- if (side == "left") xseq < 2.5 else xseq > 5.5
-    expect_equal(as.numeric(fit[tail]), abc[1] * xseq[tail]^2 + abc[2] * xseq[tail] + abc[3])
-    expect_equal(getParabola3(xseq[tail][1:3], fit[tail][1:3]), abc)
-  }
-  # The scalar and vector solvers give the same continuation; a cut level fixes the splice points.
-  expect_equal(ExGEL1(z, xseq, ct = ct, type = "EL0"), ExGEL1(z, xseq, ct = ct, type = "EL1"), tolerance = 1e-8)
-  searched <- ExGEL1(z, xseq, ct = ct, exgel.control = list(fmax = qchisq(0.999, 1)))
-  xlim <- attr(searched, "xlim")
-  expect_equal(-2 * ExGEL1(z, xlim, ct = ct, exgel.control = list(xlim = c(-1, 8))), rep(qchisq(0.999, 1), 2), ignore_attr = TRUE)
-  expect_identical(searched[xseq > xlim[1] & xseq < xlim[2]], exact[xseq > xlim[1] & xseq < xlim[2]])
+  mu <- c(0, 2, 2.6, 4, 5.4, 5.6, 7)
+  exact <- function(mu) sapply(mu, function(m) EL0(z, m, ct)$logelr)
+  fit <- ExGEL1(z, mu, ct = ct, exgel.control = list(xlim = c(5.5, 2.5)))  # In any order
+  left <- function(x) sum(attr(fit, "parabola.left") * c(x^2, x, 1))
+  right <- function(x) sum(attr(fit, "parabola.right") * c(x^2, x, 1))
+  expect_equal(as.numeric(fit), c(left(0), left(2), exact(mu[3:5]), right(5.6), right(7)))
+  h <- 1e-3
+  expect_equal(c(left(2.5 - h), left(2.5), right(5.5), right(5.5 + h)), exact(c(2.5 - h, 2.5, 5.5, 5.5 + h)),
+               tolerance = 1e-7)
+
+  # Both EL solvers give the same continuation, and a cut-off level fixes the splice points.
+  expect_equal(ExGEL1(z, mu, ct = ct, type = "EL1", exgel.control = NULL), ExGEL1(z, mu, ct = ct, type = "EL0"),
+               tolerance = 1e-7)
+  xlim <- attr(ExGEL1(z, c(0, 7), ct = ct, exgel.control = list(fmax = 5)), "xlim")
+  expect_equal(-2 * exact(xlim), c(5, 5))
+  expect_equal(attr(ExGEL1(z, 7, ct = ct, exgel.control = list(fmax = 5)), "xlim"),
+               c(-Inf, xlim[2]))  # One side is enough here
 })
 
-
-test_that("the parabola helpers reject degenerate abscissae", {
-  expect_equal(getParabola(3, 23, 15, 4), c(2, 3, -4), tolerance = 1e-12)
-  expect_identical(getParabola(NA, 1, 1, 1), rep(NA_real_, 3))
-  expect_identical(getParabola3(c(-1, 0, NA), 1:3), rep(NA_real_, 3))
-  expect_error(getParabola3(1:2, 1:2), "length 3")
+test_that("the parabola helpers interpolate and reject degenerate abscissae", {
+  expect_equal(list(getParabola(3, 23, 15, 4), getParabola3(c(-2, 1, 2), c(-2, 1, 10))), rep(list(c(2, 3, -4)), 2))
+  expect_identical(list(getParabola(NA, 1, 1, 1), getParabola3(c(-1, 0, NA), 1:3)), rep(list(rep(NA_real_, 3)), 2))
   expect_error(getParabola3(c(0, 0, 1), 1:3), "must be distinct")
   expect_warning(getParabola3(c(0, 1e-9, 2e-9), c(0, 1, 3)), "Poor quality")
 })

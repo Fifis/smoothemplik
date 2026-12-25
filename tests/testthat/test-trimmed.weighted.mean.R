@@ -4,7 +4,8 @@ test_that("Trimmed weighted mean works as expected", {
   w <- pmin(1, 1 / abs(z)^2)  # Far-away observations tails get lower weight
   expect_identical(mean(z, trim = 0.20), trimmed.weighted.mean(z, trim = 0.20))
   expect_identical(weighted.mean(z, w), trimmed.weighted.mean(z, w = w))
-  expect_lt(abs(trimmed.weighted.mean(z, trim = 0.20, w = w)), abs(mean(z))) # Weighted trimmed mean
+  ct <- c(3, 1, 4, 1, 5, 2, 6, 5, 3, 5)  # Integer weights are replications
+  expect_equal(trimmed.weighted.mean(z, trim = 0.20, w = ct), mean(rep(z, ct), trim = 0.20))
 
   expect_identical(trimmed.weighted.mean(z, w = w, trim = 0.8), trimmed.weighted.mean(z, w = w, trim = 0.5))
   expect_identical(trimmed.weighted.mean(c(z[1:9], NA), w = w, trim = 0.05), NA_real_)

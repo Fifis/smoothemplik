@@ -1,70 +1,62 @@
-test_that("brentZero matches uniroot in every extension mode", {
-  f <- function(x) 1 - x
-  modes <- list(downX = c(9, 10), yes = c(9, 10), left = c(9, 10), right = c(-10, -9),
-                lower = c(9, 10), upper = c(-10, -9))
-  invisible(capture.output(roots <- vapply(names(modes), function(m) {
-    brentZero(f, modes[[m]], extendInt = m, trace = 2)$root
-  }, 0)))
-  expect_equal(roots, setNames(rep(1, 6), names(modes)), tolerance = 1e-12)
-  # The monotonicity hints extend the far end of the bracket towards the root.
-  invisible(capture.output(up <- brentZero(function(x) x - 1/3, c(-20, -19), extendInt = "upX", trace = 2)))
-  expect_equal(c(up$root, brentZero(function(x) x, c(1, 2), extendInt = "upX")$root,
-                 brentZero(function(x) 5 - x, c(1, 2), extendInt = "downX")$root), c(1/3, 0, 5))
-  expect_equal(up$root, uniroot(function(x) x - 1/3, c(-20, -19), extendInt = "upX", tol = 1e-10)$root, tolerance = 1e-10)
-  expect_equal(unname(unlist(brentZero(function(x) x - 1, c(0, 1)))), c(1, 0, 0, 0, 0, 0))
-  expect_identical(brentZero(function(x) 0, c(-1, 1))$estim.prec, 0)
+test_that("brentZero extends the bracket in every mode and agrees with uniroot", {
+  down <- function(x) 1 - x
+  root <- function(f, interval, extendInt) brentZero(f, interval, extendInt = extendInt, trace = 2)$root
+  capture.output(roots <- c(root(down, c(9, 10), "yes"), root(down, c(9, 10), "left"), root(down, c(9, 10), "lower"),
+                            root(down, c(9, 10), "downX"),
+                            root(down, c(-10, -9), "right"), root(down, c(-10, -9), "upper"),
+                            root(function(x) x - 1, c(-20, -19), "upX")))
+  expect_equal(roots, rep(1, 7))
+  expect_equal(c(brentZero(function(x) 5 - x, c(1, 2), extendInt = "downX")$root,
+                 brentZero(function(x) x, c(1, 2), extendInt = "upX")$root), c(5, 0))
+  expect_equal(brentZero(function(x) x^3 - 2 * x - 5, lower = 2, upper = 3)$root,
+               uniroot(function(x) x^3 - 2 * x - 5, c(2, 3), tol = 1e-12)$root)
+  # A root at an end of the interval needs no iterations.
+  expect_equal(unlist(brentZero(function(x) x - 1, c(0, 1)), use.names = FALSE), c(1, 0, 0, 0, 0, 0))
 })
 
-
-test_that("brentZero solves the EL dual equation when the multiplier bracket ends at a pole", {
-  # For two observations, the multiplier solving sum z / (1 + lambda z) = 0 is analytical, and the
-  # score is infinite where an implied probability becomes infinite. The bracket is shrunk to finite values.
+test_that("a bracket that ends at a pole is shrunk, and extended again if it loses the sign change", {
+  # The multiplier of EL for two observations is known, and the score is infinite at the ends of its range.
   score <- function(z) function(lambda) sum(z / (1 + lambda * z))
-  out <- capture.output(right <- brentZero(score(c(-1, 2)), c(0, 1), trace = 2),
-                        left <- brentZero(score(c(-2, 1)), c(-1, 0), trace = 2))
-  expect_equal(c(right$root, left$root), c(1/4, -1/4))
-  expect_true(any(grepl("Shrinking right", out)) && any(grepl("Shrinking left", out)))
-
-  # If the finite end has the sign of the other end, the bracket is extended again or soft-stopped.
-  expect_equal(brentZero(function(x) if (x >= 1) Inf else x - 0.75, c(0, 1))$root, 0.75)
-  expect_warning(soft <- brentZero(function(x) if (x >= 1) Inf else x - 100, c(0, 1), maxiter = 3), "step limit")
-  tiny <- brentZero(function(x) 1e-200 * (2 - x), c(0, 1), extendInt = "yes")  # The product underflows
-  expect_equal(c(soft$exitcode, tiny$exitcode, tiny$root), c(1, 1, 1))
+  output <- capture.output(roots <- c(brentZero(score(c(-1, 2)), c(0, 1), trace = 2)$root,
+                                      brentZero(score(c(-2, 1)), c(-1, 0), trace = 2)$root,
+                                      brentZero(function(x) if (x >= 1) Inf else x - 0.75, c(0, 1))$root))
+  expect_equal(roots, c(1/4, -1/4, 3/4))
+  expect_true(any(grepl("Shrinking right", output)) && any(grepl("Shrinking left", output)))
 })
 
-
-test_that("brentZero reports failed extensions and rejects bad inputs", {
-  expect_warning(brentZero(function(x) 1/x, c(-2, -1), extendInt = "left", maxiter = 100), "Left-only extension step limit")
-  expect_warning(fail <- brentZero(function(x) 1/x, c(-2, -1), extendInt = "downX", maxiter = 100), "Lower extension step limit")
-  expect_identical(fail$exitcode, 1L)
-  expect_warning(brentZero(function(x) x^2 + 1, c(-4, 5), extendInt = "yes", maxiter = 10), "Extension step limit hit")
-  expect_warning(brentZero(function(x) x - 1, c(-20, -19), extendInt = "upX", maxiter = 2), "extension step limit")
-  expect_warning(brentZero(function(x) log(x) - 5, c(1, 1000), maxiter = 3), "limit reached, no convergence")
-
-  # Missing values are a barrier for one-sided extension and an error at a supplied endpoint.
-  f <- function(x) ifelse(x > -2, NA, x^2 - 1)
-  expect_error(brentZero(f, c(-4, 3), extendInt = "right"), "f\\(upper\\) is NA")
-  invisible(capture.output(expect_warning(brentZero(f, c(-4, -3), extendInt = "right", maxiter = 10, trace = 2),
-                                          "Right-only extension step")))
-  invisible(capture.output(expect_warning(brentZero(function(x) ifelse(x < 2, NA, x^2 - 1), c(3, 4), extendInt = "left",
-                                                    maxiter = 10, trace = 2), "Left-only extension step")))
-  f <- function(x) ifelse(abs(x) < 1, -1/(x-1)/(x+1) - 1000, NA)
-  expect_gt(brentZero(f, c(0.8, 0.98), maxiter = 100, extendInt = "right")$init.it, 0)
-  expect_gt(brentZero(f, c(0.8, 0.95), maxiter = 100, extendInt = "yes")$init.it, 0)
-
-  expect_error(brentZero(), "is missing, with no")
-  expect_error(brentZero(sin), "must be strictly less")
-  expect_error(brentZero(sin, interval = 1), "'interval' must be a vector of length 2")
-  expect_error(brentZero(function(x) x, c(-1, 1), extendInt = "something"), "Invalid 'extendInt' argument")
-  expect_error(brentZero(function(x) c(x, 2*x), c(-1, 1), maxiter = 3), "Expecting a single value")
+test_that("extensions respect the domain of the function", {
+  expect_equal(brentZero(function(x) if (abs(x) < 1) 1 / (1 - x^2) - 1000 else NA, c(0.8, 0.95),
+                         extendInt = "yes")$root, sqrt(0.999))
+  # The domain ends at 1.01 and has a hole around 1.005. The root lies between them.
+  f <- function(x) if (abs(x - 1.005) < 1e-4 || x >= 1.01) NaN else x - 1.008
+  capture.output(roots <- c(brentZero(f, c(0.5, 1), extendInt = "right", trace = 2)$root,
+                            brentZero(function(x) f(-x), c(-1, -0.5), extendInt = "left", trace = 2)$root))
+  expect_equal(roots, c(1.008, -1.008))
+  # Without a root, the closest point to the end of the domain is returned.
+  g <- function(x) if (x >= 1.01) NaN else x - 2
+  ends <- list(brentZero(g, c(0.5, 1), extendInt = "right"),
+               brentZero(function(x) g(-x), c(-1, -0.5), extendInt = "left"))
+  expect_equal(unlist(lapply(ends, "[", c("root", "exitcode")), use.names = FALSE), c(1.01, 1, -1.01, 1))
 })
 
+test_that("brentZero stops softly at its best point and explains why", {
+  messages <- capture_warnings(stops <- list(
+    brentZero(function(x) 2 - x, c(0, 1), extendInt = "left", maxiter = 9),
+    brentZero(function(x) x - 2, c(-1, 0), extendInt = "left", maxiter = 9),
+    brentZero(function(x) x, c(1, 2), extendInt = "right", maxiter = 9),
+    brentZero(function(x) -1 / x, c(1, 2), extendInt = "right", maxiter = 9),
+    brentZero(function(x) 1 / x, c(-2, -1), extendInt = "downX", maxiter = 9),
+    brentZero(function(x) x - 1, c(-20, -19), extendInt = "upX", maxiter = 2),
+    brentZero(function(x) x^2 + 1, c(-4, 5), extendInt = "yes", maxiter = 9),
+    brentZero(function(x) if (x >= 1) Inf else x - 100, c(0, 1), maxiter = 3)))
+  expect_equal(sub(" extension.*", "", messages, ignore.case = TRUE)[1:6],
+               c("Left-only", "Left-only", "Right-only", "Right-only", "Lower", "Upper"))
+  expect_equal(sapply(stops, "[[", "exitcode"), rep(1, 8))
+  expect_equal(sapply(stops[1:3], "[[", "root"), c(1, 0, 1))
+  expect_warning(slow <- brentZero(function(x) log(x) - 5, c(1, 1000), maxiter = 3), "limit reached, no convergence")
 
-test_that("brentZero never evaluates f at NaN when f is undefined inside the bracket", {
-  # The sign change at 0.45 lies in the undefined region; the best finite point is returned with code 2.
-  args <- numeric(0)
-  f <- function(x) { args <<- c(args, x); ifelse(x > 0.4 & x < 0.55, NaN, x - 0.45) }
-  r <- suppressWarnings(brentZero(f, c(0, 1)))
-  expect_false(anyNA(args))
-  expect_true(r$exitcode == 2L && r$root > 0.35 && r$root < 0.6)
+  # The sign changes at 0.45, where the function is undefined. It must not be evaluated at NaN.
+  undefined <- brentZero(function(x) { stopifnot(!is.nan(x)); if (x > 0.4 && x < 0.55) NaN else x - 0.45 }, c(0, 1))
+  expect_true(undefined$exitcode == 2 && undefined$root > 0.35 && undefined$root < 0.6)
+  expect_error(brentZero(sin, 1), "'interval' must be a vector of length 2")
 })

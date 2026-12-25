@@ -47,14 +47,12 @@ test_that("very small counts result in bad uniroot output", {
 
 
 test_that("exit codes of EL0", {
-  expect_identical(EL0(-4:3)$exitcode, 0L)
-  expect_identical(EL0(c(-1e-8, 1:9))$exitcode, 2L)
-  expect_identical(EL0(-1:8, ct = c(1e-8, rep(1, 9)), weight.control = list(tolerance = 0))$exitcode, 3L)
-  expect_identical(EL0(1:5)$exitcode, 5L)
-  expect_identical(EL0(c(-1, 2), ct = c(1, 0))$exitcode, 6L)  # One support point
-  expect_identical(EL0(0:3)$exitcode, 7L)
-  expect_identical(EL0(rep(pi, 10), mu = pi)$exitcode, 8L)
-  expect_identical(EL0(rep(pi, 10), mu = 0)$exitcode, 5L)  # Identical, but not equal to mu
+  codes <- c(EL0(-4:3)$exitcode, EL0(c(-1e-8, 1:9))$exitcode,
+             EL0(-1:8, ct = c(1e-8, rep(1, 9)), weight.control = list(tolerance = 0))$exitcode, EL0(1:5)$exitcode,
+             EL0(c(-1, 2), ct = c(1, 0))$exitcode,  # One support point
+             EL0(0:3)$exitcode, EL0(rep(pi, 10), mu = pi)$exitcode,
+             EL0(rep(pi, 10), mu = 0)$exitcode)  # Identical, but not equal to mu
+  expect_identical(codes, c(0L, 2L, 3L, 5L, 6L, 7L, 8L, 5L))
   # A two-sided pseudo-logarithm gives finite values on the boundary and outside the hull,
   # and inside the hull it is flagged when it is active, because the probabilities no longer sum to one.
   two <- list(order = 2, lower = 0.5, upper = 2)

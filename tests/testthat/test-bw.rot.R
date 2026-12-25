@@ -6,8 +6,9 @@ test_that("Silverman's rule uses the canonical kernel constants and the normal r
   expect_equal(vapply(names(ratios), function(k) bw.rot(x, kernel = k), 0) / bw.rot(x), ratios, tolerance = 1e-3)
   X <- cbind(x, rev(x)^2)
   expect_equal(bw.rot(X), apply(X, 2, sd) * (4 / (4 * 32))^(1/6), ignore_attr = TRUE)
+  # With an outlier, the scale is the interquartile range relative to that of the standard normal distribution.
   x <- c(1:9, 100)
-  expect_lt(bw.rot(x, robust = TRUE), bw.rot(x, robust = FALSE))
+  expect_equal(bw.rot(x) / bw.rot(x, robust = FALSE), IQR(x) / (2 * qnorm(0.75)) / sd(x), tolerance = 1e-5)
 })
 
 

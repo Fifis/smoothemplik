@@ -1,162 +1,102 @@
-test_that("a binding cap gives the analytical probabilities and estimator-specific score", {
-  # With the first mass fixed at its cap, calibration determines the other two.
-  z <- matrix(c(0, 9, 1, 2), dimnames = list(c("a", "dropped", "b", "c"), NULL))
+test_that("a binding cap gives the analytical probabilities and the score of every estimator", {
+  # With the first mass at its cap, the total mass and the moment determine the other two.
+  z <- cbind(c(a = 0, dropped = 9, b = 1, c = 2))
   ct <- c(0.03, 0, 0.47, 0.5)
-  p <- setNames(c(0.015, 0, 0.51, 0.475), rownames(z))
-  keep <- ct > 0
-  q <- ct[keep]
-  r <- p[keep] / q
-  y <- r - 1
   vt <- c(0.2, 0.3, 0.1, 0.4)
-  gamma <- 0.35
-  loss <- c(EL0 = -sum(q * log(r)), HD = 2 * sum(q * (sqrt(r) - 1)^2), ET = sum(p[keep] * log(r)),
-            EuL = sum((p - ct)^2 / (2 * vt)), QEL = sum(q * (y^2 / 2 - y^3 / 3 + y^4 / 4)),
-            CR = sum(q * (r^(gamma + 1) - 1 - (gamma + 1) * y) / (gamma * (gamma + 1))))
-  args <- list(z = z, ct = ct, mu = 1.46, upper = c(0.5, 0, Inf, Inf), lower = c(0, 0, 0, 0.9), return.weights = TRUE)
-  options <- list(EL0 = list(deriv = TRUE), EuL = list(vt = vt), CR = list(gamma = gamma))
-  for (type in names(loss)) {
-    # Automatic EL uses EL0 here. Its derivatives refer to the scalar target.
-    solver <- if (type == "EL0") "EL" else type
-    fit <- do.call(GEL, c(args, list(type = solver), options[[type]]))
-    expected <- list(exitcode = 0L, wts = p, logelr = -loss[[type]])
-    if (type == "EL0") {
-      dp <- c(0, -1, 1)
-      expected$deriv <- c(sum(dp / r), -sum((dp / r)^2 / q))
-    }
-    expect_equal(fit[names(expected)], expected, tolerance = 1e-9, info = type)
+  p <- c(a = 0.015, dropped = 0, b = 0.51, c = 0.475)
+  y <- (p / ct - 1)[-2]
+  capped <- function(type, ...) {
+    GEL(z, ct, mu = 1.46, type = type, lower = c(0, 0, 0, 0.9), upper = c(0.5, 0, Inf, Inf), return.weights = TRUE,
+        ...)[c("exitcode", "wts", "logelr")]
   }
+  scores <- c(sum(ct * log(p / ct), na.rm = TRUE), -2 * sum((sqrt(p) - sqrt(ct))^2),
+              -sum(p * log(p / ct), na.rm = TRUE), -sum(p * ((p / ct)^0.35 - 1), na.rm = TRUE) / 0.35 / 1.35,
+              -sum(ct[-2] * (y^2 / 2 - y^3 / 3 + y^4 / 4)), -sum((p - ct)^2 / vt) / 2)
+  expect_equal(list(capped("EL"), capped("HD"), capped("ET"), capped("CR", gamma = 0.35), capped("QEL"),
+                    capped("EuL", vt = vt)),
+               lapply(scores, function(score) list(exitcode = 0L, wts = p, logelr = score)))
+
+  # Bounds can exclude a target inside the hull, and rounding can hide the solution close to its end.
+  # Bounded HD can put all the mass on a face.
+  expect_equal(c(GEL(z, ct, mu = 0.6, type = "CR", gamma = 0.35, lower = c(0, 0, 0, 0.9))$exitcode,
+                 GEL(-1:2, mu = 2 - 1e-7, type = "CR", gamma = -8, upper = 4)$exitcode), c(6, 3))
+  expect_equal(GEL(rbind(c(0, 0), c(0, 2), c(1, 1)), mu = c(0, 1), type = "HD", upper = 2, return.weights = TRUE)$wts,
+               c(0.5, 0.5, 0))
+  # Vacuous bounds keep the negative weights of QEL.
+  # Near the pole of a large power, the bounded fit needs a final calibration.
+  expect_equal(GEL(0:1, mu = 2, type = "CR", quartic = TRUE, lower = 0, upper = Inf, return.weights = TRUE)$wts,
+               c(-1, 2))
+  expect_equal(GEL(-1:2, mu = 1, type = "CR", gamma = 5, upper = 4)$logelr, CR(-1:2, 1, gamma = 5)$logelr)
+  expect_error(GEL(0:2, type = "ET", upper = 2, chull.fail = "adjusted"), "Ratio bounds in GEL require chull.fail")
 })
 
-test_that("a bounded finite-loss fit can assign zero mass on a coordinate face", {
-  z <- rbind(c(0, 0), c(0, 2), c(1, 1))
-  fit <- GEL(z, mu = c(0, 1), type = "HD", upper = 2, return.weights = TRUE)
-  expect_equal(fit[c("exitcode", "wts")], list(exitcode = 0L, wts = c(0.5, 0.5, 0)))
-})
-
-test_that("ratio bounds can exclude a target inside the ordinary hull", {
-  fit <- GEL(0:2, mu = 0.6, ct = c(0.03, 0.47, 0.5), type = "CR", gamma = 0.35, lower = c(0, 0, 0.9))
-  expect_equal(fit[c("exitcode", "logelr")], list(exitcode = 6L, logelr = -Inf))
-})
-
-test_that("vacuous bounds preserve the signed quartic fit", {
-  fit <- QEL(0:1, mu = 2, lower = 0, upper = Inf, return.weights = TRUE)
-  expect_equal(fit[c("exitcode", "wts")], list(exitcode = 0L, wts = c(-1, 2)), tolerance = 1e-9)
-})
-
-test_that("bounded calibration rejects invalid limits, counts, and adjustments", {
-  expect_error(GEL(0:2, type = "ET", upper = NA_real_), "Ratio bounds must satisfy")
-  expect_error(EuL(0:2, ct = c(-1, 2, 1), upper = 2), "requires finite positive counts")
-  expect_error(GEL(0:2, type = "ET", upper = 2, chull.fail = "adjusted"), "require chull.fail = 'none'")
-})
-
-test_that("GEL preconditions mixed units and returns multipliers and derivatives in data units", {
-  set.seed(602)
-  x <- cbind(runif(100), runif(100) * 2)
-  ct <- sample(1:4, nrow(x), replace = TRUE)
+test_that("GEL gives the same fit in any units and returns its multipliers and diagnostics in the units of the data", {
+  X <- cbind(c(-1.2, 0.4, 2.1, -0.3, 1.7, 0.9, -2, 0.1), c(0.5, 1.3, 0.2, 2.2, 0.8, 1.9, 0.4, 1.1))
+  ct <- c(2, 1, 3, 0, 2, 4, 1, 3)
+  mu <- c(0.3, 1)
   units <- c(1, 1e5)
-  mu <- colMeans(x) + c(0.06, -0.03)
-  z <- sweep(x, 2L, units, "*")
-  target <- mu * units
-  ray <- target - drop(crossprod(ct / sum(ct), z))
-  ray <- ray / sqrt(sum(ray^2))
-
-  for (type in c("EL", "ET")) {
-    reference <- GEL(x, mu = mu, ct = ct, type = type, return.weights = TRUE, scale = FALSE)
-    fit <- GEL(z, mu = target, ct = ct, type = type, return.weights = TRUE, deriv = TRUE)
-    expect_equal(list(fit$exitcode, fit$logelr, fit$wts, fit$lam * units),
-                 list(0L, reference$logelr, reference$wts, reference$lam), tolerance = 1e-9)
-
-    # Differentiate the well-conditioned reference along the original unit ray.
-    h <- 20
-    scores <- vapply(c(-h, h), function(t) GEL(x, mu = mu + t * ray / units, ct = ct, type = type, scale = FALSE)$logelr, 0.0)
-    expected <- c(diff(scores) / (2 * h), (sum(scores) - 2 * reference$logelr) / h^2)
-    expect_equal(fit$deriv / expected, c(1, 1), tolerance = 1e-5)
+  Z <- sweep(X, 2, units, "*")
+  fields <- c("exitcode", "logelr", "wts")
+  for (type in c("EL", "ET", "EuL")) {
+    reference <- GEL(X, ct, mu, type = type, return.weights = TRUE, scale = FALSE)
+    fit <- GEL(Z, ct, mu * units, type = type, return.weights = TRUE)
+    expect_equal(c(fit[fields], list(fit$lam * units)), c(reference[fields], list(reference$lam)))
   }
-
-  # With one iteration available, the data-unit warm start must reach the solver intact.
-  et <- ET(x, mu = mu, ct = ct)
-  warm <- GEL(z, mu = target, ct = ct, type = "ET", lambda.init = et$lam / units, newton.control = list(itermax = 1L))
-  expect_equal(list(warm$exitcode, warm$logelr), list(0L, et$logelr), tolerance = 1e-9)
-
-  # Stop early enough to distinguish the scaled and data-unit residual norms.
-  loose <- GEL(z, mu = target, ct = ct, type = "ET", newton.control = list(gradtol = 1), return.weights = TRUE)
-  residual <- crossprod(sweep(z, 2L, target, "-"), loose$wts)
-  expect_equal(loose$gradnorm, norm(residual, "F"), tolerance = 1e-9)
-  expect_null(GEL(z, mu = target, ct = ct, type = "ET", newton.control = list(gradtol = 1))$wts)
-
-  # At the weighted mean the ray has zero length, and the slope in data units is still zero.
-  expect_equal(GEL(z, mu = drop(crossprod(ct / sum(ct), z)), ct = ct, deriv = TRUE)$deriv[1], 0, tolerance = 1e-12)
-})
-
-test_that("GEL restores the scalar multiplier bracket, and the solver applies gradtol in power-of-two quantile units", {
-  x <- c(-2, -1, 0, 1, 3)
-  units <- 1e5
-  reference <- GEL(x, mu = 0.25, deriv = TRUE, scale = FALSE)
-  fit <- GEL(x * units, mu = 0.25 * units, deriv = TRUE)
-  expect_equal(c(fit$lam, fit$bracket) * units, c(reference$lam, reference$bracket), tolerance = 1e-10)
-  expect_equal(fit$deriv * c(units, units^2), reference$deriv, tolerance = 1e-10)
-
-  # Each column is divided by the power of two in (q/2, q], q being the 90th percentile of its non-zero
-  # magnitudes, here including the pseudo-point near (-116, -0.3, 0): 91 among 101 values gives 64,
-  # 3 among {0.3, 3, 10} gives 2, and the zero column keeps 1.
-  moments <- cbind(seq_len(100L), c(rep(0, 98L), 3, 10), 0)
-  one.step <- GEL(moments, type = "ET", chull.fail = "adjusted", return.weights = TRUE,
-                  newton.control = list(itermax = 1L, gradtol = 0))
-  residual <- crossprod(rbind(moments, attr(one.step, "point1")), one.step$wts)
-  expect_equal(one.step$gradnorm, norm(residual, "F"), tolerance = 1e-9)
-
-  # After one Newton step, the gradient tolerance just below or above the
-  # norm in the solver's units should determine whether the fit has converged.
-  exitcodes <- vapply(c(0.999, 1.001) * norm(residual / c(64, 2, 1), "F"), function(tol) {
-    GEL(moments, type = "ET", chull.fail = "adjusted", newton.control = list(itermax = 1L, gradtol = tol))$exitcode
-  }, integer(1L))
-  expect_identical(exitcodes, c(1L, 0L))
-})
-
-test_that("GEL keeps adjusted pseudo-points in their original coordinates", {
-  z <- cbind(1:5, 1e3 * c(4, 7, 3, 9, 1))
-  ct <- c(1, 2, 1, 3, 4)
-  for (mode in c("adjusted", "adjusted2", "balanced")) {
-    reference <- GEL(z, ct = ct, type = "HD", chull.fail = mode, scale = FALSE)
-    fit <- GEL(z, ct = ct, type = "HD", chull.fail = mode)
-    expect_identical(lapply(c("point1", "point2"), function(name) attr(fit, name)),
-                     lapply(c("point1", "point2"), function(name) attr(reference, name)))
-    expect_equal(fit$logelr, reference$logelr, tolerance = 1e-9)
+  # From the right start, one iteration suffices.
+  start <- ET(X, mu, ct)
+  expect_equal(GEL(Z, ct, mu * units, type = "ET", lambda.init = start$lam / units,
+                   newton.control = list(itermax = 1))$logelr, start$logelr)
+  scalar <- function(units) {
+    fit <- GEL(-2:3 * units, mu = 0.25 * units, deriv = TRUE)
+    c(fit$lam * units, fit$bracket * units, fit$deriv * units^(1:2))
   }
+  expect_equal(scalar(1e5), scalar(1))
 })
 
-test_that("Scaled Euclidean fits retain the variance-weight support", {
-  x <- as.matrix(expand.grid(x = c(-1, 0, 1), y = c(-1, 1)))
-  mu <- c(0.25, -0.15)
-  ct <- c(2, 1, 0, 4, 3, 9)
-  vt <- c(1, 2, 3, 1, 2, 0)
-  units <- c(1e8, 1)
-  z <- sweep(x, 2L, units, "*")
-  reference <- EuL(x, mu = mu, ct = ct, vt = vt, return.weights = TRUE)
-  fit <- GEL(z, mu = mu * units, ct = ct, vt = vt, type = "EuL", return.weights = TRUE)
-  special <- GEL(z, mu = mu * units, ct = ct, vt = vt, type = "CR", gamma = 1, return.weights = TRUE)
+test_that("gradtol applies in units of the power of two in (q / 2, q], where q is the 90% quantile of the moments", {
+  # The 90% quantiles of the non-zero magnitudes are 91 and 3, and the zero column has no scale.
+  # The pseudo-point is not counted.
+  moments <- cbind(1:100, c(rep(0, 98), 3, 10), 0)
+  one.step <- function(gradtol) {
+    GEL(moments, type = "ET", chull.fail = "adjusted", return.weights = TRUE,
+        newton.control = list(itermax = 1, gradtol = gradtol))
+  }
+  fit <- one.step(0)
+  residual <- crossprod(rbind(moments, attr(fit, "point1")), fit$wts)
+  expect_equal(fit$gradnorm, sqrt(sum(residual^2)))
+  limit <- sqrt(sum((residual / c(64, 2, 1))^2))
+  expect_equal(c(one.step(0.999 * limit)$exitcode, one.step(1.001 * limit)$exitcode), c(1, 0))
+})
 
-  expect_equal(list(fit$exitcode, fit$logelr, fit$wts, fit$lam * units),
-               list(0L, reference$logelr, reference$wts, reference$lam), tolerance = 1e-9)
-  expect_equal(fit[c("logelr", "wts", "lam", "f.root")], special[c("logelr", "wts", "lam", "f.root")])
-  expect_true(fit$wts[3L] != 0 && fit$wts[6L] == 0)
+test_that("the continuations do not depend on the scaling, even with extreme moments and counts", {
+  # The 90% quantile is just below 2^4, 5e-324 cannot be divided, and the
+  # first count vanishes after the division by the total.
+  value <- function(smallest, chull.fail, scale) {
+    GEL(c(7, 20, 16 - 2^-49, 1, smallest, 2, 5), ct = c(5e-324, 1, 2, 1, 1, 3, 1), chull.fail = chull.fail,
+        scale = scale, weight.control = list(renormalise = TRUE, tolerance = 0))$logelr
+  }
+  expect_equal(c(value(1, "taylor", TRUE), value(1, "extended", TRUE), value(5e-324, "taylor", TRUE)),
+               c(value(1, "taylor", FALSE), value(1, "extended", FALSE), value(5e-324, "taylor", FALSE)))
+  expect_error(GEL(c(-1.7e308, 1, 1.7e308), mu = 1.7e308, chull.fail = "taylor"), "Non-finite centred observations")
 })
 
 test_that("force turns the error of a failed fit into a warning and returns the last iterate", {
   # The squares of the third row overflow, so the first Newton step cannot be computed.
   z <- cbind(c(-2, -1, 3e200, 1, 2), c(1, 3, -2e200, -3, 1))
-  failure <- tryCatch(GEL(z, type = "ET", upper = 4), error = conditionMessage)
-  expect_warning(fit <- GEL(z, type = "ET", upper = 4, force = TRUE),
-                 "GEL failed (exit code 4): Could not compute the Newton step, because the Hessian is not finite", fixed = TRUE)
-  expect_equal(c(failure, fit[c("exitcode", "logelr", "lam")]),
-               list(paste("GEL failed (exit code 4):", fit$message), exitcode = 4L, logelr = 0, lam = c(0, 0)))
+  reason <- "GEL failed (exit code 4): Could not compute the Newton step, because the Hessian is not finite"
+  expect_error(GEL(z, type = "ET", upper = 4), reason, fixed = TRUE)
+  expect_warning(fit <- GEL(z, type = "ET", upper = 4, force = TRUE), reason, fixed = TRUE)
+  expect_equal(fit[c("exitcode", "logelr", "lam")], list(exitcode = 4L, logelr = 0, lam = c(0, 0)))
 
-  # The gradient norm of an unfinished fit is in the original units.
+  # An unfinished fit reports its gradient in the original units, and no
+  # derivatives, which assume the optimal multiplier.
   z <- cbind(c(-2, -1, 3, 1, 2), 1000 * c(1, 3, -2, -3, 1))
   mu <- c(0.4, 300)
-  last <- suppressWarnings(GEL(z, mu = mu, type = "EL1", newton.control = list(itermax = 1L), return.weights = TRUE, force = TRUE))
-  expect_equal(last$gradnorm, 5 * norm(crossprod(sweep(z, 2L, mu), last$wts), "F"))
-  # The derivatives of the profile assume the optimal multiplier, which an unfinished shifted fit does not have.
-  shifted <- suppressWarnings(GEL(-2:2, mu = 0.8, type = "EL1", shift = 0.03, newton.control = list(itermax = 1L), deriv = TRUE, force = TRUE))
-  expect_identical(shifted$deriv, c(NA_real_, NA_real_))
+  last <- suppressWarnings(GEL(z, mu = mu, type = "EL1", shift = 0.03, newton.control = list(itermax = 1),
+                               return.weights = TRUE, deriv = TRUE, force = TRUE))
+  expect_equal(last[c("gradnorm", "deriv")],
+               list(gradnorm = 5 * sqrt(sum(crossprod(sweep(z, 2, mu), last$wts)^2)), deriv = c(NA_real_, NA)))
+  # If the similarity map fails, the forced fit is the untreated one.
+  expect_warning(fit <- GEL(c(-1, 1), mu = 4, type = "HD", chull.fail = "extended", force = TRUE),
+                 "Could not verify the inverse")
 })

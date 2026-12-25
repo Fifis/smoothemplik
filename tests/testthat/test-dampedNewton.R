@@ -24,6 +24,8 @@ test_that("damped Newton reaches the minimiser and reports the gradient at the r
     list(fn = 1 + x^2/2 + error, gradient = x, Hessian = matrix(1))
   }
   last <- dampedNewton(noisy, 1e-7)
+  expect_error(dampedNewton(function(x) list(fn = x, gradient = x, Hessian = matrix(NaN)), 1),
+               "code 4): Could not compute the Newton step", fixed = TRUE)
   expect_identical(c(dampedNewton(between, c(0, 1))$convergence, last$convergence), c(0L, 0L))
   expect_lt(last$gradnorm, 1e-12)
 

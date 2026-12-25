@@ -11,12 +11,19 @@ test_that("mixed smoothers factorise over the discrete cells", {
                vapply(1:3, function(i) kernelSmooth(x[cell(i)], y[cell(i)], g[i], bw = 1), 0))
   expect_equal(kernelMixedDensity(x, by, xout = g, byout = gb, bw = 1),
                vapply(1:3, function(i) mean(cell(i)) * kernelDensity(x[cell(i)], g[i], bw = 1), 0))
+  twice <- c(1:40, 1:10)  # The leave-one-out fits omit both copies of a duplicated observation
   loo <- numeric(40)
-  for (k in 1:2) loo[by == k] <- kernelSmooth(x[by == k], y[by == k], bw = 1, LOO = TRUE)
-  expect_equal(kernelMixedSmooth(x, y, by, bw = 1, LOO = TRUE), loo)
+  for (k in 1:2) loo[by == k] <- kernelSmooth(x[by == k], y[by == k], weights = rep(2:1, c(10, 30))[by == k], bw = 1,
+                                              LOO = TRUE)
+  expect_equal(kernelMixedSmooth(x[twice], y[twice], by[twice], bw = 1, LOO = TRUE), loo[twice])
 
+  # The output may lack some categories. More processes than categories are not started.
+  expect_equal(kernelMixedDensity(x, by, xout = g, byout = c(2, 2, 2), bw = 1),
+               kernelMixedDensity(x, by, xout = c(0, g), byout = c(1, 2, 2, 2), bw = 1)[-1])
   xr <- round(x)
-  expect_equal(kernelMixedDensity(xr, by, bw = 2), kernelMixedDensity(xr, by, bw = 2, no.dedup = TRUE))
+  cores <- if (.Platform$OS.type == "windows") 1 else 3
+  expect_equal(kernelMixedDensity(xr, by, bw = 2, parallel = TRUE, cores = cores),
+               kernelMixedDensity(xr, by, bw = 2, no.dedup = TRUE))
   expect_equal(kernelMixedSmooth(xr, y, by, xout = g, byout = gb, bw = 2),
                kernelMixedSmooth(xr, y, by, xout = g, byout = gb, bw = 2, no.dedup = TRUE))
 

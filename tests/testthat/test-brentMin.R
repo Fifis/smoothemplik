@@ -5,6 +5,10 @@ test_that("brentMin finds the minimum to machine precision and handles bad input
   expect_lt(abs(xmin$f.root), 16*.Machine$double.eps)
   invisible(capture.output(traced <- brentMin(f, c(-20, -20+1e-4), trace = 2)))
   expect_gt(traced$iter, 8)
+  # No number lies between these limits, so the precision is unknown, also at the iteration limit.
+  narrow <- brentMin(f, c(1, 1 + 2^-52))
+  expect_warning(stopped <- brentMin(f, c(1, 1 + 2^-52), maxiter = 0), "Maximum iteration limit")
+  expect_equal(narrow[c("root", "estim.prec")], list(root = 1, estim.prec = NA_real_))
 
   expect_error(brentMin(), "is missing, with no")
   expect_error(brentMin(sin), "must be strictly less")

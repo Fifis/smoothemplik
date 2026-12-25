@@ -1,16 +1,22 @@
-test_that("bw.CV minimises the cross-validation criterion from any start", {
-  set.seed(1)
-  x <- sort(rnorm(25, sd = 2))
-  y <- 1 + 0.1*x + sin(x) + rnorm(25)
-  w <- 1 + runif(25, 0, 2)
-  b <- bw.CV(x, y, w, attach.attributes = TRUE)
-  expect_equal(attr(b, "optim")$convergence, 0)
-  expect_equal(b, optimise(function(h) LSCV(x, y, h, weights = w), c(0.1, 1))$minimum, tolerance = 1e-2, ignore_attr = TRUE)
-  # Starting below the step size, the search first widens the bandwidth
-  invisible(capture.output(b0 <- suppressMessages(suppressWarnings(bw.CV(x, y, w, start.bw = 1e-6, try.grid = FALSE, verbose = TRUE))), type = "output"))
-  expect_equal(b0, b, tolerance = 1e-2, ignore_attr = TRUE)
-  expect_equal(bw.CV(x), optimise(function(h) DCV(x, h), c(0.2, 5))$minimum, tolerance = 1e-2)
-  X <- cbind(x, runif(25))
-  expect_equal(bw.CV(X, y, same = TRUE, try.grid = FALSE, tol = 1e-3),
-               suppressWarnings(optimise(function(h) LSCV(X, y, h, same = TRUE), c(0.05, 3)))$minimum, tolerance = 1e-2, ignore_attr = TRUE)
+test_that("bw.CV finds a local minimum of the cross-validation criterion", {
+  x <- c(-3, -2.2, -1.4, -0.5, 0.1, 0.9, 1.5, 2.4)
+  w <- c(2, 1, 1, 3, 1, 1, 2, 1)
+  capture.output(bw <- suppressMessages(bw.CV(x, weights = w, tol = 0.001, verbose = TRUE, attach.attributes = TRUE)))
+  # The criterion is higher on both sides of the chosen bandwidth.
+  expect_equal(c(which.min(DCV(x, bw * c(0.9, 1, 1.1), w)), attr(bw, "optim")$convergence), c(2, 0))
+})
+
+test_that("bw.CV widens a bandwidth that is too small and returns a usable one if the search fails", {
+  # With a uniform kernel, a point without neighbours makes the criterion infinite.
+  # Here, every point has one only from the bandwidth 2 on.
+  X <- cbind(1:6, c(1, 6, 2, 5, 3, 4))
+  y <- c(2, 1, 4, 3, 6, 5)
+  search <- function(...) bw.CV(..., kernel = "uniform", start.bw = 0.5, try.grid = FALSE, verbose = TRUE)
+  capture.output(widened <- suppressMessages(search(X, y, same = TRUE)))
+  expect_equal(widened, 1.001 * 1.25^4)  # The search starts from the largest gap
+  # Without the second coordinate, the criterion is infinite on one side of the start.
+  capture.output(messages <- capture_warnings(edge <- search(1:6, y, ndeps = 0.01)))
+  expect_match(messages, "gradient could not be computed", all = FALSE)
+  expect_lte(LSCV(1:6, y, edge, kernel = "uniform"), LSCV(1:6, y, 1.001, kernel = "uniform"))
+  suppressWarnings(expect_warning(bw.CV(1:6, y, start.bw = 1, ndeps = 1e6), "Generic optimiser error"))
 })

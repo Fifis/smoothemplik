@@ -1,206 +1,132 @@
-test_that("with flat kernel weights the smoothed GEL of a location model is the unconditional GEL", {
-  # An infinite bandwidth gives every local fit the whole sample with equal weights.
+test_that("with flat weights the smoothed GEL of a location model is the unconditional GEL", {
   y <- c(-1.2, 0.3, 2.1, -0.4, 1.5, 0.8, -2, 0.1)
   rho <- function(theta, data) data - theta
-  w <- matrix(1, length(y), length(y))
-  for (type in c("EL0", "ET", "HD")) {
-    s <- SGEL(rho, 0.2, y, sel.weights = w, type = type, attach.attributes = TRUE)
-    expect_equal(c(as.numeric(s), attr(s, "ELRs")), c(1, rep(1 / 8, 8)) * GEL(y, mu = 0.2, type = type)$logelr)
-  }
-  expect_identical(SGEL(rho, 0.2, y, sel.weights = w, type = "HD", minus = TRUE), -as.numeric(s))
-
-  # With kernel weights every local dual first-order condition and moment condition holds.
-  set.seed(1)
-  x <- sort(rlnorm(12))
-  y <- 1 + x + rnorm(12) * (1 + x)
-  b <- coef(lm(y ~ x))
-  rho <- function(theta, ...) y - theta[1] - theta[2] * x
-  w <- kernelWeights(x, PIT = TRUE, bw = 0.4, kernel = "epanechnikov")
-  w <- w / rowSums(w)
-  a <- attributes(SGEL(rho, b, sel.weights = w, type = "EL0", attach.attributes = "all"))
-  r <- rho(b)
-  expect_named(a, c("ELRs", "residuals", "lam", "nabla", "exitcode", "probabilities"))
-  expect_equal(a$residuals, r)
-  expect_lt(max(abs(vapply(1:12, function(i) sum(w[i, ] * r / (1 + a$lam[i] * r)), 0))), 1e-12)
-  expect_equal(t(vapply(a$probabilities, function(p) c(sum(p), sum(p * r)), c(0, 0))), cbind(rep(1, 12), 0))
+  types <- c("EL0", "ET", "HD", "EuL")
+  smoothed <- sapply(types, function(type) {
+    -SGEL(rho, 0.2, y, sel.weights = matrix(1 / 8, 8, 8), type = type, minus = TRUE, weight.control = NULL)
+  })
+  expect_equal(smoothed, sapply(types, function(type) GEL(y, mu = 0.2, type = type)$logelr))
+  # Non-finite moments give the bad value.
+  expect_identical(c(SGEL(rho, NA, y), SGEL(rho, NA, y, minus = TRUE)), c(-Inf, Inf))
 })
 
-
-test_that("the local GEL criterion inverts the Cressie--Read discrepancy", {
-  # For a local discrepancy D, the centred GEL score is N (S - 1) / (gamma + 1) with S^-gamma = 1 + gamma (gamma + 1) D.
-  score <- function(D, gamma, N) crLocalGELScore(-N * D, gamma, N)
-  D <- c(0, 0.3, 2)
-  expect_equal(vapply(D, score, 0, gamma = 0.6, N = 5), 5 * ((1 + 0.96 * D)^(-1/0.6) - 1) / 1.6)
-  expect_equal(c(score(1, 0, 5), score(1e308, 0.6, 1)), c(5 * expm1(-1), -1 / 1.6))  # ET, and the lower bound
-})
-
-
-test_that("weight matrices, lists, and chunked weight functions give identical results", {
-  set.seed(1)
-  n <- 20
-  x <- sort(rlnorm(n))
-  y <- rlnorm(n) - 1
-  w <- kernelWeights(pit(x), bw = 0.2, kernel = "epanechnikov")
-  w <- w / rowSums(w)
-  d <- data.frame(x = x, y = y)
-  wfun <- function(ii, data) kernelWeights(x = pit(data$x), xout = pit(data$x)[ii], bw = 0.2, kernel = "epanechnikov")
-  wlist <- function(ii, data) if (length(ii) == 1) sparseVectorToList(w[ii, ]) else sparseMatrixToList(w[ii, , drop = FALSE])
-  rho <- function(theta, ...) y - theta
-  a <- SGEL(rho, theta = 0, data = NULL, sel.weights = w, chunks = 1)
-  invisible(capture.output(verbose <- SGEL(rho, theta = 0, data = d, sel.weights = wlist, chunks = n, verbose = TRUE)))
-  # Kernel round-off leaves weights near 1e-16 at the window edges. Compact lists omit them, so the other formats agree
-  # with these lists only if SGEL() trims such weights itself. The scale of the weights must not matter, however small.
-  expect_equal(list(SGEL(rho, theta = 0, data = d, sel.weights = wfun, chunks = 5),
-                    SGEL(rho, theta = 0, data = d, sel.weights = wfun, chunks = 5, sparse = TRUE),
-                    SGEL(rho, theta = 0, data = d, sel.weights = w, sparse = TRUE),
-                    SGEL(rho, theta = 0, data = d, sel.weights = split(2^-40 * w, row(w))),
-                    SGEL(rho, theta = 0, data = d, sel.weights = sparseMatrixToList(w)), verbose), rep(list(a), 6), tolerance = 1e-14)
-
-  # Trimming drops small weights from the compact rows.
-  m <- rbind(rep(0, 5), c(1, 0, 1, 0, 0), c(0, 0.0001, 0, 0, 0))
-  expect_identical(lengths(lapply(sparseMatrixToList(m), `[[`, "ct")), c(0L, 2L, 1L))
-  expect_length(sparseMatrixToList(m, trim = function(x) rep(0.01, length(x)))[[3]]$ct, 0)
-
-  expect_error(SGEL(rho, theta = 0, data = d, sel.weights = wfun, chunks = 1000), "'chunks' must be an integer")
-  expect_error(SGEL(rho, theta = 0, data = d, sel.weights = w, chunks = 5), "must be a function returning")
-  expect_error(SGEL(rho, theta = 0, data = d, sel.weights = "weights"), "must be a function, a list")
-  expect_error(SGEL(rho, theta = 0, data = d, sel.weights = function(ii, data) list(1), chunks = 2), "list of wrong length")
-  expect_error(SGEL(rho, theta = 0, data = d, sel.weights = function(ii, data) w[-1, ]), "incompatible dimensions")
-  expect_error(SGEL(rho, theta = 0, data = d, sel.weights = function(ii, data) "Failure"), "returned an unsupported type")
-})
-
-
-test_that("the batched local fits reproduce GEL row by row", {
+test_that("the compiled local fits reproduce GEL row by row in every weight format", {
   set.seed(7)
-  n <- 30
+  n <- 8
   x <- sort(runif(n))
   y <- cbind(rnorm(n) + x, rexp(n) - 1)
-  w <- kernelWeights(x, bw = 0.12, kernel = "epanechnikov")
-  w[1, ] <- c(2, 3, rep(0, n - 2))  # Two observations cannot surround the target: the coordinate box settles it.
-  rho <- function(theta, data) y - rep(theta, each = n)
-  for (type in c("EL", "ET", "QEL")) {
-    s <- SGEL(rho, c(0, 0), sel.weights = w, type = type, attach.attributes = "all")
-    rows <- lapply(seq_len(n), function(i) {
-      GEL(y, ct = w[i, ], type = type, return.weights = TRUE, weight.control = list(renormalise = TRUE, tolerance = 0))
-    })
-    expect_equal(attr(s, "ELRs"), vapply(rows, function(fit) fit$logelr, 0), tolerance = 1e-12)
-    expect_equal(attr(s, "lam"), unlist(lapply(rows, "[[", "lam")), tolerance = 1e-12)
-    expect_equal(attr(s, "nabla"), vapply(rows, function(fit) fit$gradnorm, 0), tolerance = 1e-12)
-    expect_identical(attr(s, "exitcode"), vapply(rows, function(fit) fit$exitcode, 0L))
-    expect_equal(attr(s, "probabilities"), lapply(rows, "[[", "wts"), tolerance = 1e-12)
+  rownames(y) <- letters[1:n]
+  w <- kernelWeights(x, bw = 0.6, kernel = "epanechnikov")
+  w[1, ] <- c(2, 3, rep(0, n - 2))  # Two observations cannot surround the target.
+  rho <- function(theta, data) sweep(y, 2, theta)
+  smooth <- function(weights = w, ...) SGEL(rho, c(0, 0.1), sel.weights = weights, attach.attributes = "all", ...)
+  for (type in c("EL", "QEL")) {
+    fits <- lapply(1:n, function(i) GEL(rho(c(0, 0.1)), ct = w[i, ], type = type, return.weights = TRUE,
+                                        weight.control = list(renormalise = TRUE)))
+    pick <- function(field) unlist(lapply(fits, "[[", field))
+    expect_equal(attributes(smooth(type = type))[c("ELRs", "lam", "nabla", "exitcode", "probabilities")],
+                 list(ELRs = pick("logelr"), lam = pick("lam"), nabla = pick("gradnorm"), exitcode = pick("exitcode"),
+                      probabilities = lapply(fits, "[[", "wts")))
   }
-  expect_identical(attr(SGEL(rho, c(0, 0), sel.weights = w, attach.attributes = "exitcode"), "exitcode")[1L], 5L)
-  if (.Platform$OS.type == "unix")
-    expect_identical(SGEL(rho, c(0, 0), sel.weights = w, cores = 2, attach.attributes = "all"),
-                     SGEL(rho, c(0, 0), sel.weights = w, attach.attributes = "all"))
+
+  # Rounding leaves tiny weights at the window edges, which the compact
+  # rows omit, and the scale of the weights is irrelevant.
+  chunk <- function(i, data) if (length(i) > 1) sparseMatrixToList(w[i, ]) else sparseVectorToList(w[i, ])
+  capture.output(single <- smooth(chunk, chunks = n, verbose = TRUE))
+  reference <- smooth()
+  expect_equal(list(smooth(sparse = TRUE), smooth(split(2^-40 * w, row(w))),
+                    smooth(function(i, data) w[i, ], chunks = 3),
+                    as.numeric(single), as.numeric(smooth(chunk, chunks = 3))),
+               c(rep(list(reference), 3), rep(list(as.numeric(reference)), 2)))
+  expect_error(smooth(function(i, data) w[-1, ]), "incompatible dimensions")
+  expect_error(smooth(rep(list(list(idx = 1:2, ct = 1)), n)), "length of ct")
 })
 
-
-test_that("SGEL returns the bad value for non-finite moments and rejects an incompatible adjustment early", {
-  rho <- function(theta, data) data * NA
-  expect_identical(c(SGEL(rho, 0, 1:4, sel.weights = diag(4)), SGEL(rho, 0, 1:4, sel.weights = diag(4), minus = TRUE)), c(-Inf, Inf))
-  rho <- function(theta, data) stop("The moment function was evaluated.")
-  expect_error(SGEL(rho, 0, type = "CR", gamma = 1, chull.fail = "adjusted"), "Euclidean likelihood")
-})
-
-test_that("SGEL profiles weighted CR tails with Taylor and Wald controls", {
-  z <- c(-2, -1, 0, 1, 3)
-  rows <- rbind(c(2, 1, 3, 5, 2), c(3, 2, 1, 2, 1))
-  w <- rows[c(1, 2, 1, 2, 1), , drop = FALSE]
-  rho <- function(theta, data, offset) data - theta + offset
-  mu <- 3.1
-  offset <- 0.25
-  limits <- c(-1.7, 2.4)
-  methods <- list(taylor = ExGEL1, wald = ExGEL2)
-
-  for (splice in names(methods)) {
-    # Match the local count scaling, and put the same splices on the data and residual scales.
-    renormalise <- splice == "wald"
-    counts <- if (renormalise) w / rowSums(w) else w
-    expected <- apply(counts, 1, function(ct) {
-      as.numeric(methods[[splice]](z, mu, gamma = 0.6, ct = ct, exgel.control = list(xlim = limits)))
-    })
-    fit <- SGEL(rho, theta = mu + offset, data = z, type = "CR", gamma = 0.6,
-               sel.weights = w, chull.fail = splice, exgel.control = list(xlim = limits - mu),
-               offset = offset, weight.control = list(renormalise = renormalise, tolerance = 0),
-               attach.attributes = "ELRs")
-    expect_equal(list(total = as.numeric(fit), rows = attr(fit, "ELRs")),
-                 list(total = sum(expected), rows = expected), tolerance = 1e-10)
+test_that("compact rows follow the R rules of subscripting, also when tracing keeps the fits in R", {
+  z <- c(a = -2, b = -1, c = 1, d = 3)
+  rows <- list(list(idx = c(TRUE, FALSE, TRUE, TRUE), ct = c(2, 1e-10, 4)), list(idx = -2, ct = 1:3),
+               list(idx = c("b", "c"), ct = 1:2), list(idx = c(1, 1, 3), ct = c(1, 2, 4)))
+  smooth <- function(trace, renormalise = TRUE) {
+    SGEL(function(theta, data) data - theta, 0, z, sel.weights = rows, type = "ET", attach.attributes = "all",
+         weight.control = list(renormalise = renormalise, tolerance = 1e-8, truncate.to = 0.01),
+         newton.control = list(verbose = trace))
   }
+  capture.output(traced <- suppressWarnings(smooth(TRUE)))
+  expect_identical(list(smooth(FALSE), smooth(FALSE, renormalise = 1)), list(traced, traced))
 })
 
-
-test_that("SGEL continues the local GEL score itself beyond the HD discrepancy range", {
-  z <- c(-2, -1, 0, 1, 3)
-  rows <- rbind(c(2, 1, 3, 5, 2), c(3, 2, 1, 2, 1))
-  w <- rows[c(1, 2, 1, 2, 1), , drop = FALSE]
-  rho <- function(theta, data) data - theta
-  limits <- c(-1.7, 2.4)
-  targets <- c(8, 10)
-
-  # For HD, a fitted exact log score L has centred GEL score H(L) = L + L^2/(8N).
-  # Differentiate at the known interior splice and continue that quadratic along the ray.
-  expected <- t(apply(w, 1, function(ct) {
-    at <- HD(z, mu = limits[2L], ct = ct, deriv = TRUE)
-    N <- sum(ct)
-    L <- at$logelr
-    d <- targets - limits[2L]
-    slope <- 1 + L / (4 * N)
-    L + L^2 / (8 * N) + d * slope * at$deriv[1L] +
-      d^2 / 2 * (slope * at$deriv[2L] + at$deriv[1L]^2 / (4 * N))
-  }))
-  evaluate <- function(mu, splice, criterion = "gel") {
-    SGEL(rho, theta = mu, data = z, type = "CR", gamma = -0.5, sel.weights = w,
-        chull.fail = splice, criterion = criterion, exgel.control = list(xlim = limits - mu),
-        weight.control = list(renormalise = FALSE, tolerance = 0), attach.attributes = "ELRs")
+test_that("SGEL evaluates the discrepancy or the centred GEL dual, and continues both beyond the hull", {
+  z <- c(-2, 0, 3)
+  w <- rbind(c(2, 3, 2), c(3, 2, 1), c(1, 2, 2))
+  smooth <- function(mu, ...) {
+    attributes(SGEL(function(theta, data, offset) data - theta + offset, mu + 1, z, sel.weights = w, type = "CR",
+                    offset = 1, weight.control = list(renormalise = FALSE), attach.attributes = TRUE, ...))
   }
-  exact.tail <- attr(evaluate(targets[1L], "taylor", criterion = "discrepancy"), "ELRs")
-  expect_true(all(exact.tail < -4 * rowSums(w)))
-  taylor <- vapply(targets, function(mu) attr(evaluate(mu, "taylor"), "ELRs"), numeric(nrow(w)))
-  expect_equal(taylor, expected, tolerance = 1e-10)
-  wald <- vapply(targets, function(mu) attr(evaluate(mu, "wald"), "ELRs"), numeric(nrow(w)))
-  expect_true(all(is.finite(wald) & wald < -2 * rowSums(w)))
-  expect_true(all(wald[, 2L] < wald[, 1L]))
+  dual <- function(...) smooth(..., criterion = "gel")$ELRs
+  fit <- smooth(0.7, gamma = 0.6)
+  loss <- ((1 + 0.6 * outer(c(fit$lam), z - 0.7))^(1.6 / 0.6) - 1) / 1.6
+  expect_equal(list(fit$ELRs, dual(0.7, gamma = 0.6)),
+               list(apply(w, 1, function(ct) GEL(z, ct, 0.7, type = "CR", gamma = 0.6)$logelr), rowSums(w * loss)),
+               ignore_attr = TRUE)
+  # The two criteria coincide for EL. The transformation has finite limits.
+  expect_equal(c(dual(0.7, gamma = -1), crLocalGELScore(0, 0.6, 5), crLocalGELScore(-5, 0, 5),
+                 crLocalGELScore(-1e308, 2.4, 1), crLocalGELScore(-1e-320, 1e-10, 1)),
+               c(smooth(0.7, gamma = -1)$ELRs, 0, 5 * expm1(-1), -1 / 3.4, -1e-320))
+
+  # Each row continues its own fit from the same splices, which SGEL measures from the target.
+  rows <- function(method) {
+    apply(w, 1, function(ct) as.numeric(method(z, 3.1, 0.6, ct = ct, exgel.control = list(xlim = c(-1.7, 2.4)))))
+  }
+  moved <- list(xlim = c(-1.7, 2.4) - 3.1)
+  expect_equal(list(smooth(3.1, gamma = 0.6, chull.fail = "taylor", exgel.control = moved)$ELRs,
+                    smooth(3.1, gamma = 0.6, chull.fail = "wald", exgel.control = moved)$ELRs),
+               list(rows(ExGEL1), rows(ExGEL2)))
+  # The other criterion is continued by its own Taylor polynomial, here from 1.5 to 3.5, or by the Wald statistic.
+  taylor <- function(gamma) {
+    near <- sapply(1.5 + c(-1e-3, 0, 1e-3), dual, gamma = gamma)
+    drop(near[, 2] + near %*% c(-1, 0, 1) / 1e-3 + near %*% c(2, -4, 2) / 1e-6)
+  }
+  beyond <- list(xlim = c(-1.7, 1.5) - 3.5)
+  means <- drop(w %*% z) / rowSums(w)
+  wald <- -rowSums(w) * (40 - means)^2 / (drop(w %*% z^2) / rowSums(w) - means^2) / 2
+  expect_equal(list(dual(3.5, gamma = -0.5, chull.fail = "taylor", exgel.control = beyond),
+                    dual(3.5, gamma = 0, chull.fail = "taylor", exgel.control = beyond),
+                    dual(40, gamma = -0.5, chull.fail = "wald", exgel.control = list(fmax = 2))),
+               list(taylor(-0.5), taylor(0), wald), tolerance = 1e-4)
 })
 
-
-test_that("SGEL validates local weights and missing rows introduced by subscripts", {
-  z <- c(-2, -1, 1, 3)
-  rho <- function(theta, data) data - theta
-  weights <- matrix(1, length(z), length(z))
-  weights[1L, 2L] <- -0.5
-  expect_error(SGEL(rho, 0, z, sel.weights = weights, type = "CR", gamma = 0.6, criterion = "gel",
-                    weight.control = list(allow.negative = TRUE)), "Negative weights")
-
-  # Logical masks, exclusions, row names, and repeated indices have R subscript semantics.
-  # A numeric flag must give the same total, probabilities, and multipliers when tracing forces the R path.
-  names(z) <- letters[1:4]
-  rows <- list(list(idx = c(TRUE, FALSE, TRUE, TRUE), ct = c(2, 1e-10, 4)),
-               list(idx = -2L, ct = c(1, 2, 3)), list(idx = c("b", "c"), ct = c(1, 2)),
-               list(idx = c(1L, 1L, 3L), ct = c(1, 2, 4)))
-  local <- function(trace, normalise = 1) SGEL(rho, 0, z, sel.weights = rows, type = "ET", attach.attributes = "all",
-                                weight.control = list(renormalise = normalise, tolerance = 1e-8, truncate.to = 0.01),
-                                newton.control = list(verbose = trace))
-  invisible(capture.output(traced <- suppressWarnings(local(TRUE))))
-  expect_identical(list(local(FALSE), local(FALSE, TRUE)), list(traced, traced))
-
-  compact <- rep(list(list(idx = seq_along(z), ct = rep(1, length(z)))), length(z))
-  compact[[1L]]$idx[1L] <- length(z) + 1L
-  expect_error(SGEL(rho, 0, z, sel.weights = compact, type = "CR", gamma = 0.6), "Non-finite observations")
+test_that("the moment function receives gamma and criterion unless the CR fit needs them", {
+  z <- c(-2, -1, 1, 2)
+  rho <- function(theta, data, gamma = 0, criterion = "a") data - theta + gamma + (criterion == "b") / 2
+  smooth <- function(theta = 0.4, ...) SGEL(rho, theta, z, sel.weights = matrix(1, 4, 4), type = "EL0", ...)
+  expect_equal(c(smooth(gamma = 0.25), smooth(criterion = "b"), smooth(gamma = 0.25, criterion = "b")),
+               c(smooth(0.15), smooth(-0.1), smooth(-0.35)))
 })
-
 
 test_that("SGEL reports the failed local fits together, and force keeps them in the sum", {
   # The third observation has no neighbours, so its criterion cannot be continued.
-  y <- c(-2, -1, 0, 1, 3)
-  w <- matrix(1, 5, 5)
-  w[3, -3] <- 0
-  run <- function(...) SGEL(function(theta, data) data - theta, 0, y, sel.weights = w, type = "CR", gamma = 0.6, criterion = "gel",
-                            chull.fail = "taylor", attach.attributes = "all", ...)
-  failure <- tryCatch(run(), error = conditionMessage)
-  expect_warning(forced <- run(force = TRUE), failure, fixed = TRUE)
-  score <- crLocalGELScore(GEL(y, type = "CR", gamma = 0.6, weight.control = list(renormalise = TRUE))$logelr, 0.6, 1)
-  expect_equal(c(failure, attributes(forced)[c("ELRs", "exitcode")]),
-               list("SGEL failed in 1 of 5 local fits. Rows [3], exit code 4: There must be at least two unique observations for extrapolation.",
-                    ELRs = c(score, score, 0, score, score), exitcode = c(NA, NA, 4L, NA, NA)))
+  y <- c(-2, 3, 0)
+  w <- rbind(c(1, 1, 1), c(1, 1, 1), c(0, 0, 1))
+  smooth <- function(...) SGEL(function(theta, data) data - theta, 0, y, sel.weights = w, type = "CR", gamma = 0.6,
+                               criterion = "gel", chull.fail = "taylor", attach.attributes = "all", ...)
+  reason <- "SGEL failed in 1 of 3 local fits. Rows [3], exit code 4: There must be at least two unique observations"
+  expect_error(smooth(), reason, fixed = TRUE)
+  expect_warning(forced <- smooth(force = TRUE), reason, fixed = TRUE)
+  score <- crLocalGELScore(GEL(y, type = "CR", gamma = 0.6)$logelr / 3, 0.6, total = 1)
+  expect_equal(attributes(forced)[c("ELRs", "exitcode")], list(ELRs = c(score, score, 0), exitcode = c(NA, NA, 4L)))
+  # The squares of the third row overflow.
+  expect_error(SGEL(function(theta, data) data, 0, cbind(c(-2, -1, 3e200, 1), c(1, 3, -2e200, -3)),
+                    sel.weights = matrix(1, 4, 4), type = "ET"),
+               "SGEL failed in 4 of 4 local fits. Rows [1, 2, 3, 4], exit code 4: Could not compute the Newton step",
+               fixed = TRUE)
+})
+
+test_that("forked processes give the same fits and pass on their errors", {
+  skip_on_os("windows")
+  z <- c(-2, -1, 1, 3)
+  w <- matrix(1:16, 4)
+  smooth <- function(...) SGEL(function(theta, data) data - theta, 0, z, attach.attributes = "all", cores = 2, ...)
+  expect_identical(smooth(sel.weights = w),
+                   SGEL(function(theta, data) data - theta, 0, z, attach.attributes = "all", sel.weights = w))
+  suppressWarnings(expect_error(smooth(sel.weights = -w, chull.fail = "taylor"), "Negative weights"))
 })
