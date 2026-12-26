@@ -11,16 +11,19 @@
 
 namespace moments {
 
-enum class Sign { positive, nonnegative, signed_weights };
+enum class Sign { positive, signed_weights };
 
 // Power-of-two column units near the 90% quantile of the non-zero magnitudes of each column.
 arma::vec columnUnits(const arma::mat& centred);
 bool illConditioned(const arma::mat& Z);
+// Remove the directions of the scaled moments Z that hold only the rounding errors of z and mu. Returns the rank.
+arma::uword removeRounding(arma::mat& Z, const Rcpp::NumericMatrix& z, const Rcpp::NumericVector& mu,
+                           const arma::vec& units);
 double massError(const arma::vec& p, Sign sign);
 
-// The columns scaled by the power-of-two units and the hint help find a plane. Its signs are verified on z and mu.
-bool hullInfeasible(const Rcpp::NumericMatrix& z, const Rcpp::NumericVector& mu, const arma::mat& Z,
-                    const arma::vec& units, const arma::vec& hint, bool require_positive);
+// The power-of-two units of the columns and the hint help find a plane. Its signs are verified on z and mu.
+bool hullInfeasible(const Rcpp::NumericMatrix& z, const Rcpp::NumericVector& mu, const arma::vec& units,
+                    const arma::vec& hint, bool require_positive);
 
 // A direction certifies infeasibility if its plane, verified on z and mu, separates the target.
 bool separatesDirection(const Rcpp::NumericMatrix& z, const Rcpp::NumericVector& mu, const arma::mat& Z,
@@ -59,14 +62,18 @@ struct NewtonControl {
   bool verbose;
   double alpha, beta, backeps, grad_tol, step_tol, f_tol;
   int stallmax;
+  // Whether to follow a flat direction if the gradient along it exceeds its rounding error. The dual is almost flat
+  // across a face of the convex hull, but if the target lies just inside, its minimum is far in that direction.
+  bool keep_flat = false;
   // The result explains its convergence code in `message`: 0 for success, 1 for an exhausted budget, 2 for a
   // stalled line search, 4 for a failed matrix operation, and 5 for a stop on request. It always holds the last iterate.
   Rcpp::List minimise(const arma::vec& start, const NewtonObjective& objective, const NewtonStop& stop = nullptr) const;
 };
 
 // Least-squares coefficients of y on x through the Moore--Penrose inverse from the SVD, discarding
-// singular values below max(rel_tol * largest, abs_tol), with pinv and ridge fallbacks.
-arma::vec svdlmSolve(const arma::mat& x, const arma::vec& y, double rel_tol, double abs_tol);
+// singular values below max(rel_tol * largest, abs_tol), with pinv and ridge fallbacks. A small singular value
+// above round-off is kept if the component of y along its direction exceeds noise, the rounding error of y.
+arma::vec svdlmSolve(const arma::mat& x, const arma::vec& y, double rel_tol, double abs_tol, double noise = R_PosInf);
 
 // The der-th derivative at x of the logarithm, continued below lower and above upper by its Taylor
 // polynomial of the given order about that cutoff. A missing (NA) or negative order selects the plain

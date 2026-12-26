@@ -59,7 +59,6 @@ struct GELProblem : GELInput {
   NewtonControl stopping;
   bool certifies_primal = true;
   bool full_support = true;  // Whether the hull check rules out strictly positive probabilities only
-  List early;  // A coordinate face can settle ordinary EL before Newton.
 };
 
 GELProblem::GELProblem(const GELInput& input)
@@ -72,7 +71,6 @@ GELProblem::GELProblem(const GELInput& input)
 }
 
 List GELProblem::solve() {
-  if (early.size()) return early;
   List opt = stopping.minimise(start, [&](const arma::vec& par, bool hessian) { return evaluate(par, hessian); },
                                [&](const arma::vec& par) { return separated(par); });
   // Ordinary GEL members have an independent mass and moment certificate in finish().
@@ -105,7 +103,8 @@ List GELProblem::solve() {
 bool targetRay(const arma::mat& Z, const arma::vec& w, const arma::vec& units, arma::vec& direction) {
   direction = -Z.t() * w;
   const arma::vec magnitude = arma::abs(Z).t() * w;
-  if (arma::all(arma::abs(direction) <= 8.0 * std::numeric_limits<double>::epsilon() * magnitude)) return false;
+  const double rounding = std::max<double>(8, Z.n_rows) * std::numeric_limits<double>::epsilon();
+  if (arma::all(arma::abs(direction) <= rounding * magnitude)) return false;
   direction /= arma::norm(direction % units, 2);
   return true;
 }
@@ -291,7 +290,9 @@ double crTolerance(const CRData& data, const CRTilt& tilt, double S, double grad
   }
   const double moment_scale = arma::norm(magnitude.t() * tilt.mass, 2) / S;
   const double resolution = arma::norm(magnitude.t() * change, 2) / S;
-  return std::max({grad_tol, 64.0 * eps * std::max(1.0, moment_scale),
+  // In any order, the rounding error of a sum of n terms is at most n eps times the sum of their sizes (Higham,
+  // 2002, Section 3.1). It approaches this bound if equal observations follow one another, as in grouped data.
+  return std::max({grad_tol, std::max<double>(64, magnitude.n_rows) * eps * std::max(1.0, moment_scale),
                    std::min(resolution, crResolutionCap(data, tilt, S))});
 }
 
@@ -449,6 +450,8 @@ ExponentialFit::ExponentialFit(const GELInput& input)
   // Newton steps are affine-invariant, but the pseudo-inverse of the Hessian discards relatively small
   // singular values, so the multiplier works in comparable column units.
   Z.each_row() /= units.t();
+  moments::removeRounding(Z, z, mu, units);
+  stopping.keep_flat = true;
   start %= units;
   // Decide the starting lambda: use zero if the proposed value is worse
   if (arma::any(start != 0.0)) {
@@ -484,17 +487,24 @@ List ExponentialFit::finish(const List& opt) {
     gradnorm = arma::norm(m % units, 2);
 
     // As in the optimiser, check the moments in the comparable column units, so a small column
-    // cannot hide an imbalance. Report the gradient in the original units.
-    const double tol = std::max(control.grad_tol, roundoff * std::max(1.0, arma::norm(arma::abs(Z).t() * p, 2)));
+    // cannot hide an imbalance. Report the gradient in the original units. The rounding error of s = Z lambda
+    // is proportional to |Z| |lambda|, because large terms may cancel, and the mass exp(s) inherits it. That of
+    // a sum grows with the number of its terms.
+    const double terms = std::max(1.0, n / 64.0);
+    const arma::vec sensitivity = terms + arma::abs(Z) * arma::abs(lambda);
+    const double tol = std::max(control.grad_tol,
+                                roundoff * std::max(terms, arma::norm(arma::abs(Z).t() * (p % sensitivity), 2)));
     const double residual = arma::norm(m, 2);
     near_face = p.min() <= resolution || residual > resolution;
 
+    // The probabilities are normalised exponentials, so only the moments need a check. Close to a face,
+    // probabilities can underflow to zero, and the rank test decides whether the others suffice.
     if (exitcode == 0) {
-      if (!std::isfinite(gradnorm) || residual > tol || moments::massError(p, moments::Sign::positive) > resolution) {
+      if (!std::isfinite(gradnorm) || residual > tol) {
         exitcode = 3;
       } else if (p.min() <= resolution) {
         const arma::mat X(z.begin(), n, d, /*copy_aux_mem =*/ false);
-        if (moments::supportRankAmbiguous(Z, p, units, X, target, std::max(roundoff, 8.0 * residual))) exitcode = 3;
+        if (moments::supportRankAmbiguous(Z, p, units, X, target, tol)) exitcode = 3;
       }
     }
   } else if (exitcode == 0) {
@@ -504,7 +514,7 @@ List ExponentialFit::finish(const List& opt) {
   // Tiny residuals can occur on a proper face or in a nearly dependent moment
   // direction. Only the original observations can verify a separating plane.
   if (exitcode == 5 || ((exitcode != 0 || near_face || moments::illConditioned(Z)) &&
-                        moments::hullInfeasible(z, mu, Z, units, lambda, true))) {
+                        moments::hullInfeasible(z, mu, units, lambda, true))) {
     exitcode = 5;
     par = NumericVector(d, NA_REAL);
     gradnorm = NA_REAL;
@@ -611,6 +621,7 @@ PowerFit::PowerFit(const GELInput& input, double gamma)
   }
   face_projection = Z * face_normal;
   on_face = arma::any(face_projection < 0.0);
+  moments::removeRounding(Z, z, mu, units);  // Only now, because the search for a face relies on exact zeros
   const double face_mass = on_face ? arma::accu(w.elem(arma::find(face_projection == 0.0))) : 1.0;
   start %= units;
   CRTilt tilt;
@@ -689,9 +700,8 @@ List PowerFit::finish(const List& opt) {
     const bool tiny_mass = p.min() <= resolution;
     const bool ambiguous = (full_support || tiny_mass) && moments::supportRankAmbiguous(Z, p, units, X, target, tol);
     near_face = residual > resolution || (full_support ? tiny_mass : ambiguous);
-    const moments::Sign sign = full_support ? moments::Sign::positive : moments::Sign::nonnegative;
     if (exitcode == 0 && (one_sided || !original_lambda.is_finite() || !std::isfinite(gradnorm) ||
-                          residual > tol || moments::massError(p, sign) > resolution || (full_support && ambiguous))) {
+                          residual > tol || (full_support && ambiguous))) {
       exitcode = 3;
     }
   } else if (exitcode == 0) {
@@ -701,7 +711,7 @@ List PowerFit::finish(const List& opt) {
   // Clipped fits can use zero masses on a supporting face. Require strict
   // separation to certify infeasibility for that branch.
   if (exitcode == 5 || ((exitcode != 0 || near_face || moments::illConditioned(Z)) &&
-                        moments::hullInfeasible(z, mu, Z, units, lambda, full_support))) {
+                        moments::hullInfeasible(z, mu, units, lambda, full_support))) {
     exitcode = 5;
     original_lambda.fill(NA_REAL);
     gradnorm = NA_REAL;
@@ -791,63 +801,97 @@ List fitEuclidean(const arma::mat& z, const arma::vec& mu, const arma::vec& ct, 
   if (return_weights) wts = NumericVector(n, NA_REAL);
 
   double f_root = NA_REAL;
-  int exitcode = 2;
+  int exitcode = 3;
 
-  // Heart of EuL: compute lambda and the Euclidean discrepancy
-  if (n <= k) {
-    exitcode = 1;
+  // Heart of EuL: compute lambda and the Euclidean discrepancy.
+  // Work relative to an observation so a distant target cannot erase
+  // variation when computing the covariance of the sample.
+  const arma::rowvec anchor = z.row(0);
+  const arma::mat centred = z.each_row() - anchor;
+  const arma::vec target = mu - anchor.t();
+  const arma::vec m = centred.t() * ct - target;
+  const arma::vec mv = centred.t() * vt;
+  const arma::mat zcv = centred.each_row() - mv.t();
+
+  // The multiplier of the moments X solves a linear system with their covariance matrix. Squaring the
+  // moments halves the number of correct digits, so a poorly conditioned matrix is not trusted.
+  const double eps = std::numeric_limits<double>::epsilon();
+  arma::vec sol, zlam;
+  auto solveMoments = [&](arma::mat X, const arma::vec& shift) {
+    X.each_row() -= vt.t() * X;  // The first centring leaves rounding errors, which a large multiplier magnifies
+    const arma::mat Omega = X.t() * (X.each_col() % vt);
+    sol.zeros(Omega.n_cols);
+    if (!Omega.is_empty() && (arma::rcond(Omega) < std::sqrt(eps) ||
+        !arma::solve(sol, Omega, shift, arma::solve_opts::likely_sympd + arma::solve_opts::no_approx))) return false;
+    zlam = -X * sol;
+    return true;
+  };
+
+  // Balance the covariance by the power-of-two units of the spread of each column on its support: unlike the
+  // distance to a remote target, the spread sets the scale of the covariance. The division is exact.
+  const arma::vec spread = moments::columnUnits(zcv.rows(arma::find(vt != 0.0)));
+  arma::vec error(k, arma::fill::zeros);
+  if (solveMoments(zcv.each_row() / spread.t(), m / spread)) {
+    lam = -sol / spread;
   } else {
-    // Work relative to an observation so a distant target cannot erase
-    // variation when computing the covariance of the sample.
-    const arma::rowvec anchor = z.row(0);
-    const arma::mat centred = z.each_row() - anchor;
-    const arma::vec target = mu - anchor.t();
-    const arma::vec m = centred.t() * ct - target;
-    const arma::vec mv = centred.t() * vt;
-    const arma::mat zcv = centred.each_row() - mv.t();
-
-    // The solver rejects a system whose reciprocal condition number is below eps. Balance the
-    // covariance by the power-of-two units of the spread of each column on its support: unlike the
-    // distance to a remote target, the spread sets the scale of the covariance. The division is exact.
-    const arma::vec spread = moments::columnUnits(zcv.rows(arma::find(vt != 0.0)));
-    const arma::mat balanced = zcv.each_row() / spread.t();
-    const arma::mat Omega = balanced.t() * (balanced.each_col() % vt);
-    arma::vec sol;
-    bool solver_ok = arma::solve(sol, Omega, arma::vec(m / spread),  // Boolean-returning overload
-                                 arma::solve_opts::likely_sympd + arma::solve_opts::no_approx);
-
-    if (solver_ok && sol.is_finite()) {
-      lam = -sol / spread;
-
-      // Implied weights
-      arma::vec zlam = zcv * lam;
-      arma::vec wvec = ct + vt % zlam;
-
-      // Check the signed weights in comparable moment units. Report the
-      // residual in the original units alongside the fitted multiplier.
-      const arma::vec units = moments::columnUnits(centred.each_row() - target.t());
-      const arma::mat scaled = centred.each_row() / units.t();
-      f_root = arma::norm(centred.t() * wvec - target, "inf");
-      const double tolerance = std::sqrt(std::numeric_limits<double>::epsilon());
-      const double residual = arma::norm(scaled.t() * wvec - target / units, "inf");
-      const double score = -0.5 * arma::dot(vt, arma::square(zlam));
-      if (std::isfinite(score)) logelr = score;
-      if (std::isfinite(score) && std::isfinite(f_root) && residual <= tolerance &&
-          moments::massError(wvec, moments::Sign::signed_weights) <= tolerance) {
-        exitcode = 0;
-      } else {
-        exitcode = 3;
+    // Linearly dependent moments leave directions in which the observations vary only by rounding errors. As in
+    // moments::removeRounding(), these errors move no singular value by more than the noise if each column is
+    // divided by its own error. The other directions suffice, because every generalised inverse of the covariance
+    // matrix gives the same criterion (Newey and Smith, 2004, equation 2.3 and the proof of Theorem 2.1).
+    arma::rowvec rounding = 8.0 * eps * (arma::max(arma::abs(z), 0) + arma::abs(anchor + mv.t()));
+    rounding.replace(0.0, 1.0);
+    const arma::mat measured = zcv.each_row() / rounding;
+    const arma::vec shift = m / rounding.t();
+    arma::mat left, right;
+    arma::vec singular;
+    if (arma::svd_econ(left, singular, right, measured.each_col() % arma::sqrt(vt), "right")) {
+      const double noise = std::sqrt(static_cast<double>(k)) + n * eps * singular[0];
+      const arma::uword rank = arma::accu(singular > noise);
+      const arma::mat varying = right.head_cols(rank);
+      const arma::mat whitening = varying.each_row() / singular.head(rank).t();
+      // Weights that sum to one preserve a combination of moments that is constant in the sample, so the target must
+      // have the same constant, up to the rounding errors of the mean and of the target, which can itself be a
+      // computed mean. The errors of the data also tilt the directions, which matters in proportion to the
+      // distance of the target.
+      const double beside = arma::norm(shift - varying * (varying.t() * shift));
+      const double distance = arma::norm(whitening.t() * shift);
+      const arma::rowvec target_error = eps * (arma::sum(arma::abs(z), 0) + n * arma::abs(mu.t())) / rounding;
+      const double allowance = noise * (arma::norm(ct, 1) + distance) + arma::norm(target_error);
+      error = allowance * rounding.t();
+      if (beside > allowance) {
+        exitcode = n > k ? 2 : 1;
+      } else if (solveMoments(measured * whitening, whitening.t() * shift)) {
+        lam = -(whitening * sol) / rounding.t();
       }
-
-      if (return_weights)
-        wts = NumericVector(wvec.begin(), wvec.end());
     }
+  }
+
+  if (lam.is_finite()) {
+    // Implied weights
+    const arma::vec wvec = ct + vt % zlam;
+
+    // Check the signed weights in comparable moment units. Rounding errors are proportional to the
+    // size of the weights, which is one unless some of them are negative. Report the residual in the
+    // original units alongside the fitted multiplier.
+    const arma::vec units = moments::columnUnits(centred.each_row() - target.t());
+    const arma::vec residual = centred.t() * wvec - target;
+    f_root = arma::norm(residual, "inf");
+    const double tolerance = std::sqrt(eps) * arma::norm(wvec, 1);
+    const double score = -0.5 * arma::dot(vt, arma::square(zlam));
+    if (std::isfinite(score)) logelr = score;
+    if (std::isfinite(score) && std::isfinite(f_root) && arma::all(arma::abs(residual) <= tolerance * units + error) &&
+        moments::massError(wvec, moments::Sign::signed_weights) <= tolerance) {
+      exitcode = 0;
+    }
+
+    if (return_weights)
+      wts = NumericVector(wvec.begin(), wvec.end());
   }
 
   const char* msgs[] = {
     "successful solution of the Euclidean likelihood equations",
-    "more than ncol(z) observations with positive variance weights are needed",
-    "could not solve the linear system (quasi-collinear moment functions)",
+    "more than ncol(z) observations with positive variance weights are needed to attain mu",
+    "the moments are constant or linearly dependent, but mu does not satisfy the same restriction",
     "could not verify the signed weights, moment constraints, and score"
   };
 
@@ -1251,9 +1295,9 @@ struct BoundedGEL {
 
 // Polish premature objective stops with a line search on the directional gradient.
 // Doubling the step can leave a region of constant curvature when many rows are clipped.
-void refineBoundedGEL(const BoundedGEL& fit, arma::vec& theta, arma::vec& p, arma::vec& curvature, arma::vec& g,
-                     double tolerance, int& iter, int itermax) {
-  arma::vec offset = fit.X * theta;
+void refineBoundedGEL(const BoundedGEL& fit, arma::vec& theta, arma::vec& offset, arma::vec& p, arma::vec& curvature,
+                     arma::vec& g, double tolerance, int& iter, int itermax) {
+  const double eps = std::numeric_limits<double>::epsilon();
   arma::vec trial_p;
   for (; iter < itermax && arma::norm(g, "inf") > tolerance; ++iter) {
     const arma::mat H = fit.X.t() * (fit.X.each_col() % curvature);
@@ -1265,7 +1309,7 @@ void refineBoundedGEL(const BoundedGEL& fit, arma::vec& theta, arma::vec& p, arm
       arma::vec singular;
       const arma::mat design = fit.X.each_col() % arma::sqrt(curvature);
       if (design.is_finite() && arma::svd_econ(U, singular, V, design) && singular[0] > 0.0) {
-        const double cutoff = std::sqrt(std::numeric_limits<double>::epsilon()) * singular[0];
+        const double cutoff = std::sqrt(eps) * singular[0];
         const arma::vec coordinates = V.t() * g;
         const arma::vec denominators = arma::square(arma::clamp(singular, cutoff, R_PosInf));
         step = -V * (coordinates / denominators) - (g - V * coordinates);
@@ -1304,12 +1348,13 @@ void refineBoundedGEL(const BoundedGEL& fit, arma::vec& theta, arma::vec& p, arm
     }
     // The dual decreases along the exact line search. The largest residual can
     // temporarily grow when the step changes which observations are clipped.
-    const arma::vec trial = theta + right * step;
-    if (!trial_g.is_finite() || !trial.is_finite() || arma::all(trial == theta)) break;
-    if (arma::norm(trial - theta, "inf") <= 4.0 * std::numeric_limits<double>::epsilon() *
-        std::max(1.0, arma::norm(theta, "inf")) && arma::norm(trial_g, "inf") >= 0.75 * error) break;
-    theta = trial;
-    offset = fit.X * theta;
+    const double change = arma::norm(right * step, "inf"), size = std::max(1.0, arma::norm(theta, "inf"));
+    if (!trial_g.is_finite() || !std::isfinite(change)) break;
+    if (change <= 4.0 * eps * size && arma::norm(trial_g, "inf") >= 0.75 * error) break;
+    theta += right * step;
+    // If the observations form a thin cloud, large terms of X * theta cancel, and a double cannot store theta precisely
+    // enough. The offsets are small, so they keep the effect of a small change that is lost in theta.
+    if (change <= std::sqrt(eps) * size) offset += right * direction; else offset = fit.X * theta;
     fit.tilt(offset, p, &curvature);
     g = fit.gradient(p);
   }
@@ -1319,9 +1364,9 @@ void refineBoundedGEL(const BoundedGEL& fit, arma::vec& theta, arma::vec& p, arm
 // Invert both limits of that round-off interval, then find exact calibration
 // inside the resulting probability intervals. The corrected probabilities
 // satisfy the bounded KKT conditions to the same precision as the dual scores.
-bool calibrateRoundedGEL(const BoundedGEL& fit, const arma::vec& theta, arma::vec& p, arma::vec& g, double tolerance) {
+bool calibrateRoundedGEL(const BoundedGEL& fit, const arma::vec& theta, const arma::vec& offset, arma::vec& p,
+                         arma::vec& g, double tolerance) {
   const double eps = std::numeric_limits<double>::epsilon();
-  const arma::vec offset = fit.X * theta;
   const arma::vec margin = (16.0 * eps) * (1.0 + arma::abs(fit.X) * arma::abs(theta));
   arma::vec lo, hi;
   fit.tilt(offset + margin, lo);
@@ -1338,11 +1383,11 @@ bool calibrateRoundedGEL(const BoundedGEL& fit, const arma::vec& theta, arma::ve
   variance.elem(arma::find(variance == 0.0)).ones();  // Fixed rows contribute no curvature.
   const arma::vec lower = lo / centre, upper = hi / centre;
   const BoundedGEL projection(fit.X, centre, variance, lower, upper, 1.0, false);
-  arma::vec par(fit.X.n_cols, arma::fill::zeros), corrected, curvature;
-  projection.tilt(fit.X * par, corrected, &curvature);
+  arma::vec par(fit.X.n_cols, arma::fill::zeros), shift(p.n_elem, arma::fill::zeros), corrected, curvature;
+  projection.tilt(shift, corrected, &curvature);
   arma::vec residual = fit.gradient(corrected);
   int iter = 0;
-  refineBoundedGEL(projection, par, corrected, curvature, residual, tolerance, iter, 24);
+  refineBoundedGEL(projection, par, shift, corrected, curvature, residual, tolerance, iter, 24);
   if (!residual.is_finite() || arma::norm(residual, "inf") > tolerance ||
       arma::any(corrected < (1.0 - 64.0 * eps) * lo) || arma::any(corrected > (1.0 + 64.0 * eps) * hi)) return false;
   p = corrected;
@@ -1386,7 +1431,7 @@ bool boundedGELSeparated(const arma::mat& Z, const arma::vec& lower, const arma:
       const long double delta = static_cast<long double>(projection[i]) - threshold;
       minimum += delta * (delta < 0.0L ? upper[i] : lower[i]);
     }
-    const double rounding = 128.0 * std::numeric_limits<double>::epsilon() * Z.n_cols;
+    const double rounding = std::numeric_limits<double>::epsilon() * std::max<double>(128 * Z.n_cols, Z.n_rows);
     if (minimum > rounding * magnitude) return true;
     if (j < 0) continue;
 
@@ -1414,7 +1459,8 @@ List fitBoundedGEL(NumericMatrix z, const NumericVector& mu, const arma::vec& q,
   Z = observations.each_row() - target;
   if (!Z.is_finite()) stop("Non-finite centred observations.");
   const double eps = std::numeric_limits<double>::epsilon();
-  const double tolerance = std::min(std::sqrt(eps), std::max(64.0 * eps, control.grad_tol));
+  const double rounding = std::max<double>(64, X.n_rows) * eps;  // Of the sums over the observations
+  const double tolerance = std::min(std::sqrt(eps), std::max(rounding, control.grad_tol));
   const bool require_positive = gamma <= -1.0 && !quartic && v.is_empty();
   const double multiplier_sign = ((require_positive && gamma == -1.0) || quartic) ? 1.0 : -1.0;
   NumericVector lam(d, NA_REAL);
@@ -1436,7 +1482,7 @@ List fitBoundedGEL(NumericMatrix z, const NumericVector& mu, const arma::vec& q,
   }
   const arma::vec mass_lower = q % lower, mass_upper = q % capped_upper;
   bool infeasible = exterior || (require_positive && arma::any(capped_upper == 0.0)) || arma::any(lower > capped_upper) ||
-    arma::accu(mass_lower) > 1.0 + 64.0 * eps || arma::accu(mass_upper) < 1.0 - 64.0 * eps;
+    arma::accu(mass_lower) > 1.0 + rounding || arma::accu(mass_upper) < 1.0 - rounding;
   bool valid = false;
   std::string failure;
   double f_root = NA_REAL;
@@ -1446,6 +1492,7 @@ List fitBoundedGEL(NumericMatrix z, const NumericVector& mu, const arma::vec& q,
     // probability units and convert only the moment multipliers on return.
     const arma::vec units = moments::columnUnits(Z);
     Z.each_row() /= units.t();
+    moments::removeRounding(Z, z, mu, units);
     const BoundedGEL fit(X, q, v, lower, capped_upper, gamma, quartic);
     arma::vec theta(d + 1, arma::fill::zeros);
     theta.tail(d) = multiplier_sign * arma::vec(lambda_init.begin(), d) % units;
@@ -1463,15 +1510,15 @@ List fitBoundedGEL(NumericMatrix z, const NumericVector& mu, const arma::vec& q,
     if (as<int>(opt["convergence"]) == 4) failure = as<std::string>(opt["message"]);
     const NumericVector par = opt["par"];
     theta = arma::vec(par.begin(), par.size());  // A copy, because the refinement works in place
-    arma::vec curvature;
-    fit.tilt(X * theta, p, &curvature);
+    arma::vec curvature, offset = X * theta;
+    fit.tilt(offset, p, &curvature);
     arma::vec g = fit.gradient(p);
 
     if (g.is_finite() && arma::norm(g, "inf") > tolerance)
-      refineBoundedGEL(fit, theta, p, curvature, g, tolerance, iter, control.itermax);
+      refineBoundedGEL(fit, theta, offset, p, curvature, g, tolerance, iter, control.itermax);
 
     const bool corrected = !quartic && v.is_empty() && (gamma < -1.0 || gamma > 1.0) && control.itermax > 1 &&
-      g.is_finite() && arma::norm(g, "inf") > tolerance && calibrateRoundedGEL(fit, theta, p, g, tolerance);
+      g.is_finite() && arma::norm(g, "inf") > tolerance && calibrateRoundedGEL(fit, theta, offset, p, g, tolerance);
 
     // A small decrement or a stationary objective is insufficient. Verify the
     // returned probabilities directly before reporting a likelihood value.
@@ -1481,7 +1528,7 @@ List fitBoundedGEL(NumericMatrix z, const NumericVector& mu, const arma::vec& q,
     if (!valid)
       infeasible = boundedGELSeparated(Z, mass_lower, mass_upper, theta.tail(d));
     if ((!valid || (require_positive && p.min() < 64.0 * eps)) && !infeasible)
-      infeasible = moments::hullInfeasible(z, mu, Z, units, theta.tail(d), require_positive);
+      infeasible = moments::hullInfeasible(z, mu, units, theta.tail(d), require_positive);
     if (!valid && !infeasible && !failure.empty()) {
       // The refinement could not complete the search either, and it may have diverged. Return to the last Newton iterate.
       theta = arma::vec(par.begin(), par.size());
@@ -1564,6 +1611,11 @@ struct ELLog {
 
   double offset(int i) const { return shift[i * shift_stride]; }
   bool unshifted() const { return std::all_of(shift.begin(), shift.end(), [](double x) { return x == 0.0; }); }
+  // Without an upper cutoff, the logarithm grows without bound. If a plane separates the target from the
+  // observations, the dual of every variant then decreases without bound along its normal, which gives -Inf.
+  bool unbounded() const {
+    return order == NA_INTEGER || std::all_of(upper.begin(), upper.end(), [](double x) { return x == R_PosInf; });
+  }
   double evaluate(double s, int i, int der) const {
     const double u = 1.0 + s;
     if (order != NA_INTEGER) {
@@ -1583,9 +1635,6 @@ struct EmpiricalFit final : GELProblem {
 
   ELLog log;
   bool ordinary;
-  // With the plain logarithm on its upper branch, the dual of every variant decreases without bound
-  // along the normal of a plane that strictly separates the target, so a certified plane gives -Inf.
-  bool unbounded_outside;
   arma::vec units;
   arma::mat scaled, to_original;
   arma::uword rank;
@@ -1605,12 +1654,14 @@ NewtonValue EmpiricalFit::evaluate(const arma::vec& lambda, bool hessian) const 
   if (!hessian) return {fn, std::move(g), arma::mat()};
 
   // The logarithms of order s cancel near the solution, which leaves rounding errors of order eps sum(ct |log u|).
-  return {fn, std::move(g), -Z.t() * (Z.each_col() % curvature),
-          arma::dot(counts, arma::abs(value)), arma::norm(arma::abs(Z).t() * arma::abs(slope), 2)};
+  // Those of s = Z lambda add eps sum(|slope| |Z| |lambda|), which dominates near a face, where lambda is large.
+  const arma::vec gradient_size = arma::abs(Z).t() * arma::abs(slope);
+  const double value_size = arma::dot(counts, arma::abs(value)) + arma::dot(gradient_size, arma::abs(lambda));
+  return {fn, std::move(g), -Z.t() * (Z.each_col() % curvature), value_size, arma::norm(gradient_size, 2)};
 }
 
 bool EmpiricalFit::separated(const arma::vec& lambda) const {
-  if (!unbounded_outside) return false;
+  if (!log.unbounded()) return false;
   // Only ordinary EL scales, and possibly whitens, the centred design.
   return moments::separatesDirection(z, mu, scaled, units, to_original.is_empty() ? lambda : arma::vec(to_original * lambda), true);
 }
@@ -1618,34 +1669,22 @@ bool EmpiricalFit::separated(const arma::vec& lambda) const {
 EmpiricalFit::EmpiricalFit(const GELInput& input, const ELLog& log)
   : GELProblem(input), log(log),
     ordinary(log.order == NA_INTEGER && log.unshifted()),
-    unbounded_outside(log.order == NA_INTEGER || std::all_of(log.upper.begin(), log.upper.end(), [](double u) { return u == R_PosInf; })),
     units(d, arma::fill::ones), rank(d) {
   certifies_primal = ordinary;
   arma::vec singular;
   arma::mat rotation;
-  if (ordinary) {
-    const arma::rowvec lower_moment = arma::min(Z, 0), upper_moment = arma::max(Z, 0);
-    const arma::uvec face = arma::find((lower_moment >= 0.0 && upper_moment > 0.0) ||
-                                      (upper_moment <= 0.0 && lower_moment < 0.0));
-    if (!face.is_empty()) {
-      early = List::create(_["logelr"] = R_NegInf, _["lam"] = NumericVector(d, NA_REAL),
-                          _["wts"] = return_weights ? RObject(NumericVector(n)) : RObject(R_NilValue),
-                          _["deriv"] = deriv ? RObject(NumericVector(2, NA_REAL)) : RObject(R_NilValue),
-                          _["exitcode"] = 5, _["iter"] = 0, _["ndec"] = NA_REAL, _["gradnorm"] = NA_REAL,
-                          _["message"] = boundary_message);
-      return;
-    }
-  }
-
   // Power-of-two scaling preserves the centred values. Only factor a poorly conditioned
   // ordinary design, so cancellations between moments cannot hide a residual.
   units = moments::columnUnits(Z);
   Z.each_row() /= units.t();
+  rank = moments::removeRounding(Z, z, mu, units);
+  stopping.keep_flat = true;
   scaled = Z;
   if (ordinary && moments::illConditioned(scaled)) {
     arma::mat left, right;
     if (arma::svd_econ(left, singular, right, scaled)) {
-      rank = arma::accu(singular > std::max(n, d) * std::numeric_limits<double>::epsilon() * singular[0]);
+      const double tol = std::max(n, d) * std::numeric_limits<double>::epsilon() * singular[0];
+      rank = std::min<arma::uword>(rank, arma::accu(singular > tol));
       if (rank > 0) {
         singular = singular.head(rank).eval() / std::sqrt(static_cast<double>(n));
         rotation = right.cols(0, rank - 1);
@@ -1688,7 +1727,7 @@ List EmpiricalFit::finish(const List& opt) {
     // Code 5 from the optimiser means that an iterate already certified a separating plane.
     bool infeasible = exitcode == 5;
     if (!infeasible && (exitcode != 0 || error > primal_tol || p.min() < primal_tol || rank < static_cast<arma::uword>(d)))
-      infeasible = moments::hullInfeasible(z, mu, scaled, units, scaled_lambda, true);
+      infeasible = moments::hullInfeasible(z, mu, units, scaled_lambda, true);
 
     if (!infeasible && exitcode == 0) {
       // Respect the total iteration budget. A loose optimiser tolerance cannot
@@ -1960,10 +1999,9 @@ NewtonControl readNewtonControl(const List& newton_control) {
 
 // The coordinate box of the retained support can settle a fit before Newton. No probability vector has a
 // mean outside the box. A mean on a face of a varying coordinate forces zero masses, which the powers
-// gamma < 0 other than EL never assign, so their fit is infeasible there; EL, ET, and the positive powers
-// reach the face in their own way. Equality in a constant column is an affine restriction that proves
-// nothing, and signed counts or non-finite data leave the question to the fit. An empty list means that
-// the box is inconclusive.
+// gamma <= 0 never assign, so their fit is infeasible there; the positive powers reach the face in their
+// own way. Equality in a constant column is an affine restriction that proves nothing, and signed counts
+// or non-finite data leave the question to the fit. An empty list means that the box is inconclusive.
 List coordinateBoxFailure(const GELInput& input, double gamma) {
   const NumericMatrix& z = input.z;
   const int n = z.nrow(), d = z.ncol();
@@ -1984,7 +2022,7 @@ List coordinateBoxFailure(const GELInput& input, double gamma) {
     exterior = exterior || target < lowest || target > highest;
     face = face || (lowest < highest && (target == lowest || target == highest));
   }
-  if (!exterior && !(face && gamma < 0.0 && gamma != -1.0)) return List();
+  if (!exterior && !(face && gamma <= 0.0)) return List();
   const char* message = exterior ? "The target is strictly outside the coordinate bounds of the positive-weight support."
                                  : boundary_message;
   RObject wts = R_NilValue, derivs = R_NilValue;
@@ -1998,7 +2036,7 @@ List coordinateBoxFailure(const GELInput& input, double gamma) {
 // The fits without ratio bounds or Euclidean closed form. Only ordinary EL reads the logarithm
 // cutoffs and the shift, and the plain logarithm (order NA) ignores the cutoffs.
 List fitUnbounded(const GELInput& input, double gamma, bool quartic, bool scalar, const ELLog& log, double boundary_tolerance) {
-  if (!quartic && !scalar && log.order == NA_INTEGER && log.unshifted()) {
+  if (!quartic && !scalar && log.unbounded()) {
     const List failure = coordinateBoxFailure(input, gamma);
     if (failure.size()) return failure;
   }
@@ -2016,6 +2054,23 @@ List fitUnbounded(const GELInput& input, double gamma, bool quartic, bool scalar
 }
 
 } // namespace
+
+// A constant moment, such as an intercept, restricts nothing if its target is that constant. If the target is the
+// computed mean of n observations, rounding errors can add up to n eps, so a target this close becomes the constant.
+// [[Rcpp::export]]
+NumericVector alignTargetCPP(const NumericMatrix& z, const NumericVector& mu) {
+  if (z.nrow() == 0 || mu.size() != z.ncol()) stop("Inconsistent data or target dimensions.");
+  const double tolerance = std::max(8, z.nrow()) * std::numeric_limits<double>::epsilon();
+  NumericVector aligned = clone(mu);
+  for (int j = 0; j < z.ncol(); ++j) {
+    const double constant = z(0, j);
+    if (!(std::abs(constant - mu[j]) <= tolerance * std::abs(constant))) continue;
+    const NumericMatrix::ConstColumn moment = z.column(j);
+    if (std::all_of(moment.begin(), moment.end(), [constant](double value) { return value == constant; }))
+      aligned[j] = constant;
+  }
+  return aligned;
+}
 
 // Every member enters here after the R interface has selected the eligible observations. A fit returns its exit code
 // with an explanation in `message`. An unfinished or unverified Newton-based fit (codes 1 to 4) returns its last
@@ -2038,6 +2093,7 @@ List CRCPP(NumericMatrix z, NumericVector ct, NumericVector mu, NumericVector la
   if (n == 0 || d == 0) stop("z must not be empty.");
   if (ct.size() != n || mu.size() != d || lambda_init.size() != d || (scalar && d != 1))
     stop("Inconsistent data, counts, target, or initial multiplier dimensions.");
+  mu = alignTargetCPP(z, mu);
   if (!std::isfinite(gamma)) stop("gamma must be finite.");
   if (shift.size() != 1 && shift.size() != n) stop("shift must have length one or the number of retained observations.");
   if (!std::all_of(shift.begin(), shift.end(), [](double x) { return std::isfinite(x); })) stop("shift must be finite.");

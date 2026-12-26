@@ -35,24 +35,27 @@ test_that("the pseudo-logarithm is finite outside the hull and harmless inside i
 test_that("targets on, outside, and close to the hull are told apart for every power", {
   diamond <- rbind(c(1, 0), c(0, 1), c(-1, 0), c(0, -1))
   methods <- list(EL1, ET, HD, function(...) CR(..., gamma = -0.75), function(...) CR(..., gamma = 0.6))
-  targets <- rbind(vertex = c(1, 0), face = c(0.5, 0.5), outside = c(0.5 + 2^-49, 0.5), far = c(0.9, 0.9))
+  targets <- rbind(vertex = c(1, 0), face = c(0.5, 0.5), inside = c(0.5 - 2^-40, 0.5), outside = c(0.5 + 2^-49, 0.5),
+                   far = c(0.9, 0.9))
   codes <- apply(targets, 1, function(mu) sapply(methods, function(method) method(diamond, mu)$exitcode))
   # Only positive powers can put all the mass on a vertex or a face.
-  expect_equal(codes, cbind(vertex = c(5, 5, 5, 5, 0), face = c(5, 5, 5, 5, 0), outside = 5, far = 5))
+  expect_equal(codes, cbind(vertex = c(5, 5, 5, 5, 0), face = c(5, 5, 5, 5, 0), inside = 0, outside = 5, far = 5))
   # Observations without counts do not enlarge the hull, and the verdict does not wait for the optimiser.
-  # The first target lies on an oblique face whose normal is not the direction of the mean.
-  oblique <- cbind(c(-10, -1, 1, -1, -10, 5), c(-2, -1, 1, 5, 1, -5))
+  # The first target lies on an oblique face, closer to one end, and the normal is not the direction of the mean.
+  # The last one is outside the hull but inside its bounding box.
+  oblique <- cbind(c(-10, -1, 3, -1, -10, 5), c(-2, -3, 9, 5, 1, -5))
   expect_equal(c(EL1(oblique, ct = c(1, 1, 1, 1, 1, 0), newton.control = list(itermax = 1))$exitcode,
-                 HD(rbind(0, diag(3)), c(3, 3, 2) / 8)$exitcode), c(5, 5))
+                 HD(rbind(0, diag(3)), c(3, 3, 2) / 8)$exitcode,
+                 EL1(diamond, c(0.9, 0.9), shift = 0.3, return.weights = TRUE)$exitcode), c(5, 5, 5))
 
-  # Symmetry and the moments determine the probabilities near a face for every power, and in any units.
-  gap <- 2^-10
+  # Symmetry and the moments determine the probabilities near a face for every power, in any units, and with a shift.
+  gap <- 2^-20
   p <- c(1 - gap, 1 - gap, gap, gap) / 2
   expect_equal(sapply(methods, function(method) method(diamond, c(0.5, 0.5) - gap, return.weights = TRUE)$wts),
                matrix(p, 4, 5))
   units <- c(2^-30, 2^30)
-  expect_equal(EL1(sweep(diamond, 2, units, "*"), (0.5 - gap) * units, return.weights = TRUE)[c("wts", "logelr")],
-               list(wts = p, logelr = sum(log(4 * p))))
+  score <- function(shift) EL1(sweep(diamond, 2, units, "*"), (0.5 - gap) * units, shift = shift)$logelr
+  expect_equal(c(score(0), score(0.3)), sum(log(4 * p)) - 4 * log(c(1, 1.3)))
   almost.collinear <- rbind(c(1, 1), c(0, 2^-24))
   expect_equal(EL1(diamond %*% almost.collinear, c(1, 2) %*% almost.collinear / 8)$logelr,
                EL1(diamond, c(1, 2) / 8)$logelr)
@@ -65,7 +68,14 @@ test_that("collinear moments and negligible counts are resolved as far as the da
   fit <- EL1(line, c(0.5, 2), shift = 0.1, deriv = TRUE, return.weights = TRUE)
   scalar <- EL1(x, 0.5, shift = 0.1, deriv = TRUE, return.weights = TRUE)
   expect_equal(list(fit$wts, fit$logelr, fit$deriv * sqrt(17)^(1:2)), list(scalar$wts, scalar$logelr, scalar$deriv))
-  expect_equal(EL1(line, c(0.5, 2 + 2^-49))$exitcode, 5)
+  # Redundant moments leave the fit unchanged, although rounding moves the points off their line, and the target
+  # off the line and the constant. In large samples, a computed target has larger errors. The last one is truly off.
+  redundant <- cbind((1000 + x %o% 1:6) / 7, 0.3)
+  target <- c((1000 + 1.5 * 1:6) / 7, 0.1 + 0.2)
+  large <- EL1(redundant[rep(1:5, 1000), ], target * (1 + 100 * .Machine$double.eps))
+  off <- target + c(0, 0, 0, 0, 0, 1e-9, 0)
+  expect_equal(c(EL1(redundant, target)$logelr, large$logelr / 1000, ET(redundant, off)$exitcode),
+               c(rep(EL1(x, 1.5)$logelr, 2), 5))
   # A probability lost in rounding matters only if the others do not span the moment space. The last fit overflows.
   diamond <- rbind(c(1, 0), c(0, 1), c(-1, 0), c(0, -1))
   code <- function(...) EL1(..., weight.control = list(tolerance = 0))$exitcode

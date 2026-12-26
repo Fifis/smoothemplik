@@ -22,7 +22,7 @@ Depends: R (>= 3.0.0)
 Imports: 
     parallel,
     Rcpp,
-    RcppParallel,
+    RcppParallel (>= 6.1.0),
     Rdpack,
     Matrix,
     data.table
@@ -34,7 +34,7 @@ Suggests:
 RdMacros: Rdpack
 NeedsCompilation: yes
 LinkingTo: 
-    Rcpp, RcppArmadillo, RcppParallel
+    Rcpp, RcppArmadillo, RcppParallel (>= 6.1.0)
 SystemRequirements: GNU make
 VignetteBuilder: knitr
 Config/testthat/edition: 3

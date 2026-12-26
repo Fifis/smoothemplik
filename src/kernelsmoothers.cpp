@@ -567,6 +567,20 @@ struct SmoothWorker : public Worker {
 };
 
 
+// Process all output points in parallel, in approximately 'chunks' blocks if there is more than one.
+// RcppParallel relies on TBB, which does not support use after fork(): on macOS, the processes started
+// by parallel::mclapply() crashed. They already share the work, so each of them computes serially.
+void runWorker(Worker& worker, arma::uword ng, int chunks) {
+#ifndef _WIN32  // Windows has no fork()
+  if (isProcessForkedChild()) {
+    worker(0, ng);
+    return;
+  }
+#endif
+  const std::size_t grainsize = chunks > 1 ? (ng + chunks - 1) / chunks : 1;
+  parallelFor(0, ng, worker, grainsize);
+}
+
 // [[Rcpp::export]]
 NumericVector kernelDensityCPP(const arma::mat& x, const arma::mat& xout,
                                const arma::vec& weights, const arma::mat& bw,
@@ -581,13 +595,7 @@ NumericVector kernelDensityCPP(const arma::mat& x, const arma::mat& xout,
   arma::vec out(ng);
   DensityWorker worker(x, xout, weights, bw, kernel, order, convolution, denom, out);
 
-  // keep your old "chunks" meaning: number of blocks ~ chunks
-  if (chunks > 1) {
-    std::size_t grainsize = static_cast<std::size_t>((ng + chunks - 1) / chunks);
-    parallelFor(0, ng, worker, grainsize);
-  } else {
-    parallelFor(0, ng, worker);
-  }
+  runWorker(worker, ng, chunks);
 
   return NumericVector(out.begin(), out.end());
 }
@@ -605,12 +613,7 @@ NumericVector kernelSmoothCPP(const arma::mat& x, const arma::vec& y, const arma
 
   SmoothWorker worker(x, xout, weights, wy, bw, kernel, order, convolution, LOO, out);
 
-  if (chunks > 1) {
-    std::size_t grainsize = static_cast<std::size_t>((ng + chunks - 1) / chunks);
-    parallelFor(0, ng, worker, grainsize);
-  } else {
-    parallelFor(0, ng, worker);
-  }
+  runWorker(worker, ng, chunks);
 
   return NumericVector(out.begin(), out.end());
 }

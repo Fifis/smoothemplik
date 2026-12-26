@@ -54,9 +54,10 @@ the unrestricted fit accepts only \code{verbose}. An explicit \code{verbose} ent
 A list with the elements \code{logelr}, \code{lam}, \code{wts}, \code{iter}, \code{exitcode}, and \code{message}, as in \code{\link[=EL1]{EL1()}},
 together with \code{f.root}, the largest absolute moment residual, and \code{bracket}, which is always infinite. The
 \code{"total.count"} attribute gives the processed count on the variance support.
-Exit code 1 indicates that too few observations have positive variance weights, and code 2 that the
-moments are nearly collinear. Code 3 indicates that the fitted signed weights failed the
-normalisation or scaled moment check, or that the score was non-finite.
+Exit codes 1 and 2 indicate that no weights attain \code{mu}: at most \code{ncol(z)} observations have positive
+variance weights (code 1), or the moments are constant or linearly dependent, and \code{mu} does not satisfy
+the same restriction (code 2). Code 3 indicates that the fitted signed weights failed the normalisation
+or scaled moment check, or that the score was non-finite.
 }
 \description{
 Multi-variate Euclidean likelihood with analytical solution
@@ -83,9 +84,12 @@ non-negative and requires non-negative counts. The quadratic discrepancy
 retains the supplied variance weights \code{vt}. Code 6 denotes certified
 infeasibility for the bounded fit.
 
-The analytical solution requires the variance-weighted covariance matrix
-to be non-singular. Observations with zero count weights but positive
-variance weights may receive non-zero implied weights.
+If the moments are linearly dependent, the variance-weighted covariance matrix is singular. Every
+generalised inverse of it yields the same criterion \insertCite{newey2004higher}{smoothemplik} and
+probabilities, although the multipliers are not unique. Thus, a redundant moment does not affect the fit
+if \code{mu} satisfies the same dependence up to rounding errors. Otherwise, no weights attain \code{mu}, and
+\code{logelr} is \code{-Inf}. Observations with zero count weights but positive variance weights may receive
+non-zero implied weights.
 
 The returned log-ELR is the negative weighted Euclidean discrepancy. With
 \eqn{N := \sum_i c_i}{N := sum(c[i])}, the count-weighted mean \eqn{\bar z_c}{zc},

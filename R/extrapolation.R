@@ -552,18 +552,27 @@ exgelSample <- function(z, gamma, type, args, prepared) {
     fit
   }
 
+  # The second pass removes the rounding errors of the first one, which grow with the sample.
   centre <- drop(crossprod(ct / total, z))
-  constant <- apply(z, 2L, function(column) all(column == column[1L]))
-  centre[constant] <- z[1L, constant]
+  centre <- centre + drop(crossprod(ct / total, sweep(z, 2L, centre, "-")))
   centered <- sweep(z, 2L, centre, "-")
-  scale <- apply(abs(centered), 2L, max)
+  # Directions of linearly dependent moments contain only rounding errors, which are proportional to the size of the
+  # original values. In these units, an error is at most 8 eps per entry, and the decomposition of n rows adds up to
+  # n eps times the largest singular value, as in removeRounding() in momentChecks.cpp.
+  scale <- apply(abs(z), 2L, max) + abs(centre)
   scale[scale == 0] <- 1
   scaled <- sweep(centered, 2L, scale, "/")
   decomposition <- svd(scaled, nu = 0L)
-  rank <- sum(decomposition$d > max(dim(scaled)) * .Machine$double.eps * max(decomposition$d))
+  noise <- .Machine$double.eps * (8 * sqrt(length(z)) + nrow(z) * decomposition$d[1L])
+  rank <- max(any(centered != 0), sum(decomposition$d > noise))
+  # A target may lie off the span of the data by sqrt(eps) relative to their spread, or by the rounding error of a
+  # computed mean, which can reach n eps.
+  spread <- apply(abs(centered), 2L, max)
+  spread[spread == 0] <- 1
+  tolerance <- pmax(sqrt(.Machine$double.eps) * spread / scale, n * .Machine$double.eps)
 
-  list(z = z, ct = ct, centre = centre, evaluate = evaluate, type = type, gamma = gamma,
-       rank = rank, scaled = scaled, scale = scale, basis = decomposition$v, singular = decomposition$d,
+  list(z = z, ct = ct, centre = centre, evaluate = evaluate, type = type, gamma = gamma, rank = rank, scaled = scaled,
+       scale = scale, tolerance = tolerance, basis = decomposition$v, singular = decomposition$d,
        args = c(list(ct = ct), args, private), quartic = quartic, transformed = !is.null(transform), ordinary.el = ordinary.el)
 }
 
@@ -594,8 +603,9 @@ exgelReduce <- function(setup, targets) {
   basis <- setup$basis[, seq_len(setup$rank), drop = FALSE]
   scaled <- sweep(sweep(targets, 2L, setup$centre, "-"), 2L, setup$scale, "/")
   reduced <- scaled %*% basis
-  residual <- scaled - reduced %*% t(basis)
-  if (any(sqrt(rowSums(residual^2)) > sqrt(.Machine$double.eps) * pmax(1, sqrt(rowSums(scaled^2)))))
+  residual <- sweep(scaled - reduced %*% t(basis), 2L, setup$tolerance, "/")
+  remoteness <- .Machine$double.eps * rowSums(sweep(scaled, 2L, setup$tolerance, "/")^2)
+  if (any(rowSums(residual^2) > pmax(1, remoteness)))
     stop(gelFailure("Extrapolation targets must lie in the affine span of the positive-weight observations."))
   size <- setup$singular[seq_len(setup$rank)] / sqrt(nrow(setup$scaled))
   args <- setup$args

@@ -11,6 +11,9 @@ using Rcpp::NumericVector;
 
 namespace {
 
+// The observations and the target are doubles that may have been rounded several times.
+const double data_error = 8.0 * std::numeric_limits<double>::epsilon();
+
 // TwoSum recovers the rounding error of a representable addition. Together with
 // the fused product residual it lets us check signs on the original observations.
 long double additionError(long double a, long double b, long double sum) {
@@ -23,8 +26,11 @@ bool separates(const NumericMatrix& z, const NumericVector& mu, const std::vecto
   const long double eps = std::numeric_limits<long double>::epsilon();
   const long double safe_product = std::numeric_limits<long double>::min() / eps;
   bool positive = false, negative = false;
+  // Limits of a distance from the plane that all observations could share
+  long double at_least = 0.0L, at_most = std::numeric_limits<long double>::infinity();
+  long double total = 0.0L;
   for (int i = 0; i < z.nrow(); ++i) {
-    long double projection = 0.0L, error = 0.0L;
+    long double projection = 0.0L, error = 0.0L, magnitude = 0.0L;
     for (int j = 0; j < d; ++j) {
       if (normal[j] == 0.0L) continue;
       const long double x = z(i, j), target = mu[j], difference = x - target;
@@ -38,6 +44,7 @@ bool separates(const NumericMatrix& z, const NumericVector& mu, const std::vecto
       error += std::abs(centre_product) +
         std::abs(std::fma(normal[j], difference, -term)) + std::abs(additionError(projection, term, next));
       projection = next;
+      magnitude += std::abs(normal[j]) * (std::abs(x) + std::abs(target));
     }
     // Round the accumulated error outwards. A computed zero only counts when
     // every term and addition in this projection was exact.
@@ -47,9 +54,14 @@ bool separates(const NumericMatrix& z, const NumericVector& mu, const std::vecto
     else if (projection < -error) negative = true;
     else if (!require_positive || projection != 0.0L || error != 0.0L) return false;
     if (positive && negative) return false;
+    at_least = std::max(at_least, std::abs(projection) - data_error * magnitude);
+    at_most = std::min(at_most, std::abs(projection) + data_error * magnitude);
+    total += magnitude;
   }
-  // An all-zero projection is an affine restriction and leaves relative interiors intact.
-  return positive || negative;
+  // With linearly dependent moments, all observations are equally far from the plane up to their own errors. If the
+  // error of the target explains this distance, the plane is an affine restriction and leaves relative interiors
+  // intact. The target can be a computed mean, whose error can reach eps times the sum of the magnitudes.
+  return at_least > std::min(at_most, std::numeric_limits<double>::epsilon() * total);
 }
 
 } // namespace
@@ -82,9 +94,45 @@ bool illConditioned(const arma::mat& Z) {
   return Z.n_cols > 1 && arma::rcond(Z.t() * Z) < std::sqrt(std::numeric_limits<double>::epsilon());
 }
 
+// Linearly dependent moments leave directions that hold only rounding errors, which no probabilities can
+// balance. If each column is divided by its own rounding error, no error exceeds one, so by Weyl's
+// inequality, they move each singular value by at most the square root of the number of entries. The
+// decomposition of n rows adds an error of up to n eps times the largest singular value. The other
+// directions span the plane of the observations. The target may miss it by an error of its own, which is
+// common to all observations and can reach eps times the sum of the magnitudes if the target is a computed mean.
+arma::uword removeRounding(arma::mat& Z, const NumericMatrix& z, const NumericVector& mu, const arma::vec& units) {
+  if (!illConditioned(Z)) return Z.n_cols;
+  const arma::mat data(z.begin(), Z.n_rows, Z.n_cols);
+  const arma::mat magnitude = arma::abs(data).eval().each_row() + arma::abs(arma::rowvec(mu.begin(), Z.n_cols));
+  arma::rowvec rounding = data_error * arma::max(magnitude, 0) / units.t();
+  rounding.replace(0.0, 1.0);  // A column of zeros has no error
+  const arma::mat measured = Z.each_row() / rounding;
+  const arma::rowvec centre = arma::mean(measured, 0);
+  arma::mat left, right;
+  arma::vec singular;
+  if (!arma::svd_econ(left, singular, right, measured.each_row() - centre, "right")) return Z.n_cols;
+  const double eps = std::numeric_limits<double>::epsilon();
+  const double noise = std::sqrt(static_cast<double>(Z.n_elem)) + Z.n_rows * eps * singular[0];
+  arma::mat kept = right.head_cols(arma::accu(singular > noise));
+
+  // A target beside the plane by more than rounding leaves a direction that shows the moments to be infeasible.
+  const arma::rowvec beside = centre - (centre * kept) * kept.t();
+  const double distance = arma::norm(beside, 2);
+  const arma::rowvec target_error = eps * arma::sum(magnitude, 0) / units.t() / rounding;
+  if (distance > std::sqrt(static_cast<double>(Z.n_cols)) + arma::norm(target_error, 2))
+    kept.insert_cols(kept.n_cols, beside.t() / distance);
+
+  if (kept.n_cols < singular.n_elem) {
+    // Rebuild the moments from the other directions. In this order, each column keeps its relative precision.
+    const arma::mat coordinates = measured * kept;
+    Z = coordinates * kept.t();
+    Z.each_row() %= rounding;
+  }
+  return kept.n_cols;
+}
+
 double massError(const arma::vec& p, Sign sign) {
-  if (!p.is_finite() || (sign == Sign::positive && arma::any(p <= 0.0)) ||
-      (sign == Sign::nonnegative && arma::any(p < 0.0)))
+  if (!p.is_finite() || (sign == Sign::positive && arma::any(p <= 0.0)))
     return std::numeric_limits<double>::infinity();
 
   // Keep the low-order part when signed weights of opposite signs cancel.
@@ -119,9 +167,13 @@ bool separatesDirection(const NumericMatrix& z, const NumericVector& mu, const a
   return separates(z, mu, normal, require_positive);
 }
 
-bool hullInfeasible(const NumericMatrix& z, const NumericVector& mu, const arma::mat& Z,
-                    const arma::vec& units, const arma::vec& hint, bool require_positive) {
-  const arma::uword d = Z.n_cols;
+bool hullInfeasible(const NumericMatrix& z, const NumericVector& mu, const arma::vec& units,
+                    const arma::vec& hint, bool require_positive) {
+  const arma::uword d = z.ncol();
+  // Start from the data, because the solver may have removed a direction from its moments.
+  arma::mat Z(z.begin(), z.nrow(), d);
+  Z.each_row() -= arma::rowvec(mu.begin(), d);
+  Z.each_row() /= units.t();
 
   if (d == 2) {
     // A separating half-plane leaves a gap of at least pi between consecutive
@@ -140,23 +192,25 @@ bool hullInfeasible(const NumericMatrix& z, const NumericVector& mu, const arma:
       start = i;
     }
     const int first = angles[start].second, last = angles[(start + 1) % angles.size()].second;
+    // Outside the hull, the gap is wider than pi. Bisecting the inward-facing normals of its
+    // end rays in scaled coordinates leaves a margin to every observation.
+    const long double a = (static_cast<long double>(z(first, 0)) - mu[0]) / units[0];
+    const long double b = (static_cast<long double>(z(first, 1)) - mu[1]) / units[1];
+    const long double c = (static_cast<long double>(z(last, 0)) - mu[0]) / units[0];
+    const long double e = (static_cast<long double>(z(last, 1)) - mu[1]) / units[1];
+    const long double first_length = std::hypot(a, b), last_length = std::hypot(c, e);
+    if (first_length > 0.0L && last_length > 0.0L &&
+        separates(z, mu, {(e / last_length - b / first_length) / units[0],
+                          (a / first_length - c / last_length) / units[1]}, require_positive))
+      return true;
+    // On a face, the gap is exactly pi, and only the plane through an end ray separates. It touches
+    // observations, which is verified only if their products are exact. This happens less often on
+    // ARM Macs, where long double is a double, than on x86, where it has 64 significant bits.
     if (require_positive) {
       for (int i : {first, last}) {
         if (separates(z, mu, {static_cast<long double>(z(i, 1)) - mu[1], static_cast<long double>(mu[0]) - z(i, 0)}, true))
           return true;
       }
-    } else {
-      // The end rays touch observations. Bisect their inward-facing normals
-      // in scaled coordinates to test strict separation inside the empty gap.
-      const long double a = (static_cast<long double>(z(first, 0)) - mu[0]) / units[0];
-      const long double b = (static_cast<long double>(z(first, 1)) - mu[1]) / units[1];
-      const long double c = (static_cast<long double>(z(last, 0)) - mu[0]) / units[0];
-      const long double e = (static_cast<long double>(z(last, 1)) - mu[1]) / units[1];
-      const long double first_length = std::hypot(a, b), last_length = std::hypot(c, e);
-      if (first_length > 0.0L && last_length > 0.0L &&
-          separates(z, mu, {(e / last_length - b / first_length) / units[0],
-                            (a / first_length - c / last_length) / units[1]}, false))
-        return true;
     }
   }
 
@@ -167,6 +221,12 @@ bool hullInfeasible(const NumericMatrix& z, const NumericVector& mu, const arma:
   if (separatesDirection(z, mu, Z, units, mean, require_positive) ||
       separatesDirection(z, mu, Z, units, hint, require_positive)) return true;
   if (d <= 2) return false;
+
+  // Observations in a plane that misses the target all have the same projection on its normal, which least
+  // squares finds directly. The search below converges too slowly to a plane that is close to the target.
+  arma::mat inverse;
+  if (arma::pinv(inverse, Z) &&
+      separatesDirection(z, mu, Z, units, arma::sum(inverse, 1), require_positive)) return true;
 
   // An approximate normal can miss an exact face. Use it to order candidate
   // vertices, then reconstruct the face normal in the power-of-two units, which

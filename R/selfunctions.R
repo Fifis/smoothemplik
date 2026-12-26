@@ -38,7 +38,7 @@
 #'   which states their rows, exit codes, and explanations. If `TRUE`, the error becomes a warning with the same text,
 #'   and the last iterates of those fits enter the sum. A warning then also covers the last iterates with exit codes 1 to 3,
 #'   which otherwise count as `bad.value`. An unfinished fit overstates its local criterion. A fit that leaves no iterate,
-#'   such as [EuL()] with collinear moments, counts as `bad.value` without a warning in either case.
+#'   such as [EuL()] if no weights attain the target, counts as `bad.value` without a warning in either case.
 #'   If `rho` also takes an argument named `force`, supply it through the moment function itself.
 #' @param kernel.args A list of arguments passed to `kernelWeights()` if
 #'   `sel.weights` is a function.

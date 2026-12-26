@@ -11,6 +11,18 @@ Rcpp::Rostream<true>&  Rcpp::Rcout = Rcpp::Rcpp_cout_get();
 Rcpp::Rostream<false>& Rcpp::Rcerr = Rcpp::Rcpp_cerr_get();
 #endif
 
+// alignTargetCPP
+NumericVector alignTargetCPP(const NumericMatrix& z, const NumericVector& mu);
+RcppExport SEXP _smoothemplik_alignTargetCPP(SEXP zSEXP, SEXP muSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< const NumericMatrix& >::type z(zSEXP);
+    Rcpp::traits::input_parameter< const NumericVector& >::type mu(muSEXP);
+    rcpp_result_gen = Rcpp::wrap(alignTargetCPP(z, mu));
+    return rcpp_result_gen;
+END_RCPP
+}
 // CRCPP
 List CRCPP(NumericMatrix z, NumericVector ct, NumericVector mu, NumericVector lambda_init, bool return_weights, double gamma, List newton_control, bool deriv, bool quartic, bool scalar, Nullable<NumericVector> vt, Nullable<NumericVector> ratio_lower, Nullable<NumericVector> ratio_upper, NumericVector shift, int order, Nullable<NumericVector> log_lower, Nullable<NumericVector> log_upper, double total_count, double boundary_tolerance);
 RcppExport SEXP _smoothemplik_CRCPP(SEXP zSEXP, SEXP ctSEXP, SEXP muSEXP, SEXP lambda_initSEXP, SEXP return_weightsSEXP, SEXP gammaSEXP, SEXP newton_controlSEXP, SEXP derivSEXP, SEXP quarticSEXP, SEXP scalarSEXP, SEXP vtSEXP, SEXP ratio_lowerSEXP, SEXP ratio_upperSEXP, SEXP shiftSEXP, SEXP orderSEXP, SEXP log_lowerSEXP, SEXP log_upperSEXP, SEXP total_countSEXP, SEXP boundary_toleranceSEXP) {
@@ -298,6 +310,7 @@ END_RCPP
 }
 
 static const R_CallMethodDef CallEntries[] = {
+    {"_smoothemplik_alignTargetCPP", (DL_FUNC) &_smoothemplik_alignTargetCPP, 2},
     {"_smoothemplik_CRCPP", (DL_FUNC) &_smoothemplik_CRCPP, 19},
     {"_smoothemplik_countSummaryCPP", (DL_FUNC) &_smoothemplik_countSummaryCPP, 4},
     {"_smoothemplik_localGELCPP", (DL_FUNC) &_smoothemplik_localGELCPP, 14},

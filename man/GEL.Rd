@@ -66,12 +66,12 @@ similarity mapping, \code{gamma} also accepts \code{"EL"}, \code{"ET"}, and \cod
 \item{exgel.control}{Splice controls passed to \code{\link[=ExGEL1]{ExGEL1()}}
 or \code{\link[=ExGEL2]{ExGEL2()}} when extrapolation is selected.}
 
-\item{scale}{Logical. For Taylor or Wald extrapolation and the similarity mapping, which work
-in scaled coordinates, divide each centred moment by the power of two in \eqn{(q/2, q]}, where
-\eqn{q} is the 90th percentile of its non-zero absolute values among the retained original
-observations, or by one for an identically zero column. The solvers always scale their working
-columns by the same rule, so the setting does not affect the other modes. Use \code{FALSE} to bypass
-the scaling of the continuations.}
+\item{scale}{Logical. For the similarity mapping and the Taylor or Wald extrapolation of a scalar
+moment, which work in scaled coordinates, divide each centred moment by the power of two in
+\eqn{(q/2, q]}, where \eqn{q} is the 90th percentile of its non-zero absolute values among the
+retained original observations, or by one for an identically zero column. The solvers always scale
+their working columns by the same rule, and the extrapolation whitens vector moments, so the
+setting does not affect the other modes. Use \code{FALSE} to bypass the scaling of the continuations.}
 
 \item{newton.control}{Newton settings described in \code{\link[=EL1]{EL1()}}.
 The unbounded Brent and Euclidean solvers accept only \code{verbose} in this list.}
@@ -91,8 +91,8 @@ states the exit code and its meaning. If \code{TRUE}, the error becomes a warnin
 the function returns the last iterate of the search. It then also returns, with a warning, the
 unfinished and unverified fits whose criterion is otherwise replaced by \code{-Inf} (exit codes 1 to 3).
 However, \code{force} changes nothing if a fit fails without an error and leaves no finite criterion to
-return. For example, \code{\link[=EuL]{EuL()}} without ratio bounds solves a linear system directly, so collinear moments
-leave no iterate: \code{logelr} is \code{-Inf} (its exit code 2), and there is no warning.
+return. For example, \code{\link[=EuL]{EuL()}} without ratio bounds solves a linear system directly, so it has no iterate
+if no weights attain \code{mu}: \code{logelr} is \code{-Inf} (its exit codes 1 and 2), and there is no warning.
 Invalid input remains an error.}
 }
 \value{
@@ -142,6 +142,11 @@ The Bartlett calibration in \code{"adjusted2"} is derived for ordinary
 empirical likelihood. For other estimators the pseudo-points provide a
 convex-hull adjustment. The balanced adjustment uses \eqn{s=1.6}. For
 integer frequency counts, each pseudo-point has count one.
+
+A redundant moment, such as an intercept or a sum of other moments, does not affect the fit if its
+target is the same constant or sum. The target may differ from it by the rounding error of a computed
+mean of \code{n} observations, which is at most \code{n * .Machine$double.eps} in relative terms. Only the
+treatments \code{"adjusted2"}, \code{"balanced"}, and \code{"extended"} require linearly independent moments.
 
 Moment scaling uses unweighted quantiles on the retained observations. Pseudo-points are
 constructed in the original coordinates and use the same scales as the data.

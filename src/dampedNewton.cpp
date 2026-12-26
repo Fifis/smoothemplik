@@ -30,11 +30,13 @@ List NewtonControl::minimise(const arma::vec& start, const NewtonObjective& obje
   while (!converged && iter < itermax) {
     ++iter;
     const arma::vec g = current.gradient;
+    const double gradient_noise = 64.0 * eps * current.gradient_scale;  // Rounding errors accumulate in long sums
 
     // Newton step (pseudo-inverse if singular); steepest descent if it is not a descent direction
     arma::vec step;
     try {
-      step = svdlmSolve(current.hessian, -g, 1e-9, 1e-100);
+      // If the moments are redundant, the gradient along a flat direction is only a rounding error
+      step = svdlmSolve(current.hessian, -g, 1e-9, 1e-100, keep_flat ? gradient_noise : R_PosInf);
     } catch (const std::exception& error) {
       // The search ends here, but its last iterate remains, and the caller decides whether to use it.
       failure = std::string("Could not compute the Newton step") +
@@ -94,7 +96,7 @@ List NewtonControl::minimise(const arma::vec& start, const NewtonObjective& obje
       // The length of the full step relative to x, measured as rel_step is after an accepted step.
       const double rel_full_step = arma::norm(step, 2) / std::max(1.0, arma::norm(x, 2));
       converged = std::isfinite(current.value) && std::isfinite(gradnorm) &&
-        (gradnorm <= std::max(grad_tol, eps * current.gradient_scale) ||
+        (gradnorm <= std::max(grad_tol, gradient_noise) ||
          (newton && (-gTp <= std::max(thresh, value_noise) || rel_full_step <= std::max(step_tol, eps))));
       stalled = !converged;
       if (stalled && verbose) Rcout << "Line search stalled before convergence.\n";
@@ -122,8 +124,7 @@ List NewtonControl::minimise(const arma::vec& start, const NewtonObjective& obje
 
     // Multiple stop criteria. A gradient no larger than eps times the size of its terms
     // is indistinguishable from zero in double precision.
-    const double gradient_noise = eps * current.gradient_scale;
-    converged = (ndec * ndec <= thresh) || (gradnorm <= std::max(grad_tol, gradient_noise)) ||
+    converged = (ndec * ndec <= thresh) || (gradnorm <= std::max(grad_tol, eps * current.gradient_scale)) ||
       (rel_step <= step_tol) || (rel_f <= f_tol) || (stall >= stallmax);
 
     // A certified infeasibility ends the search: no further step can satisfy the constraints.

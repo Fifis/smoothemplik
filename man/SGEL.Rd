@@ -114,7 +114,7 @@ If \code{rho} also takes an argument named \code{scale}, supply it through the m
 which states their rows, exit codes, and explanations. If \code{TRUE}, the error becomes a warning with the same text,
 and the last iterates of those fits enter the sum. A warning then also covers the last iterates with exit codes 1 to 3,
 which otherwise count as \code{bad.value}. An unfinished fit overstates its local criterion. A fit that leaves no iterate,
-such as \code{\link[=EuL]{EuL()}} with collinear moments, counts as \code{bad.value} without a warning in either case.
+such as \code{\link[=EuL]{EuL()}} if no weights attain the target, counts as \code{bad.value} without a warning in either case.
 If \code{rho} also takes an argument named \code{force}, supply it through the moment function itself.}
 }
 \value{

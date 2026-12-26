@@ -94,11 +94,13 @@ test_that("vector targets are continued along the ray from the weighted mean", {
   expect_equal(attr(suppressWarnings(score(ExGEL2, .score.transform = steep)), "taylor.fallback"),
                c(FALSE, FALSE, TRUE, TRUE, TRUE))
 
-  # Collinear moments are continued in their span as in one dimension.
-  x <- c(-2, -1, 0.5, 1, 3, 4)
+  # Collinear moments are continued in their span as in one dimension. Large values and long sums of equal
+  # observations add rounding errors.
+  x <- rep(c(-2, -1, 0.5, 1, 3, 4), each = 100)
+  z <- cbind(x, -x / 3, 1e4 - x / 3)
+  target <- c(6, -2, 1e4 - 2)
   control <- list(fmax = qchisq(0.999, 1))
-  expect_equal(c(ExGEL1(cbind(x, 2 * x), c(6, 12), lambda.init = c(0, 0)),
-                 ExGEL2(cbind(x, 2 * x), c(6, 12), exgel.control = list(p = NA, df = NA))),
+  expect_equal(c(ExGEL1(z, target, lambda.init = rep(0, 3)), ExGEL2(z, target, exgel.control = list(p = NA, df = NA))),
                c(ExGEL1(x, 6, exgel.control = control), ExGEL2(x, 6, exgel.control = control)))
 })
 

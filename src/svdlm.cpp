@@ -1,10 +1,12 @@
 #include "smoothemplik.h"
+#include <algorithm>
+#include <limits>
 using namespace Rcpp;
 
 // [[Rcpp::depends(RcppArmadillo)]]
 
 // svdlm: least-squares coefficients via SVD with Moore--Penrose inverse
-arma::vec svdlmSolve(const arma::mat& x, const arma::vec& y, double rel_tol, double abs_tol) {
+arma::vec svdlmSolve(const arma::mat& x, const arma::vec& y, double rel_tol, double abs_tol, double noise) {
   arma::mat U, V;
   arma::vec s;
   // economy-size SVD (U: m×r,  V: n×r,  s: r)
@@ -14,9 +16,10 @@ arma::vec svdlmSolve(const arma::mat& x, const arma::vec& y, double rel_tol, dou
 
   // (1) Trying the vanilla SVD
   if (ok) {  // SVD was successful
-    double cut_off = std::max(rel_tol * s.max(), abs_tol);
+    const double cut_off = std::max(rel_tol * s.max(), abs_tol);
+    const double round_off = std::max(std::numeric_limits<double>::epsilon() * s.max(), abs_tol);
     arma::vec s_inv = 1.0 / s;
-    s_inv.elem( arma::find(s < cut_off) ).zeros();
+    s_inv.elem( arma::find(s < cut_off && (s < round_off || arma::abs(U.t() * y) <= noise)) ).zeros();
     // Moore–Penrose pseudo-inverse  X+ = V * Sigma^-1 * U'
     // Dimensions:  (n.r) x (r.r) x (r.m)  ->  n.m
     arma::mat X_plus = V * arma::diagmat(s_inv) * U.t();

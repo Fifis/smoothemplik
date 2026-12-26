@@ -20,7 +20,6 @@ These bug fixes and features are scheduled for the upcoming releases.
 - FEATURE: De-duplicate at kernel weights already (via `.prepareKernel()`), return the attribute
 - FEATURE: For `.prepareKernel()` AND mixed kernel: check if the max. column-wise gap between observations is >= than the bandwidth, otherwise write an informative message
 - FEATURE: Make DCV either sparse or memsave, not both; reflect the changes in `bw.CV()`
-- FEATURE: Remove parallelisation over workers via setThreadOptions when there is outer parallelisation in `.kernelMixed()`
 - FEATURE: Move the de-duplication of the xout grid inside `kernelSmooth`
 - FEATURE: Create a default value for `memsave` and when to invoke it (based on `nx*ng`)
 - FEATURE: Add weight support to `kernelDiscreteDensitySmooth()`
@@ -52,6 +51,10 @@ These bug fixes and features are scheduled for the upcoming releases.
 - Added verification of EL probabilities before reporting success to handle convex-hull violations
 - `EL0()` and `EL1()` now return `-Inf` if `mu` is outside the convex hull and `log.control` extends the logarithm only
   downwards: no finite optimum exists, and the former values were arbitrary
+- Fixed `EL1()` for `mu` close to the boundary: (the search stopped early)
+- Constant moments (e.g. intercept) no longer give `logelr = -Inf` if `mu` is a computed mean that differs from them only by rounding
+- Fixed Taylor and Wald extrapolation with redundant moments that are large compared with their spread: `logelr` was wrong
+- `EuL()` now ignores redundant moments, and nearly collinear ones no longer distort `logelr`
 - Added `force = FALSE` to `GEL()` and `SGEL()`: if `TRUE`, a failed fit gives a warning and its last iterate instead of an error
 - All estimators now explain their exit code in `message`, and errors during a fit state both the code and the explanation
 - Fused all EL-like estimators into a single GEL C++ umbrella
@@ -63,6 +66,8 @@ These bug fixes and features are scheduled for the upcoming releases.
 - Sped up the Newton solvers with a Horner kernel for the extended logarithm and one function evaluation per accepted step;
   EL fits run about twice as fast, and HD, ET, and QEL fits up to 30% faster
 - Fixed `kernelSmooth()` with `return.grid = TRUE`: the grid is returned as given
+- Fixed a crash of `kernelMixedDensity()`, `kernelMixedSmooth()`, and `LSCV()` with `cores > 1` on Macs: forked processes
+  now smooth serially (requires `RcppParallel` 6.1.0 or newer)
 - Fixed the Nelder--Mead fallback of `bw.CV()`; if the density criterion has no minimum because many values are
   repeated, the starting bandwidth is still returned, and the warning states the reason
 - `bw.CV()` now passes its `control` list on to `optim()` (it was previously ignored)

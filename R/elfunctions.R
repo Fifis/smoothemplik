@@ -465,9 +465,12 @@ ctracelr <- function(z, ct = NULL, mu0, mu1, N = 5, verbose = FALSE, ..., newton
 #' retains the supplied variance weights `vt`. Code 6 denotes certified
 #' infeasibility for the bounded fit.
 #'
-#' The analytical solution requires the variance-weighted covariance matrix
-#' to be non-singular. Observations with zero count weights but positive
-#' variance weights may receive non-zero implied weights.
+#' If the moments are linearly dependent, the variance-weighted covariance matrix is singular. Every
+#' generalised inverse of it yields the same criterion \insertCite{newey2004higher}{smoothemplik} and
+#' probabilities, although the multipliers are not unique. Thus, a redundant moment does not affect the fit
+#' if `mu` satisfies the same dependence up to rounding errors. Otherwise, no weights attain `mu`, and
+#' `logelr` is `-Inf`. Observations with zero count weights but positive variance weights may receive
+#' non-zero implied weights.
 #'
 #' The returned log-ELR is the negative weighted Euclidean discrepancy. With
 #' \eqn{N := \sum_i c_i}{N := sum(c[i])}, the count-weighted mean \eqn{\bar z_c}{zc},
@@ -483,9 +486,10 @@ ctracelr <- function(z, ct = NULL, mu0, mu1, N = 5, verbose = FALSE, ..., newton
 #' @return A list with the elements `logelr`, `lam`, `wts`, `iter`, `exitcode`, and `message`, as in [EL1()],
 #'   together with `f.root`, the largest absolute moment residual, and `bracket`, which is always infinite. The
 #'   `"total.count"` attribute gives the processed count on the variance support.
-#'   Exit code 1 indicates that too few observations have positive variance weights, and code 2 that the
-#'   moments are nearly collinear. Code 3 indicates that the fitted signed weights failed the
-#'   normalisation or scaled moment check, or that the score was non-finite.
+#'   Exit codes 1 and 2 indicate that no weights attain `mu`: at most `ncol(z)` observations have positive
+#'   variance weights (code 1), or the moments are constant or linearly dependent, and `mu` does not satisfy
+#'   the same restriction (code 2). Code 3 indicates that the fitted signed weights failed the normalisation
+#'   or scaled moment check, or that the score was non-finite.
 #' @seealso [EL1()]
 #' @export
 #'
@@ -1426,20 +1430,20 @@ EL <- function(z, ct = NULL, mu = NULL, shift = NULL,
 #'   An explicit `newton.control$verbose` takes precedence over `verbose`.
 #' @param newton.control Newton settings described in [EL1()].
 #'   The unbounded Brent and Euclidean solvers accept only `verbose` in this list.
-#' @param scale Logical. For Taylor or Wald extrapolation and the similarity mapping, which work
-#'   in scaled coordinates, divide each centred moment by the power of two in \eqn{(q/2, q]}, where
-#'   \eqn{q} is the 90th percentile of its non-zero absolute values among the retained original
-#'   observations, or by one for an identically zero column. The solvers always scale their working
-#'   columns by the same rule, so the setting does not affect the other modes. Use `FALSE` to bypass
-#'   the scaling of the continuations.
+#' @param scale Logical. For the similarity mapping and the Taylor or Wald extrapolation of a scalar
+#'   moment, which work in scaled coordinates, divide each centred moment by the power of two in
+#'   \eqn{(q/2, q]}, where \eqn{q} is the 90th percentile of its non-zero absolute values among the
+#'   retained original observations, or by one for an identically zero column. The solvers always scale
+#'   their working columns by the same rule, and the extrapolation whitens vector moments, so the
+#'   setting does not affect the other modes. Use `FALSE` to bypass the scaling of the continuations.
 #' @param force Logical. Even valid data can defeat a fit, for example, if the Hessian overflows or if
 #'   collinear moments rule out the treatment selected in `chull.fail`. By default, this is an error that
 #'   states the exit code and its meaning. If `TRUE`, the error becomes a warning with the same text, and
 #'   the function returns the last iterate of the search. It then also returns, with a warning, the
 #'   unfinished and unverified fits whose criterion is otherwise replaced by `-Inf` (exit codes 1 to 3).
 #'   However, `force` changes nothing if a fit fails without an error and leaves no finite criterion to
-#'   return. For example, [EuL()] without ratio bounds solves a linear system directly, so collinear moments
-#'   leave no iterate: `logelr` is `-Inf` (its exit code 2), and there is no warning.
+#'   return. For example, [EuL()] without ratio bounds solves a linear system directly, so it has no iterate
+#'   if no weights attain `mu`: `logelr` is `-Inf` (its exit codes 1 and 2), and there is no warning.
 #'   Invalid input remains an error.
 #' @param ... Named arguments passed to the selected estimator.
 #'   For `type = "CR"`, supply the power as `gamma`. With extrapolation or
@@ -1457,6 +1461,11 @@ EL <- function(z, ct = NULL, mu = NULL, shift = NULL,
 #' empirical likelihood. For other estimators the pseudo-points provide a
 #' convex-hull adjustment. The balanced adjustment uses \eqn{s=1.6}. For
 #' integer frequency counts, each pseudo-point has count one.
+#'
+#' A redundant moment, such as an intercept or a sum of other moments, does not affect the fit if its
+#' target is the same constant or sum. The target may differ from it by the rounding error of a computed
+#' mean of `n` observations, which is at most `n * .Machine$double.eps` in relative terms. Only the
+#' treatments `"adjusted2"`, `"balanced"`, and `"extended"` require linearly independent moments.
 #'
 #' Moment scaling uses unweighted quantiles on the retained observations. Pseudo-points are
 #' constructed in the original coordinates and use the same scales as the data.
@@ -1595,9 +1604,10 @@ gelFit <- function(z, ct, mu, options, args = list(), shift = NULL, return.weigh
   euclidean <- solver == "EuL"
   extrapolate <- options$extrapolate
   extended <- !is.null(options$eel.control)
-  # The solvers scale their working columns themselves. Only the continuations computed here work in
-  # scaled coordinates, and Euclidean likelihood, which admits neither, is never scaled here.
-  scale <- options$scale && (extrapolate || extended)
+  # The solvers scale their working columns themselves. Only the similarity mapping and the continuation of a scalar
+  # moment work in the coordinates scaled here. The continuation of vector moments whitens them itself, and needs their
+  # original values to know the rounding errors. Euclidean likelihood, which admits neither, is never scaled here.
+  scale <- options$scale && (extended || (extrapolate && NCOL(z) == 1L))
 
   # EuL prepares the data, count weights, and variance weights together so
   # the counts are processed on the variance support.
@@ -1619,6 +1629,9 @@ gelFit <- function(z, ct, mu, options, args = list(), shift = NULL, return.weigh
     ct <- weights$ct
     observed <- z[weights$nonz, , drop = FALSE]
     if (!checked.data && any(!is.finite(observed))) stop("Non-finite observations (NA, NaN, Inf) are not welcome.")
+    # The treatments work with the differences from the target, where the rounding error in the target of a constant
+    # moment would pass for data. Without a treatment, the native fits align the target themselves.
+    if (chull.fail != "none") mu <- alignTargetCPP(observed, mu)
     if (scale) centred <- sweep(observed, 2L, mu, "-")
 
     if (chull.fail %in% c("adjusted", "adjusted2", "balanced")) {
@@ -1730,7 +1743,7 @@ gelFit <- function(z, ct, mu, options, args = list(), shift = NULL, return.weigh
       if (all(is.finite(initial))) scales[!is.finite(initial * scales)] <- 1
       args$lambda.init <- initial * scales
     }
-    if (extrapolate && length(scales) == 1L && is.list(exgel.control) && is.numeric(exgel.control$xlim))
+    if (extrapolate && is.list(exgel.control) && is.numeric(exgel.control$xlim))
       exgel.control$xlim <- (exgel.control$xlim - mu) / scales
     if (extended) original.mu <- mu
     z[active, ] <- sweep(centred, 2L, scales, "/")
