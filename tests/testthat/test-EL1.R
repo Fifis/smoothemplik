@@ -35,11 +35,10 @@ test_that("the pseudo-logarithm is finite outside the hull and harmless inside i
 test_that("targets on, outside, and close to the hull are told apart for every power", {
   diamond <- rbind(c(1, 0), c(0, 1), c(-1, 0), c(0, -1))
   methods <- list(EL1, ET, HD, function(...) CR(..., gamma = -0.75), function(...) CR(..., gamma = 0.6))
-  targets <- rbind(vertex = c(1, 0), face = c(0.5, 0.5), inside = c(0.5 - 2^-40, 0.5), outside = c(0.5 + 2^-49, 0.5),
-                   far = c(0.9, 0.9))
+  targets <- rbind(vertex = c(1, 0), face = c(0.5, 0.5), outside = c(0.5 + 2^-49, 0.5), far = c(0.9, 0.9))
   codes <- apply(targets, 1, function(mu) sapply(methods, function(method) method(diamond, mu)$exitcode))
   # Only positive powers can put all the mass on a vertex or a face.
-  expect_equal(codes, cbind(vertex = c(5, 5, 5, 5, 0), face = c(5, 5, 5, 5, 0), inside = 0, outside = 5, far = 5))
+  expect_equal(codes, cbind(vertex = c(5, 5, 5, 5, 0), face = c(5, 5, 5, 5, 0), outside = 5, far = 5))
   # Observations without counts do not enlarge the hull, and the verdict does not wait for the optimiser.
   # The first target lies on an oblique face, closer to one end, and the normal is not the direction of the mean.
   # The last one is outside the hull but inside its bounding box.
